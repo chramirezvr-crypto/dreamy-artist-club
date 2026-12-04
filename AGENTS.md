@@ -28,3 +28,10 @@ use the editor.
   own key and store it in Secrets.
 - **Secrets.** Lovable manages them. Do not put secret values in the repo.
 <!-- LOVABLE:END -->
+
+## Project rules
+- Auth uses a synthetic email `<username>@users.dreamyartist.app` (src/lib/dreamy.ts) with auto-confirm on; why: users must sign in with username only.
+- Totem balances change only via SECURITY DEFINER RPCs (`admin_adjust_totems`, `admin_set_participation`) that also write `totem_logs`; a trigger blocks direct edits of `profiles.totems`/`username`. Why: balance must stay auditable.
+- Marking a participation "completed" awards the activity reward once; moving it away reverts it. Why: avoid double rewards.
+- The first user to sign up becomes admin (signup trigger); admins promote others in /admin.
+- Data access is browser supabase client + RLS; protected pages live under src/routes/_authenticated/.

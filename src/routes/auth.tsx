@@ -1,0 +1,110 @@
+import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
+import { useState } from "react";
+import { toast } from "sonner";
+import { supabase } from "@/integrations/supabase/client";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Logo } from "@/components/dreamy/brand";
+import { normalizeUsername, usernameToEmail, validateUsername } from "@/lib/dreamy";
+
+export const Route = createFileRoute("/auth")({
+  head: () => ({
+    meta: [
+      { title: "Entrar — Dreamy & Artist" },
+      { name: "description", content: "Inicia sesión o crea tu cuenta con un nombre de usuario." },
+      { property: "og:title", content: "Entrar — Dreamy & Artist" },
+      { property: "og:description", content: "Inicia sesión o crea tu cuenta con un nombre de usuario." },
+      { property: "og:type", content: "website" },
+      { name: "twitter:card", content: "summary" },
+    ],
+  }),
+  component: AuthPage,
+});
+
+function AuthPage() {
+  const navigate = useNavigate();
+  const [mode, setMode] = useState<"login" | "signup">("login");
+  const [username, setUsername] = useState("");
+  const [password, setPassword] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  async function submit(e: React.FormEvent) {
+    e.preventDefault();
+    const err = validateUsername(username);
+    if (err) {
+      toast.error(err);
+      return;
+    }
+    if (password.length < 6) {
+      toast.error("La contraseña debe tener al menos 6 caracteres.");
+      return;
+    }
+    setBusy(true);
+    const email = usernameToEmail(username);
+    if (mode === "signup") {
+      const { error } = await supabase.auth.signUp({
+        email,
+        password,
+        options: { data: { username: normalizeUsername(username) } },
+      });
+      setBusy(false);
+      if (error) {
+        toast.error(
+          error.message.toLowerCase().includes("registered")
+            ? "Ese nombre de usuario ya está en uso."
+            : "No pudimos crear tu cuenta. Intenta de nuevo.",
+        );
+        return;
+      }
+      toast.success("¡Bienvenida/o a Dreamy & Artist!");
+    } else {
+      const { error } = await supabase.auth.signInWithPassword({ email, password });
+      setBusy(false);
+      if (error) {
+        toast.error("Usuario o contraseña incorrectos.");
+        return;
+      }
+    }
+    navigate({ to: "/retos", replace: true });
+  }
+
+  return (
+    <div className="flex min-h-screen flex-col items-center justify-center px-5 py-10">
+      <Link to="/" className="mb-8">
+        <Logo />
+      </Link>
+      <div className="w-full max-w-sm rounded-3xl border bg-card/70 p-6 shadow-glow backdrop-blur">
+        <Tabs value={mode} onValueChange={(v) => setMode(v as "login" | "signup")}>
+          <TabsList className="grid w-full grid-cols-2">
+            <TabsTrigger value="login">Iniciar sesión</TabsTrigger>
+            <TabsTrigger value="signup">Crear cuenta</TabsTrigger>
+          </TabsList>
+        </Tabs>
+        <form onSubmit={submit} className="mt-6 space-y-4">
+          <div className="space-y-2">
+            <Label htmlFor="username">Nombre de usuario</Label>
+            <Input id="username" autoComplete="username" value={username} onChange={(e) => setUsername(e.target.value)} placeholder="luna.artista" />
+          </div>
+          <div className="space-y-2">
+            <Label htmlFor="password">Contraseña</Label>
+            <Input
+              id="password"
+              type="password"
+              autoComplete={mode === "login" ? "current-password" : "new-password"}
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+            />
+          </div>
+          <Button type="submit" disabled={busy} className="w-full rounded-full bg-dream">
+            {busy ? "Un momento…" : mode === "login" ? "Entrar" : "Crear mi cuenta"}
+          </Button>
+          <p className="text-center text-xs text-muted-foreground">
+            No pedimos correo, teléfono ni datos personales. Guarda bien tu contraseña: no se puede recuperar por correo.
+          </p>
+        </form>
+      </div>
+    </div>
+  );
+}

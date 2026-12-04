@@ -1,23 +1,63 @@
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, Link } from "@tanstack/react-router";
+import { CalendarHeart, ShieldCheck, Trophy } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Logo } from "@/components/dreamy/brand";
 
-// The home route ships no og:image, so serve-time hosting can inject the
-// project's social preview (explicit og:image or latest screenshot).
 export const Route = createFileRoute("/")({
+  head: () => ({
+    meta: [
+      { title: "Dreamy & Artist — Comunidad artística" },
+      { name: "description", content: "Únete a retos diarios, semanales y mensuales y gana Dreamy totems." },
+      { property: "og:title", content: "Dreamy & Artist" },
+      { property: "og:description", content: "Retos artísticos y Dreamy totems para nuestra comunidad." },
+      { property: "og:type", content: "website" },
+      { name: "twitter:card", content: "summary_large_image" },
+    ],
+  }),
   component: Index,
 });
 
-// IMPORTANT: Replace this placeholder. See ./README.md for routing conventions.
+const features = [
+  { icon: CalendarHeart, title: "Retos que inspiran", text: "Actividades diarias, semanales y mensuales para crear sin parar." },
+  { icon: Trophy, title: "Dreamy totems", text: "Gana totems al participar y mira cada movimiento en tu historial." },
+  { icon: ShieldCheck, title: "Privacidad primero", text: "Solo un nombre de usuario y contraseña. Sin correo ni teléfono." },
+];
+
 function Index() {
   return (
-    <div
-      className="flex min-h-screen items-center justify-center"
-      style={{ backgroundColor: "#fcfbf8" }}
-    >
-      <img
-        data-lovable-blank-page-placeholder="REMOVE_THIS"
-        src="https://cdn.gpteng.co/blank-app-v1.svg"
-        alt="Your app will live here!"
-      />
+    <div className="mx-auto flex min-h-screen max-w-5xl flex-col px-5">
+      <header className="flex items-center justify-between py-6">
+        <Logo />
+        <Button asChild variant="ghost">
+          <Link to="/auth">Entrar</Link>
+        </Button>
+      </header>
+      <main className="flex flex-1 flex-col items-center justify-center py-16 text-center">
+        <p className="mb-4 rounded-full border px-4 py-1 text-sm text-muted-foreground">✦ Comunidad artística ✦</p>
+        <h1 className="max-w-3xl text-5xl font-bold leading-tight sm:text-7xl">
+          Donde los sueños <em className="text-primary">se dibujan</em>
+        </h1>
+        <p className="mt-6 max-w-xl text-lg text-muted-foreground">
+          Participa en retos, confirma tu asistencia a actividades y colecciona Dreamy totems junto a otros artistas.
+        </p>
+        <div className="mt-10 flex flex-wrap justify-center gap-3">
+          <Button asChild size="lg" className="rounded-full bg-dream shadow-glow">
+            <Link to="/auth">Unirme a la comunidad</Link>
+          </Button>
+          <Button asChild size="lg" variant="outline" className="rounded-full">
+            <Link to="/retos">Ver retos</Link>
+          </Button>
+        </div>
+        <div className="mt-20 grid w-full gap-4 sm:grid-cols-3">
+          {features.map((f) => (
+            <div key={f.title} className="rounded-2xl border bg-card/60 p-6 text-left backdrop-blur">
+              <f.icon className="mb-3 size-6 text-primary" />
+              <h3 className="text-lg font-semibold">{f.title}</h3>
+              <p className="mt-1 text-sm text-muted-foreground">{f.text}</p>
+            </div>
+          ))}
+        </div>
+      </main>
     </div>
   );
 }
