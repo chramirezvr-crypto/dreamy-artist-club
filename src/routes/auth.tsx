@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Eye, EyeOff } from "lucide-react";
 import { Logo } from "@/components/dreamy/brand";
 import { normalizeUsername, usernameToEmail, validateUsername } from "@/lib/dreamy";
 
@@ -29,6 +30,7 @@ function AuthPage() {
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
+  const [showPw, setShowPw] = useState(false);
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
@@ -54,7 +56,9 @@ function AuthPage() {
         toast.error(
           error.message.toLowerCase().includes("registered")
             ? "Ese nombre de usuario ya está en uso."
-            : "No pudimos crear tu cuenta. Intenta de nuevo.",
+            : error.message.toLowerCase().includes("weak")
+              ? "Esa contraseña es muy común. Elige una más segura."
+              : "No pudimos crear tu cuenta. Intenta de nuevo.",
         );
         return;
       }
@@ -89,13 +93,24 @@ function AuthPage() {
           </div>
           <div className="space-y-2">
             <Label htmlFor="password">Contraseña</Label>
+            <div className="relative">
             <Input
               id="password"
-              type="password"
+              type={showPw ? "text" : "password"}
+              className="pr-11"
               autoComplete={mode === "login" ? "current-password" : "new-password"}
               value={password}
               onChange={(e) => setPassword(e.target.value)}
             />
+            <button
+              type="button"
+              onClick={() => setShowPw((v) => !v)}
+              aria-label={showPw ? "Ocultar contraseña" : "Mostrar contraseña"}
+              className="absolute inset-y-0 right-0 flex w-11 items-center justify-center text-muted-foreground hover:text-foreground"
+            >
+              {showPw ? <EyeOff className="size-4" /> : <Eye className="size-4" />}
+            </button>
+            </div>
           </div>
           <Button type="submit" disabled={busy} className="w-full rounded-full bg-dream">
             {busy ? "Un momento…" : mode === "login" ? "Entrar" : "Crear mi cuenta"}
