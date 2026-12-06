@@ -8,6 +8,13 @@
       "when": 1796408552573,
       "tag": "0000_dreamy_schema",
       "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1796515653987,
+      "tag": "0001_profile_artist_fields",
+      "breakpoints": true
     }
   ]
 }

@@ -35,3 +35,5 @@ use the editor.
 - Marking a participation "completed" awards the activity reward once; moving it away reverts it. Why: avoid double rewards.
 - The first user to sign up becomes admin (signup trigger); admins promote others in /admin.
 - Data access is browser supabase client + RLS; protected pages live under src/routes/_authenticated/.
+- Avatars live in the private `avatars` bucket under `<user_id>/…`; the profile stores a 10-year signed URL in `avatar_url`. Why: the workspace blocks public buckets.
+- Profile social links are stored as a `socials` jsonb map (instagram, tiktok, x, artstation, behance, web). Why: add networks without schema changes.

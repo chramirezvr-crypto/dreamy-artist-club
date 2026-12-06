@@ -107,7 +107,9 @@ export type Database = {
           avatar_url: string | null
           bio: string | null
           created_at: string
+          display_name: string | null
           id: string
+          socials: NonNullable<Json>
           totems: number
           username: string
         }
@@ -116,7 +118,9 @@ export type Database = {
           avatar_url?: string | null
           bio?: string | null
           created_at?: string
+          display_name?: string | null
           id: string
+          socials?: NonNullable<Json>
           totems?: number
           username: string
         }
@@ -124,7 +128,9 @@ export type Database = {
           avatar_url?: string | null
           bio?: string | null
           created_at?: string
+          display_name?: string | null
           id?: string
+          socials?: NonNullable<Json>
           totems?: number
           username?: string
         }

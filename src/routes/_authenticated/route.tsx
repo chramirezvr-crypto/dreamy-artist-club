@@ -30,7 +30,6 @@ function Layout() {
   const links = [
     { to: "/retos" as const, label: "Retos", icon: LayoutGrid },
     { to: "/perfil" as const, label: "Perfil", icon: UserRound },
-    ...(me?.isAdmin ? [{ to: "/admin" as const, label: "Admin", icon: Shield }] : []),
   ];
 
   return (
@@ -53,6 +52,17 @@ function Layout() {
             ))}
           </nav>
           <div className="flex items-center gap-2">
+            {me?.isAdmin && (
+              <Link
+                to="/admin"
+                aria-label="Administración"
+                className="inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-sm text-muted-foreground transition-colors hover:text-foreground"
+                activeProps={{ className: "bg-secondary text-foreground" }}
+              >
+                <Shield className="size-4" />
+                <span className="hidden sm:inline">Admin</span>
+              </Link>
+            )}
             {me && <Totems value={me.profile.totems} />}
             <Button variant="ghost" size="icon" onClick={signOut} aria-label="Cerrar sesión">
               <LogOut className="size-4" />

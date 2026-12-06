@@ -1,6 +1,7 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { Camera, Globe, Instagram } from "lucide-react";
 import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
 import { Badge } from "@/components/ui/badge";
@@ -31,12 +32,16 @@ function ProfilePage() {
   const { data: me } = useMe();
   const qc = useQueryClient();
   const [bio, setBio] = useState("");
-  const [avatar, setAvatar] = useState("");
+  const [displayName, setDisplayName] = useState("");
+  const [socials, setSocials] = useState<Record<string, string>>({});
+  const [uploading, setUploading] = useState(false);
+  const fileRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     if (me) {
       setBio(me.profile.bio ?? "");
-      setAvatar(me.profile.avatar_url ?? "");
+      setDisplayName(me.profile.display_name ?? "");
+      setSocials((me.profile.socials as Record<string, string> | null) ?? {});
     }
   }, [me]);
 
@@ -66,7 +71,7 @@ function ProfilePage() {
     mutationFn: async () => {
       const { error } = await supabase
         .from("profiles")
-        .update({ bio: bio.trim() || null, avatar_url: avatar.trim() || null })
+        .update({ bio: bio.trim() || null, display_name: displayName.trim() || null, socials: cleanSocials(socials) })
         .eq("id", uid!);
       if (error) throw error;
     },
@@ -77,18 +82,66 @@ function ProfilePage() {
     onError: () => toast.error("No se pudo guardar"),
   });
 
+  async function uploadAvatar(file: File) {
+    if (!file.type.startsWith("image/")) { toast.error("Elige una imagen"); return; }
+    if (file.size > 5 * 1024 * 1024) { toast.error("La imagen debe pesar menos de 5 MB"); return; }
+    setUploading(true);
+    try {
+      const ext = file.name.split(".").pop() || "jpg";
+      const path = `${uid}/avatar-${Date.now()}.${ext}`;
+      const { error } = await supabase.storage.from("avatars").upload(path, file, { upsert: true, contentType: file.type });
+      if (error) throw error;
+      const { data, error: e2 } = await supabase.storage.from("avatars").createSignedUrl(path, 60 * 60 * 24 * 365 * 10);
+      if (e2 || !data) throw e2;
+      const { error: e3 } = await supabase.from("profiles").update({ avatar_url: data.signedUrl }).eq("id", uid!);
+      if (e3) throw e3;
+      toast.success("Foto actualizada");
+      qc.invalidateQueries({ queryKey: ["me"] });
+    } catch {
+      toast.error("No se pudo subir la foto");
+    } finally {
+      setUploading(false);
+      if (fileRef.current) fileRef.current.value = "";
+    }
+  }
+
   if (!me) return <p className="text-muted-foreground">Cargando…</p>;
+  const savedSocials = (me.profile.socials as Record<string, string> | null) ?? {};
 
   return (
     <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.3fr)]">
       <section className="rounded-3xl border bg-card/70 p-6 backdrop-blur">
         <div className="flex items-center gap-4">
-          <UserAvatar url={me.profile.avatar_url} name={me.profile.username} className="size-16 text-2xl" />
+          <button
+            type="button"
+            onClick={() => fileRef.current?.click()}
+            disabled={uploading}
+            aria-label="Cambiar foto de perfil"
+            className="relative shrink-0 rounded-full"
+          >
+            <UserAvatar url={me.profile.avatar_url} name={me.profile.username} className="size-20 text-3xl" />
+            <span className="absolute -bottom-1 -right-1 grid size-8 place-items-center rounded-full bg-dream text-primary-foreground shadow-glow">
+              <Camera className="size-4" />
+            </span>
+          </button>
+          <input ref={fileRef} type="file" accept="image/*" className="hidden" onChange={(e) => e.target.files?.[0] && uploadAvatar(e.target.files[0])} />
           <div className="min-w-0">
-            <h1 className="truncate text-2xl font-bold">@{me.profile.username}</h1>
+            <h1 className="truncate text-2xl font-bold">{me.profile.display_name || `@${me.profile.username}`}</h1>
+            {me.profile.display_name && <p className="truncate text-sm text-muted-foreground">@{me.profile.username}</p>}
             <Badge variant="secondary" className="mt-1">{me.isAdmin ? "Admin" : "Miembro"}</Badge>
           </div>
         </div>
+        {uploading && <p className="mt-2 text-xs text-muted-foreground">Subiendo foto…</p>}
+        {me.profile.bio && <p className="mt-4 text-sm text-muted-foreground">{me.profile.bio}</p>}
+        {SOCIALS.some((x) => savedSocials[x.key]) && (
+          <div className="mt-4 flex flex-wrap gap-2">
+            {SOCIALS.filter((x) => savedSocials[x.key]).map((x) => (
+              <a key={x.key} href={socialHref(x.key, savedSocials[x.key] ?? "")} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1.5 rounded-full border bg-secondary/60 px-3 py-1 text-xs transition-colors hover:bg-secondary">
+                <x.icon className="size-3.5" /> {x.label}
+              </a>
+            ))}
+          </div>
+        )}
         <div className="mt-6 rounded-2xl bg-dream p-5 text-primary-foreground shadow-glow">
           <p className="text-sm font-medium opacity-80">Dreamy totems</p>
           <p className="font-display text-5xl font-bold" data-testid="totem-balance">🪬 {me.profile.totems}</p>
@@ -101,12 +154,23 @@ function ProfilePage() {
           }}
         >
           <div className="space-y-2">
-            <Label htmlFor="avatar">Avatar (enlace a imagen)</Label>
-            <Input id="avatar" value={avatar} onChange={(e) => setAvatar(e.target.value)} placeholder="https://…" />
+            <Label htmlFor="display_name">Nombre de artista</Label>
+            <Input id="display_name" value={displayName} onChange={(e) => setDisplayName(e.target.value)} maxLength={50} placeholder="Ej. Alix | Ilustradora" />
           </div>
           <div className="space-y-2">
             <Label htmlFor="bio">Bio</Label>
             <Textarea id="bio" value={bio} onChange={(e) => setBio(e.target.value)} maxLength={280} placeholder="Cuéntanos qué te inspira…" />
+          </div>
+          <div className="space-y-3">
+            <p className="text-sm font-medium">Redes sociales</p>
+            {SOCIALS.map((x) => (
+              <div key={x.key} className="grid grid-cols-[auto_minmax(0,1fr)] items-center gap-2">
+                <Label htmlFor={`s-${x.key}`} className="flex w-28 items-center gap-1.5 text-xs text-muted-foreground">
+                  <x.icon className="size-4 shrink-0" /> {x.label}
+                </Label>
+                <Input id={`s-${x.key}`} value={socials[x.key] ?? ""} onChange={(e) => setSocials({ ...socials, [x.key]: e.target.value })} placeholder={x.placeholder} maxLength={200} />
+              </div>
+            ))}
           </div>
           <Button type="submit" disabled={save.isPending} className="rounded-full bg-dream">Guardar perfil</Button>
         </form>
@@ -151,4 +215,33 @@ function ProfilePage() {
       </div>
     </div>
   );
+}
+
+
+function makeGlyph({ text }: { text: string }) {
+  return function G({ className }: { className?: string }) {
+    return <span className={cn("inline-grid place-items-center text-[10px] font-bold", className)}>{text}</span>;
+  };
+}
+
+const SOCIALS = [
+  { key: "instagram", label: "Instagram", icon: Instagram, placeholder: "@usuario", base: "https://instagram.com/" },
+  { key: "tiktok", label: "TikTok", icon: makeGlyph({ text: "TT" }), placeholder: "@usuario", base: "https://tiktok.com/@" },
+  { key: "x", label: "X", icon: makeGlyph({ text: "X" }), placeholder: "@usuario", base: "https://x.com/" },
+  { key: "artstation", label: "ArtStation", icon: makeGlyph({ text: "AS" }), placeholder: "usuario", base: "https://artstation.com/" },
+  { key: "behance", label: "Behance", icon: makeGlyph({ text: "Be" }), placeholder: "usuario", base: "https://behance.net/" },
+  { key: "web", label: "Portafolio", icon: Globe, placeholder: "https://…", base: "https://" },
+];
+
+function socialHref(key: string, value: string) {
+  const v = value.trim();
+  if (/^https?:\/\//i.test(v)) return v;
+  const base = SOCIALS.find((s) => s.key === key)?.base ?? "https://";
+  return base + (key === "web" ? v : v.replace(/^@/, ""));
+}
+
+function cleanSocials(s: Record<string, string>) {
+  const out: Record<string, string> = {};
+  for (const { key } of SOCIALS) if (s[key]?.trim()) out[key] = s[key].trim();
+  return out;
 }
