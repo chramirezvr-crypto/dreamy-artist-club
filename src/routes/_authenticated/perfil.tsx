@@ -1,7 +1,7 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
-import { Camera, Globe, Instagram } from "lucide-react";
+import { Camera, Globe, Instagram, Settings } from "lucide-react";
 import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
 import { Badge } from "@/components/ui/badge";
@@ -9,7 +9,9 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
-import { UserAvatar } from "@/components/dreamy/brand";
+import { TotemIcon, UserAvatar } from "@/components/dreamy/brand";
+import { Link } from "@tanstack/react-router";
+import { useTags } from "@/lib/branding";
 import { useMe } from "@/lib/session";
 import { STATUS_LABEL, formatDate } from "@/lib/dreamy";
 import { cn } from "@/lib/utils";
@@ -130,6 +132,9 @@ function ProfilePage() {
             {me.profile.display_name && <p className="truncate text-sm text-muted-foreground">@{me.profile.username}</p>}
             <Badge variant="secondary" className="mt-1">{me.isAdmin ? "Admin" : "Miembro"}</Badge>
           </div>
+          <Link to="/ajustes" aria-label="Ajustes de la app" className="ml-auto grid size-10 shrink-0 place-items-center rounded-full border bg-secondary/60 text-muted-foreground transition-colors hover:text-foreground">
+            <Settings className="size-5" />
+          </Link>
         </div>
         {uploading && <p className="mt-2 text-xs text-muted-foreground">Subiendo foto…</p>}
         {me.profile.bio && <p className="mt-4 text-sm text-muted-foreground">{me.profile.bio}</p>}
@@ -142,9 +147,10 @@ function ProfilePage() {
             ))}
           </div>
         )}
+        <MyTags uid={me.profile.id} />
         <div className="mt-6 rounded-2xl bg-dream p-5 text-primary-foreground shadow-glow">
           <p className="text-sm font-medium opacity-80">Dreamy totems</p>
-          <p className="font-display text-5xl font-bold" data-testid="totem-balance">🪬 {me.profile.totems}</p>
+          <p className="font-display text-5xl font-bold" data-testid="totem-balance"><TotemIcon /> {me.profile.totems}</p>
         </div>
         <form
           className="mt-6 space-y-4"
@@ -244,4 +250,41 @@ function cleanSocials(s: Record<string, string>) {
   const out: Record<string, string> = {};
   for (const { key } of SOCIALS) if (s[key]?.trim()) out[key] = s[key].trim();
   return out;
+}
+
+function MyTags({ uid }: { uid: string }) {
+  const qc = useQueryClient();
+  const { data: tags } = useTags();
+  const { data: mine } = useQuery({
+    queryKey: ["my-tags", uid],
+    queryFn: async () => new Set(((await supabase.from("profile_tags").select("tag_id").eq("user_id", uid)).data ?? []).map((r) => r.tag_id)),
+  });
+  const toggle = useMutation({
+    mutationFn: async (id: string) => {
+      const { error } = mine?.has(id)
+        ? await supabase.from("profile_tags").delete().eq("user_id", uid).eq("tag_id", id)
+        : await supabase.from("profile_tags").insert({ user_id: uid, tag_id: id });
+      if (error) throw error;
+    },
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["my-tags", uid] }),
+    onError: () => toast.error("No se pudo actualizar tus tags"),
+  });
+  if (!tags?.length) return null;
+  return (
+    <div className="mt-5">
+      <p className="text-sm font-medium">Mis tags</p>
+      <p className="text-xs text-muted-foreground">Toca los que te representan.</p>
+      <div className="mt-2 flex flex-wrap gap-2">
+        {tags.map((t) => {
+          const on = mine?.has(t.id);
+          return (
+            <button key={t.id} type="button" aria-pressed={on} disabled={toggle.isPending} onClick={() => toggle.mutate(t.id)}
+              className={cn("rounded-full border px-3 py-1 text-xs transition-colors", on ? "border-transparent bg-dream text-primary-foreground" : "bg-secondary/50 text-muted-foreground hover:text-foreground")}>
+              #{t.name}
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  );
 }

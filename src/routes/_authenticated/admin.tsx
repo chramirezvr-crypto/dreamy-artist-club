@@ -12,7 +12,8 @@ import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
-import { Totems, UserAvatar } from "@/components/dreamy/brand";
+import { TotemIcon, Totems, UserAvatar } from "@/components/dreamy/brand";
+import { BrandingAdmin } from "@/components/dreamy/branding-admin";
 import { useMe } from "@/lib/session";
 import {
   ACTIVITY_TYPES,
@@ -53,14 +54,16 @@ function AdminPage() {
     <div>
       <h1 className="text-3xl font-bold sm:text-4xl">Panel de administración</h1>
       <Tabs defaultValue="activities" className="mt-6">
-        <TabsList>
+        <TabsList className="h-auto flex-wrap">
           <TabsTrigger value="activities">Retos</TabsTrigger>
           <TabsTrigger value="participations">Participaciones</TabsTrigger>
           <TabsTrigger value="members">Miembros</TabsTrigger>
+          <TabsTrigger value="brand">Identidad</TabsTrigger>
         </TabsList>
         <TabsContent value="activities"><ActivitiesAdmin /></TabsContent>
         <TabsContent value="participations"><ParticipationsAdmin /></TabsContent>
         <TabsContent value="members"><MembersAdmin myId={me.profile.id} /></TabsContent>
+        <TabsContent value="brand"><BrandingAdmin /></TabsContent>
       </Tabs>
     </div>
   );
@@ -99,7 +102,7 @@ function ActivitiesAdmin() {
         <div key={a.id} className={`${card} grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3`}>
           <div className="min-w-0">
             <p className="truncate font-semibold">{a.title}</p>
-            <p className="text-xs text-muted-foreground">{TYPE_LABEL[a.type]} · {formatDate(a.deadline)} · 🪬 {a.reward}</p>
+            <p className="text-xs text-muted-foreground">{TYPE_LABEL[a.type]} · {formatDate(a.deadline)} · <TotemIcon /> {a.reward}</p>
           </div>
           <div className="flex gap-1">
             <Button size="icon" variant="ghost" aria-label="Editar" onClick={() => setEditing(a)}><Pencil className="size-4" /></Button>
@@ -191,7 +194,7 @@ function ParticipationsAdmin() {
         <div key={p.id} className={`${card} grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3`}>
           <div className="min-w-0">
             <p className="truncate font-semibold">@{p.profiles?.username}</p>
-            <p className="truncate text-xs text-muted-foreground">{p.activities?.title} · 🪬 {p.activities?.reward}</p>
+            <p className="truncate text-xs text-muted-foreground">{p.activities?.title} · <TotemIcon /> {p.activities?.reward}</p>
           </div>
           <Select value={p.status} onValueChange={(v) => setStatus.mutate({ id: p.id, status: v as ParticipationStatus })}>
             <SelectTrigger className="w-36"><SelectValue /></SelectTrigger>

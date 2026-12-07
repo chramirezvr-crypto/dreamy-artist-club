@@ -56,6 +56,31 @@ export type Database = {
           },
         ]
       }
+      app_settings: {
+        Row: {
+          id: number
+          logo_url: string | null
+          totem_emoji: string
+          totem_image_url: string | null
+          updated_at: string
+        }
+        ComputedFields: never
+        Insert: {
+          id?: number
+          logo_url?: string | null
+          totem_emoji?: string
+          totem_image_url?: string | null
+          updated_at?: string
+        }
+        Update: {
+          id?: number
+          logo_url?: string | null
+          totem_emoji?: string
+          totem_image_url?: string | null
+          updated_at?: string
+        }
+        Relationships: []
+      }
       participations: {
         Row: {
           activity_id: string
@@ -102,6 +127,37 @@ export type Database = {
           },
         ]
       }
+      profile_tags: {
+        Row: {
+          tag_id: string
+          user_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          tag_id: string
+          user_id: string
+        }
+        Update: {
+          tag_id?: string
+          user_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "profile_tags_tag_id_fkey"
+            columns: ["tag_id"]
+            isOneToOne: false
+            referencedRelation: "tags"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "profile_tags_user_id_fkey"
+            columns: ["user_id"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       profiles: {
         Row: {
           avatar_url: string | null
@@ -110,6 +166,7 @@ export type Database = {
           display_name: string | null
           id: string
           socials: NonNullable<Json>
+          theme_id: string | null
           totems: number
           username: string
         }
@@ -121,6 +178,7 @@ export type Database = {
           display_name?: string | null
           id: string
           socials?: NonNullable<Json>
+          theme_id?: string | null
           totems?: number
           username: string
         }
@@ -131,8 +189,70 @@ export type Database = {
           display_name?: string | null
           id?: string
           socials?: NonNullable<Json>
+          theme_id?: string | null
           totems?: number
           username?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "profiles_theme_id_fkey"
+            columns: ["theme_id"]
+            isOneToOne: false
+            referencedRelation: "themes"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      tags: {
+        Row: {
+          created_at: string
+          id: string
+          name: string
+        }
+        ComputedFields: never
+        Insert: {
+          created_at?: string
+          id?: string
+          name: string
+        }
+        Update: {
+          created_at?: string
+          id?: string
+          name?: string
+        }
+        Relationships: []
+      }
+      themes: {
+        Row: {
+          accent_color: string
+          background_color: string
+          background_url: string | null
+          created_at: string
+          glow_color: string
+          id: string
+          name: string
+          primary_color: string
+        }
+        ComputedFields: never
+        Insert: {
+          accent_color?: string
+          background_color?: string
+          background_url?: string | null
+          created_at?: string
+          glow_color?: string
+          id?: string
+          name: string
+          primary_color?: string
+        }
+        Update: {
+          accent_color?: string
+          background_color?: string
+          background_url?: string | null
+          created_at?: string
+          glow_color?: string
+          id?: string
+          name?: string
+          primary_color?: string
         }
         Relationships: []
       }

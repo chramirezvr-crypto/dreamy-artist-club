@@ -5,6 +5,8 @@ import { supabase } from "@/integrations/supabase/client";
 import { Button } from "@/components/ui/button";
 import { Logo, Totems } from "@/components/dreamy/brand";
 import { useMe } from "@/lib/session";
+import { useEffect } from "react";
+import { applyTheme, useThemes } from "@/lib/branding";
 
 export const Route = createFileRoute("/_authenticated")({
   ssr: false,
@@ -19,6 +21,13 @@ function Layout() {
   const { data: me } = useMe();
   const queryClient = useQueryClient();
   const navigate = useNavigate();
+  const { data: themes } = useThemes();
+  const themeId = me?.profile.theme_id;
+  const theme = themes?.find((t) => t.id === themeId);
+  useEffect(() => {
+    applyTheme(theme);
+    return () => applyTheme(null);
+  }, [theme]);
 
   async function signOut() {
     await queryClient.cancelQueries();
