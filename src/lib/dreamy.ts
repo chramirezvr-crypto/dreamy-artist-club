@@ -12,6 +12,13 @@ export const INTERNAL_EMAIL_DOMAIN = "users.dreamyartist.app";
 
 export const USERNAME_RULE = /^[a-z0-9_.]{3,20}$/;
 
+export const INSTAGRAM_RULE = /^[a-z0-9_.]{1,30}$/;
+
+/** Normalizes an Instagram handle: no @, no spaces, lowercase. */
+export function cleanInstagram(raw: string): string {
+  return raw.trim().replace(/^@+/, "").replace(/^https?:\/\/(www\.)?instagram\.com\//, "").replace(/\/+$/, "").toLowerCase();
+}
+
 export function normalizeUsername(raw: string): string {
   return raw.trim().toLowerCase();
 }

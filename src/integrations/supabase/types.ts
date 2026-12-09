@@ -161,10 +161,15 @@ export type Database = {
       profiles: {
         Row: {
           avatar_url: string | null
+          ban_reason: string | null
+          banned_at: string | null
+          banned_by: string | null
           bio: string | null
           created_at: string
           display_name: string | null
           id: string
+          instagram_handle: string | null
+          is_banned: boolean
           socials: NonNullable<Json>
           theme_id: string | null
           totems: number
@@ -173,10 +178,15 @@ export type Database = {
         ComputedFields: never
         Insert: {
           avatar_url?: string | null
+          ban_reason?: string | null
+          banned_at?: string | null
+          banned_by?: string | null
           bio?: string | null
           created_at?: string
           display_name?: string | null
           id: string
+          instagram_handle?: string | null
+          is_banned?: boolean
           socials?: NonNullable<Json>
           theme_id?: string | null
           totems?: number
@@ -184,16 +194,28 @@ export type Database = {
         }
         Update: {
           avatar_url?: string | null
+          ban_reason?: string | null
+          banned_at?: string | null
+          banned_by?: string | null
           bio?: string | null
           created_at?: string
           display_name?: string | null
           id?: string
+          instagram_handle?: string | null
+          is_banned?: boolean
           socials?: NonNullable<Json>
           theme_id?: string | null
           totems?: number
           username?: string
         }
         Relationships: [
+          {
+            foreignKeyName: "profiles_banned_by_fkey"
+            columns: ["banned_by"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
           {
             foreignKeyName: "profiles_theme_id_fkey"
             columns: ["theme_id"]
@@ -347,6 +369,10 @@ export type Database = {
         Args: { _amount: number; _reason: string; _user_id: string }
         Returns: undefined
       }
+      admin_ban_user: {
+        Args: { _reason: string; _user_id: string }
+        Returns: undefined
+      }
       admin_set_participation: {
         Args: {
           _participation_id: string
@@ -358,6 +384,8 @@ export type Database = {
         Args: { _make_admin: boolean; _user_id: string }
         Returns: undefined
       }
+      admin_unban_user: { Args: { _user_id: string }; Returns: undefined }
+      clean_instagram: { Args: { _handle: string }; Returns: string }
       has_role: {
         Args: {
           _role: Database["public"]["Enums"]["app_role"]
@@ -365,6 +393,7 @@ export type Database = {
         }
         Returns: boolean
       }
+      instagram_available: { Args: { _handle: string }; Returns: boolean }
     }
     Enums: {
       activity_type: "daily" | "weekly" | "monthly"

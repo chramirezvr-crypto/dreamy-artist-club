@@ -5,7 +5,11 @@ import { supabase } from "@/integrations/supabase/client";
 import { Button } from "@/components/ui/button";
 import { Logo, Totems } from "@/components/dreamy/brand";
 import { useMe } from "@/lib/session";
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
+import { toast } from "sonner";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { INSTAGRAM_RULE, cleanInstagram } from "@/lib/dreamy";
 import { applyTheme, useThemes } from "@/lib/branding";
 
 export const Route = createFileRoute("/_authenticated")({
@@ -34,6 +38,22 @@ function Layout() {
     queryClient.clear();
     await supabase.auth.signOut();
     navigate({ to: "/auth", replace: true });
+  }
+
+  if (me?.profile.is_banned) {
+    return (
+      <div className="flex min-h-screen items-center justify-center px-5">
+        <div className="w-full max-w-sm space-y-4 rounded-3xl border bg-card/70 p-6 text-center">
+          <h1 className="text-2xl font-bold">Tu cuenta ha sido suspendida</h1>
+          <p className="text-muted-foreground">Motivo: {me.profile.ban_reason}</p>
+          <Button onClick={signOut} className="w-full rounded-full">Cerrar sesión</Button>
+        </div>
+      </div>
+    );
+  }
+
+  if (me && !me.profile.instagram_handle) {
+    return <InstagramRequired userId={me.profile.id} onSignOut={signOut} />;
   }
 
   const links = [
@@ -95,6 +115,43 @@ function Layout() {
           </Link>
         ))}
       </nav>
+    </div>
+  );
+}
+
+function InstagramRequired({ userId, onSignOut }: { userId: string; onSignOut: () => void }) {
+  const queryClient = useQueryClient();
+  const [value, setValue] = useState("");
+  const [busy, setBusy] = useState(false);
+  async function save(e: React.FormEvent) {
+    e.preventDefault();
+    const ig = cleanInstagram(value);
+    if (!ig || !INSTAGRAM_RULE.test(ig)) {
+      toast.error("Escribe un usuario de Instagram válido.");
+      return;
+    }
+    setBusy(true);
+    const { error } = await supabase.from("profiles").update({ instagram_handle: ig }).eq("id", userId);
+    setBusy(false);
+    if (error) {
+      toast.error(error.code === "23505" ? "Esta cuenta de Instagram ya está registrada en la comunidad." : "No pudimos guardar tu Instagram.");
+      return;
+    }
+    toast.success("¡Listo! Gracias.");
+    queryClient.invalidateQueries({ queryKey: ["me"] });
+  }
+  return (
+    <div className="flex min-h-screen items-center justify-center px-5">
+      <form onSubmit={save} className="w-full max-w-sm space-y-4 rounded-3xl border bg-card/70 p-6">
+        <h1 className="text-2xl font-bold">Falta tu Instagram</h1>
+        <p className="text-sm text-muted-foreground">Para seguir en la comunidad necesitamos tu cuenta de Instagram. Así los admins saben quién forma parte del grupo.</p>
+        <div className="space-y-2">
+          <Label htmlFor="ig-required">Cuenta de Instagram</Label>
+          <Input id="ig-required" value={value} onChange={(e) => setValue(e.target.value)} placeholder="@tu_usuario" autoCapitalize="none" />
+        </div>
+        <Button type="submit" disabled={busy} className="w-full rounded-full bg-dream">Guardar</Button>
+        <Button type="button" variant="ghost" className="w-full" onClick={onSignOut}>Cerrar sesión</Button>
+      </form>
     </div>
   );
 }

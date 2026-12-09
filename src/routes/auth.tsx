@@ -8,7 +8,7 @@ import { Label } from "@/components/ui/label";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Eye, EyeOff } from "lucide-react";
 import { Logo } from "@/components/dreamy/brand";
-import { normalizeUsername, usernameToEmail, validateUsername } from "@/lib/dreamy";
+import { INSTAGRAM_RULE, cleanInstagram, normalizeUsername, usernameToEmail, validateUsername } from "@/lib/dreamy";
 
 export const Route = createFileRoute("/auth")({
   head: () => ({
@@ -31,6 +31,7 @@ function AuthPage() {
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
   const [showPw, setShowPw] = useState(false);
+  const [instagram, setInstagram] = useState("");
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
@@ -43,13 +44,29 @@ function AuthPage() {
       toast.error("La contraseña debe tener al menos 6 caracteres.");
       return;
     }
+    const ig = cleanInstagram(instagram);
+    if (mode === "signup") {
+      if (!ig) {
+        toast.error("Tu cuenta de Instagram es obligatoria para entrar a la comunidad.");
+        return;
+      }
+      if (!INSTAGRAM_RULE.test(ig)) {
+        toast.error("Ese usuario de Instagram no es válido.");
+        return;
+      }
+      const { data: free } = await supabase.rpc("instagram_available", { _handle: ig });
+      if (free === false) {
+        toast.error("Esta cuenta de Instagram ya está registrada en la comunidad.");
+        return;
+      }
+    }
     setBusy(true);
     const email = usernameToEmail(username);
     if (mode === "signup") {
       const { error } = await supabase.auth.signUp({
         email,
         password,
-        options: { data: { username: normalizeUsername(username) } },
+        options: { data: { username: normalizeUsername(username), instagram: ig } },
       });
       setBusy(false);
       if (error) {
@@ -91,6 +108,13 @@ function AuthPage() {
             <Label htmlFor="username">Nombre de usuario</Label>
             <Input id="username" autoComplete="username" value={username} onChange={(e) => setUsername(e.target.value)} placeholder="luna.artista" />
           </div>
+          {mode === "signup" && (
+            <div className="space-y-2">
+              <Label htmlFor="instagram">Cuenta de Instagram</Label>
+              <Input id="instagram" value={instagram} onChange={(e) => setInstagram(e.target.value)} placeholder="@tu_usuario" autoCapitalize="none" />
+              <p className="text-xs text-muted-foreground">Obligatoria: así los admins saben quién se une a la comunidad.</p>
+            </div>
+          )}
           <div className="space-y-2">
             <Label htmlFor="password">Contraseña</Label>
             <div className="relative">

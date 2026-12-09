@@ -37,3 +37,5 @@ use the editor.
 - Data access is browser supabase client + RLS; protected pages live under src/routes/_authenticated/.
 - Avatars live in the private `avatars` bucket under `<user_id>/…`; the profile stores a 10-year signed URL in `avatar_url`. Why: the workspace blocks public buckets.
 - Profile social links are stored as a `socials` jsonb map (instagram, tiktok, x, artstation, behance, web). Why: add networks without schema changes.
+- Instagram handle is required, normalized by `clean_instagram()` and globally unique (banned profiles keep theirs); why: admins identify members and banned people can't re-register.
+- Bans go only through `admin_ban_user`/`admin_unban_user`; banned users see a suspension screen in the `_authenticated` layout.
