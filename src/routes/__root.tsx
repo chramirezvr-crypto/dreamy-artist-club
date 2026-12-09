@@ -85,15 +85,18 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
       { name: "viewport", content: "width=device-width, initial-scale=1" },
       { title: "Dreamy & Artist — Comunidad artística" },
       { name: "description", content: "Comunidad artística: retos, actividades y Dreamy totems." },
-      { name: "author", content: "Lovable" },
+      { name: "author", content: "Dreamy & Artist" },
       { property: "og:title", content: "Dreamy & Artist" },
       { property: "og:description", content: "Comunidad artística: retos, actividades y Dreamy totems." },
       { property: "og:type", content: "website" },
       { name: "twitter:card", content: "summary_large_image" },
       { name: "twitter:site", content: "@Lovable" },
+      { name: "theme-color", content: "#0d131a" },
     ],
     links: [
+      { rel: "manifest", href: "/manifest.webmanifest" },
       {
+        
         rel: "stylesheet",
         href: appCss,
       },
