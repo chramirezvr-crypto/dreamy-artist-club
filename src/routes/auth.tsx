@@ -109,8 +109,8 @@ function AuthPage() {
           </TabsList>
         </Tabs>
         <form onSubmit={submit} className="mt-6 space-y-4">
-          <label className="flex items-center gap-2 text-sm text-muted-foreground cursor-pointer select-none">
- <input
+         <label className="flex items-center gap-2 text-sm text-muted-foreground cursor-pointer select-none">
+  <input
     type="checkbox"
     checked={rememberMe}
     onChange={(e) => setRememberMe(e.target.checked)}
