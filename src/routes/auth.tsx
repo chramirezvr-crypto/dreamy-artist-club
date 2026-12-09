@@ -62,7 +62,6 @@ function AuthPage() {
       }
     }
     setBusy(true);
-    const email = usernameToEmail(username);
     if (typeof window !== "undefined") {
       window.localStorage.setItem("dreamy_remember_me", rememberMe ? "true" : "false");
     }
