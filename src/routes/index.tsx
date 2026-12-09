@@ -1,5 +1,7 @@
-import { createFileRoute, Link } from "@tanstack/react-router";
+import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
+import { useEffect, useState } from "react";
 import { CalendarHeart, ShieldCheck, Trophy } from "lucide-react";
+import { supabase } from "@/integrations/supabase/client";
 import { Button } from "@/components/ui/button";
 import { Logo } from "@/components/dreamy/brand";
 
@@ -24,6 +26,54 @@ const features = [
 ];
 
 function Index() {
+  const navigate = useNavigate();
+  const [checkingSession, setCheckingSession] = useState(true);
+
+  useEffect(() => {
+    let active = true;
+
+    async function checkAuth() {
+      const {
+        data: { session },
+      } = await supabase.auth.getSession();
+
+      if (!active) return;
+
+      if (session) {
+        navigate({ to: "/retos", replace: true });
+        return;
+      }
+
+      setCheckingSession(false);
+    }
+
+    checkAuth();
+
+    const {
+      data: { subscription },
+    } = supabase.auth.onAuthStateChange((_event, session) => {
+      if (!active) return;
+      if (session) {
+        navigate({ to: "/retos", replace: true });
+      } else {
+        setCheckingSession(false);
+      }
+    });
+
+    return () => {
+      active = false;
+      subscription.unsubscribe();
+    };
+  }, [navigate]);
+
+  if (checkingSession) {
+    return (
+      <div className="flex min-h-screen items-center justify-center px-5 text-sm text-muted-foreground">
+        Cargando tu sesión…
+      </div>
+    );
+  }
+
   return (
     <div className="mx-auto flex min-h-screen max-w-5xl flex-col px-5">
       <header className="flex items-center justify-between py-6">
