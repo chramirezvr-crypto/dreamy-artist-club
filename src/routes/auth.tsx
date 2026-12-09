@@ -109,6 +109,15 @@ function AuthPage() {
           </TabsList>
         </Tabs>
         <form onSubmit={submit} className="mt-6 space-y-4">
+          <label className="flex items-center gap-2 text-sm text-muted-foreground cursor-pointer select-none">
+ <input
+    type="checkbox"
+    checked={rememberMe}
+    onChange={(e) => setRememberMe(e.target.checked)}
+    className="h-4 w-4 rounded border-border accent-primary"
+  />
+  <span>Mantener sesión iniciada</span>
+</label>
           <div className="space-y-2">
             <Label htmlFor="username">Nombre de usuario</Label>
             <Input id="username" autoComplete="username" value={username} onChange={(e) => setUsername(e.target.value)} placeholder="luna.artista" />
