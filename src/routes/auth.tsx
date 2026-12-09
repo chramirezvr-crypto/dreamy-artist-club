@@ -31,6 +31,7 @@ function AuthPage() {
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
   const [showPw, setShowPw] = useState(false);
+  const [rememberMe, setRememberMe] = useState(true);
   const [instagram, setInstagram] = useState("");
 
   async function submit(e: React.FormEvent) {
@@ -61,6 +62,10 @@ function AuthPage() {
       }
     }
     setBusy(true);
+    const email = usernameToEmail(username);
+    if (typeof window !== "undefined") {
+      window.localStorage.setItem("dreamy_remember_me", rememberMe ? "true" : "false");
+    }
     const email = usernameToEmail(username);
     if (mode === "signup") {
       const { error } = await supabase.auth.signUp({
