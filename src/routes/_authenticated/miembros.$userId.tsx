@@ -1,130 +1,233 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
-import { useRef } from "react";
+import { useState } from "react";
+import { ArrowLeft, Globe, Instagram } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
 import { Badge } from "@/components/ui/badge";
-import { Totems, UserAvatar } from "@/components/dreamy/brand";
+import { Button } from "@/components/ui/button";
+import { TotemIcon, UserAvatar } from "@/components/dreamy/brand";
+import { AvatarLightbox } from "@/components/dreamy/avatar-lightbox";
+import { STATUS_LABEL, type ParticipationStatus } from "@/lib/dreamy";
+import { cn } from "@/lib/utils";
 
-export const Route = createFileRoute("/_authenticated/miembros")({
+export const Route = createFileRoute("/_authenticated/miembros/$userId")({
   head: () => ({
     meta: [
-      { title: "Miembros — Dreamy & Artist" },
-      { name: "description", content: "Conoce a los artistas y miembros de Dreamy & Artist." },
-      { property: "og:title", content: "Miembros — Dreamy & Artist" },
-      { property: "og:description", content: "Conoce a los artistas y miembros de Dreamy & Artist." },
+      { title: "Perfil de artista — Dreamy & Artist" },
+      { name: "description", content: "Explora el perfil, tags, totems y retos de un miembro de Dreamy & Artist." },
+      { property: "og:title", content: "Perfil de artista — Dreamy & Artist" },
+      { property: "og:description", content: "Explora el perfil, tags, totems y retos de un miembro de Dreamy & Artist." },
       { property: "og:type", content: "website" },
       { name: "twitter:card", content: "summary" },
     ],
   }),
-  component: MembersPage,
+  component: MemberDetailPage,
 });
 
-function MembersPage() {
-  const startPos = useRef<{ x: number; y: number } | null>(null);
-  const movedTooMuch = useRef(false);
+function makeGlyph({ text }: { text: string }) {
+  return function G({ className }: { className?: string }) {
+    return <span className={cn("inline-grid place-items-center text-[10px] font-bold", className)}>{text}</span>;
+  };
+}
 
-  const { data: members, isLoading, isError } = useQuery({
-    queryKey: ["community-members"],
+const SOCIALS = [
+  { key: "instagram", label: "Instagram", icon: Instagram, base: "https://instagram.com/" },
+  { key: "tiktok", label: "TikTok", icon: makeGlyph({ text: "TT" }), base: "https://tiktok.com/@" },
+  { key: "x", label: "X", icon: makeGlyph({ text: "X" }), base: "https://x.com/" },
+  { key: "artstation", label: "ArtStation", icon: makeGlyph({ text: "AS" }), base: "https://artstation.com/" },
+  { key: "behance", label: "Behance", icon: makeGlyph({ text: "Be" }), base: "https://behance.net/" },
+  { key: "web", label: "Portafolio", icon: Globe, base: "https://" },
+];
+
+function socialHref(key: string, value: string) {
+  const v = value.trim();
+  if (/^https?:\/\//i.test(v)) return v;
+  const base = SOCIALS.find((s) => s.key === key)?.base ?? "https://";
+  return base + (key === "web" ? v : v.replace(/^@/, ""));
+}
+
+function MemberDetailPage() {
+  const { userId } = Route.useParams();
+  const [previewOpen, setPreviewOpen] = useState(false);
+
+  const { data, isLoading, isError } = useQuery({
+    queryKey: ["member-detail", userId],
     queryFn: async () => {
-      const [{ data: profiles, error: pErr }, { data: roles, error: rErr }] = await Promise.all([
-        supabase
-          .from("profiles")
-          .select("id, username, avatar_url, instagram_handle, totems, is_banned")
-          .eq("is_banned", false)
-          .order("totems", { ascending: false }),
-        supabase.from("user_roles").select("user_id, role").eq("role", "admin"),
-      ]);
+      const [{ data: profile, error: pErr }, { data: roles }, { data: tagRows }, { data: participations }] =
+        await Promise.all([
+          supabase
+            .from("profiles")
+            .select("id, username, display_name, avatar_url, bio, socials, instagram_handle, totems, is_banned")
+            .eq("id", userId)
+            .single(),
+          supabase.from("user_roles").select("user_id").eq("user_id", userId).eq("role", "admin"),
+          supabase.from("profile_tags").select("tags(id, name)").eq("user_id", userId),
+          supabase
+            .from("participations")
+            .select("id, status, activities(title)")
+            .eq("user_id", userId)
+            .order("created_at", { ascending: false }),
+        ]);
 
-      if (pErr) throw pErr;
-      if (rErr) throw rErr;
+      if (pErr || !profile || profile.is_banned) {
+        throw pErr ?? new Error("Perfil no disponible");
+      }
 
-      const admins = new Set((roles ?? []).map((r) => r.user_id));
-      return (profiles ?? []).map((p) => ({
-        ...p,
-        isAdmin: admins.has(p.id),
-      }));
+      const tags = (tagRows ?? [])
+        .map((r) => {
+          const t = r.tags as { id: string; name: string } | { id: string; name: string }[] | null;
+          return Array.isArray(t) ? t[0] : t;
+        })
+        .filter((t): t is { id: string; name: string } => Boolean(t?.name));
+
+      const normalizedParticipations = (participations ?? []).map((p) => {
+        const act = p.activities as { title: string } | { title: string }[] | null;
+        const activityObj = Array.isArray(act) ? act[0] : act;
+        return {
+          id: p.id,
+          status: p.status as ParticipationStatus,
+          title: activityObj?.title ?? "Reto",
+        };
+      });
+
+      return {
+        profile,
+        isAdmin: (roles?.length ?? 0) > 0,
+        tags,
+        participations: normalizedParticipations,
+      };
     },
   });
+
+  if (isLoading) {
+    return <p className="text-muted-foreground">Cargando perfil…</p>;
+  }
+
+  if (isError || !data) {
+    return (
+      <div className="space-y-4 rounded-3xl border bg-card/70 p-8 text-center backdrop-blur">
+        <p className="text-muted-foreground">No encontramos este perfil o ya no está disponible.</p>
+        <Button asChild variant="outline" className="rounded-full">
+          <Link to="/miembros">
+            <ArrowLeft className="mr-1.5 size-4" /> Volver a Miembros
+          </Link>
+        </Button>
+      </div>
+    );
+  }
+
+  const { profile, isAdmin, tags, participations } = data;
+  const savedSocials = (profile.socials as Record<string, string> | null) ?? {};
+  const activeSocials = SOCIALS.filter((s) => savedSocials[s.key]?.trim());
 
   return (
     <div className="space-y-6">
       <div>
-        <h1 className="text-3xl font-bold sm:text-4xl">Miembros de la comunidad</h1>
-        <p className="mt-1 text-muted-foreground">
-          Artistas que participan en los retos y suman Dreamy totems.
-        </p>
+        <Button asChild variant="ghost" size="sm" className="-ml-2 rounded-full text-muted-foreground hover:text-foreground">
+          <Link to="/miembros">
+            <ArrowLeft className="mr-1.5 size-4" /> Volver a Miembros
+          </Link>
+        </Button>
       </div>
 
-      {isLoading && <p className="text-muted-foreground">Cargando miembros…</p>}
-
-      {isError && (
-        <p className="rounded-2xl border p-8 text-center text-muted-foreground">
-          No pudimos cargar la lista de miembros en este momento.
-        </p>
-      )}
-
-      {!isLoading && !isError && (!members || members.length === 0) && (
-        <p className="rounded-2xl border p-8 text-center text-muted-foreground">
-          Aún no hay miembros activos para mostrar.
-        </p>
-      )}
-
-      {!isLoading && !isError && members && members.length > 0 && (
-        <div className="space-y-3">
-          {members.map((m) => (
-            <Link
-              key={m.id}
-              to="/miembros/$userId"
-              params={{ userId: m.id }}
-              onPointerDown={(e) => {
-                movedTooMuch.current = false;
-                startPos.current = { x: e.clientX, y: e.clientY };
-              }}
-              onPointerMove={(e) => {
-                if (!startPos.current) return;
-                if (
-                  Math.abs(e.clientX - startPos.current.x) > 14 ||
-                  Math.abs(e.clientY - startPos.current.y) > 14
-                ) {
-                  movedTooMuch.current = true;
-                }
-              }}
-              onPointerUp={() => {
-                startPos.current = null;
-              }}
-              onClick={(e) => {
-                if (movedTooMuch.current) {
-                  e.preventDefault();
-                  movedTooMuch.current = false;
-                }
-              }}
-              className="grid grid-cols-[auto_minmax(0,1fr)] items-center gap-3 rounded-2xl border bg-card/70 p-4 backdrop-blur transition-colors hover:bg-card/90 active:scale-[0.99] sm:flex"
+      <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)]">
+        <section className="rounded-3xl border bg-card/70 p-6 backdrop-blur">
+          <div className="flex items-center gap-4">
+            <button
+              type="button"
+              onClick={() => setPreviewOpen(true)}
+              aria-label="Ver foto de perfil en grande"
+              className="shrink-0 rounded-full transition-transform active:scale-95"
             >
-              <UserAvatar url={m.avatar_url} name={m.username} />
-              <div className="min-w-0 flex-1">
-                <div className="flex flex-wrap items-center gap-2">
-                  <p className="truncate font-semibold">@{m.username}</p>
-                  <Badge variant="secondary">{m.isAdmin ? "Admin" : "Miembro"}</Badge>
-                </div>
-                {m.instagram_handle && (
+              <UserAvatar url={profile.avatar_url} name={profile.username} className="size-20 text-3xl" />
+            </button>
+
+            <div className="min-w-0">
+              <h1 className="truncate text-2xl font-bold">{profile.display_name || `@${profile.username}`}</h1>
+              {profile.display_name && <p className="truncate text-sm text-muted-foreground">@{profile.username}</p>}
+              <div className="mt-1 flex flex-wrap items-center gap-2">
+                <Badge variant="secondary">{isAdmin ? "Admin" : "Miembro"}</Badge>
+                {profile.instagram_handle && (
                   <a
-                    href={`https://instagram.com/${m.instagram_handle}`}
+                    href={`https://instagram.com/${profile.instagram_handle}`}
                     target="_blank"
                     rel="noreferrer"
-                    onClick={(e) => e.stopPropagation()}
-                    className="mt-0.5 inline-block text-sm text-primary underline-offset-2 hover:underline"
+                    className="text-xs text-primary underline-offset-2 hover:underline"
                   >
-                    @{m.instagram_handle}
+                    @{profile.instagram_handle}
                   </a>
                 )}
               </div>
-              <div className="col-span-2 flex items-center justify-end sm:col-span-1">
-                <Totems value={m.totems} />
+            </div>
+          </div>
+
+          {profile.bio && (
+            <p className="mt-4 whitespace-pre-line text-sm text-muted-foreground">{profile.bio}</p>
+          )}
+
+          {activeSocials.length > 0 && (
+            <div className="mt-4 flex flex-wrap gap-2">
+              {activeSocials.map((s) => (
+                <a
+                  key={s.key}
+                  href={socialHref(s.key, savedSocials[s.key] ?? "")}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex items-center gap-1.5 rounded-full border bg-secondary/60 px-3 py-1 text-xs transition-colors hover:bg-secondary"
+                >
+                  <s.icon className="size-3.5" /> {s.label}
+                </a>
+              ))}
+            </div>
+          )}
+
+          {tags.length > 0 && (
+            <div className="mt-5">
+              <p className="text-sm font-medium">Tags</p>
+              <div className="mt-2 flex flex-wrap gap-2">
+                {tags.map((t) => (
+                  <span
+                    key={t.id}
+                    className="rounded-full border bg-secondary/50 px-3 py-1 text-xs text-muted-foreground"
+                  >
+                    #{t.name}
+                  </span>
+                ))}
               </div>
-            </Link>
-          ))}
-        </div>
-      )}
+            </div>
+          )}
+
+          <div className="mt-6 rounded-2xl bg-dream p-5 text-primary-foreground shadow-glow">
+            <p className="text-sm font-medium opacity-80">Dreamy totems</p>
+            <p className="font-display text-5xl font-bold">
+              <TotemIcon /> {profile.totems}
+            </p>
+          </div>
+        </section>
+
+        <section className="rounded-3xl border bg-card/70 p-6 backdrop-blur">
+          <h2 className="text-xl font-semibold">Retos</h2>
+          {participations.length > 0 ? (
+            <ul className="mt-4 divide-y">
+              {participations.map((p) => (
+                <li key={p.id} className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 py-3">
+                  <p className="truncate text-sm">{p.title}</p>
+                  <Badge variant="secondary">{STATUS_LABEL[p.status]}</Badge>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="mt-3 text-sm text-muted-foreground">Aún no participa en ningún reto.</p>
+          )}
+        </section>
+      </div>
+
+      <AvatarLightbox
+        open={previewOpen}
+        onOpenChange={setPreviewOpen}
+        url={profile.avatar_url}
+        name={profile.username}
+      />
     </div>
   );
 }
