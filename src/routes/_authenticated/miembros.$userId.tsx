@@ -5,8 +5,8 @@ import { ArrowLeft, Globe, Instagram } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { TotemIcon, UserAvatar } from "@/components/dreamy/brand";
-import { AvatarLightbox } from "@/components/dreamy/avatar-lightbox";
 import { STATUS_LABEL, type ParticipationStatus } from "@/lib/dreamy";
 import { cn } from "@/lib/utils";
 
@@ -222,12 +222,26 @@ function MemberDetailPage() {
         </section>
       </div>
 
-      <AvatarLightbox
-        open={previewOpen}
-        onOpenChange={setPreviewOpen}
-        url={profile.avatar_url}
-        name={profile.username}
-      />
+      <Dialog open={previewOpen} onOpenChange={setPreviewOpen}>
+        <DialogContent className="max-w-sm border bg-card/95 p-4 backdrop-blur">
+          <DialogHeader>
+            <DialogTitle className="truncate text-base">@{profile.username}</DialogTitle>
+          </DialogHeader>
+          <div className="flex aspect-square w-full items-center justify-center overflow-hidden rounded-2xl border bg-secondary/40">
+            {profile.avatar_url ? (
+              <img
+                src={profile.avatar_url}
+                alt={`Foto de perfil de @${profile.username}`}
+                className="h-full w-full object-cover"
+              />
+            ) : (
+              <span className="text-5xl font-bold text-muted-foreground">
+                {profile.username.charAt(0).toUpperCase() || "?"}
+              </span>
+            )}
+          </div>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }
