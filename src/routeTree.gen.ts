@@ -14,6 +14,8 @@ import { Route as AuthenticatedRouteRouteImport } from './routes/_authenticated/
 import { Route as AuthRouteImport } from './routes/auth'
 import { Route as AuthenticatedAdminRouteImport } from './routes/_authenticated/admin'
 import { Route as AuthenticatedAjustesRouteImport } from './routes/_authenticated/ajustes'
+import { Route as AuthenticatedMiembrosRouteImport } from './routes/_authenticated/miembros'
+import { Route as AuthenticatedMiembrosUserIdRouteImport } from './routes/_authenticated/miembros.$userId'
 import { Route as AuthenticatedPerfilRouteImport } from './routes/_authenticated/perfil'
 import { Route as AuthenticatedRetosRouteImport } from './routes/_authenticated/retos'
 
@@ -41,6 +43,17 @@ const AuthenticatedAjustesRoute = AuthenticatedAjustesRouteImport.update({
   path: '/ajustes',
   getParentRoute: () => AuthenticatedRouteRoute,
 } as any)
+const AuthenticatedMiembrosRoute = AuthenticatedMiembrosRouteImport.update({
+  id: '/miembros',
+  path: '/miembros',
+  getParentRoute: () => AuthenticatedRouteRoute,
+} as any)
+const AuthenticatedMiembrosUserIdRoute =
+  AuthenticatedMiembrosUserIdRouteImport.update({
+    id: '/miembros/$userId',
+    path: '/miembros/$userId',
+    getParentRoute: () => AuthenticatedRouteRoute,
+  } as any)
 const AuthenticatedPerfilRoute = AuthenticatedPerfilRouteImport.update({
   id: '/perfil',
   path: '/perfil',
@@ -57,6 +70,8 @@ export interface FileRoutesByFullPath {
   '/auth': typeof AuthRoute
   '/admin': typeof AuthenticatedAdminRoute
   '/ajustes': typeof AuthenticatedAjustesRoute
+  '/miembros': typeof AuthenticatedMiembrosRoute
+  '/miembros/$userId': typeof AuthenticatedMiembrosUserIdRoute
   '/perfil': typeof AuthenticatedPerfilRoute
   '/retos': typeof AuthenticatedRetosRoute
 }
@@ -65,6 +80,8 @@ export interface FileRoutesByTo {
   '/auth': typeof AuthRoute
   '/admin': typeof AuthenticatedAdminRoute
   '/ajustes': typeof AuthenticatedAjustesRoute
+  '/miembros': typeof AuthenticatedMiembrosRoute
+  '/miembros/$userId': typeof AuthenticatedMiembrosUserIdRoute
   '/perfil': typeof AuthenticatedPerfilRoute
   '/retos': typeof AuthenticatedRetosRoute
 }
@@ -75,14 +92,32 @@ export interface FileRoutesById {
   '/auth': typeof AuthRoute
   '/_authenticated/admin': typeof AuthenticatedAdminRoute
   '/_authenticated/ajustes': typeof AuthenticatedAjustesRoute
+  '/_authenticated/miembros': typeof AuthenticatedMiembrosRoute
+  '/_authenticated/miembros/$userId': typeof AuthenticatedMiembrosUserIdRoute
   '/_authenticated/perfil': typeof AuthenticatedPerfilRoute
   '/_authenticated/retos': typeof AuthenticatedRetosRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
-  fullPaths: '/' | '/auth' | '/admin' | '/ajustes' | '/perfil' | '/retos'
+  fullPaths:
+    | '/'
+    | '/auth'
+    | '/admin'
+    | '/ajustes'
+    | '/miembros'
+    | '/miembros/$userId'
+    | '/perfil'
+    | '/retos'
   fileRoutesByTo: FileRoutesByTo
-  to: '/' | '/auth' | '/admin' | '/ajustes' | '/perfil' | '/retos'
+  to:
+    | '/'
+    | '/auth'
+    | '/admin'
+    | '/ajustes'
+    | '/miembros'
+    | '/miembros/$userId'
+    | '/perfil'
+    | '/retos'
   id:
     | '__root__'
     | '/'
@@ -90,6 +125,8 @@ export interface FileRouteTypes {
     | '/auth'
     | '/_authenticated/admin'
     | '/_authenticated/ajustes'
+    | '/_authenticated/miembros'
+    | '/_authenticated/miembros/$userId'
     | '/_authenticated/perfil'
     | '/_authenticated/retos'
   fileRoutesById: FileRoutesById
@@ -137,6 +174,20 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthenticatedAjustesRouteImport
       parentRoute: typeof AuthenticatedRouteRoute
     }
+    '/_authenticated/miembros': {
+      id: '/_authenticated/miembros'
+      path: '/miembros'
+      fullPath: '/miembros'
+      preLoaderRoute: typeof AuthenticatedMiembrosRouteImport
+      parentRoute: typeof AuthenticatedRouteRoute
+    }
+    '/_authenticated/miembros/$userId': {
+      id: '/_authenticated/miembros/$userId'
+      path: '/miembros/$userId'
+      fullPath: '/miembros/$userId'
+      preLoaderRoute: typeof AuthenticatedMiembrosUserIdRouteImport
+      parentRoute: typeof AuthenticatedRouteRoute
+    }
     '/_authenticated/perfil': {
       id: '/_authenticated/perfil'
       path: '/perfil'
@@ -157,6 +208,8 @@ declare module '@tanstack/react-router' {
 interface AuthenticatedRouteRouteChildren {
   AuthenticatedAdminRoute: typeof AuthenticatedAdminRoute
   AuthenticatedAjustesRoute: typeof AuthenticatedAjustesRoute
+  AuthenticatedMiembrosRoute: typeof AuthenticatedMiembrosRoute
+  AuthenticatedMiembrosUserIdRoute: typeof AuthenticatedMiembrosUserIdRoute
   AuthenticatedPerfilRoute: typeof AuthenticatedPerfilRoute
   AuthenticatedRetosRoute: typeof AuthenticatedRetosRoute
 }
@@ -164,6 +217,8 @@ interface AuthenticatedRouteRouteChildren {
 const AuthenticatedRouteRouteChildren: AuthenticatedRouteRouteChildren = {
   AuthenticatedAdminRoute: AuthenticatedAdminRoute,
   AuthenticatedAjustesRoute: AuthenticatedAjustesRoute,
+  AuthenticatedMiembrosRoute: AuthenticatedMiembrosRoute,
+  AuthenticatedMiembrosUserIdRoute: AuthenticatedMiembrosUserIdRoute,
   AuthenticatedPerfilRoute: AuthenticatedPerfilRoute,
   AuthenticatedRetosRoute: AuthenticatedRetosRoute,
 }
