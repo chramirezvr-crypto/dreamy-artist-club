@@ -1,6 +1,5 @@
-import { createFileRoute, useNavigate } from "@tanstack/react-router";
+import { createFileRoute, Link } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
-import { useRef } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import { Badge } from "@/components/ui/badge";
 import { Totems, UserAvatar } from "@/components/dreamy/brand";
@@ -20,10 +19,6 @@ export const Route = createFileRoute("/_authenticated/miembros")({
 });
 
 function MembersPage() {
-  const navigate = useNavigate();
-  const touchStartRef = useRef<{ x: number; y: number } | null>(null);
-  const draggedRef = useRef(false);
-
   const { data: members, isLoading, isError } = useQuery({
     queryKey: ["community-members"],
     queryFn: async () => {
@@ -46,10 +41,6 @@ function MembersPage() {
       }));
     },
   });
-
-  function openMemberProfile(userId: string) {
-    navigate({ to: "/miembros/$userId", params: { userId } });
-  }
 
   return (
     <div className="space-y-6">
@@ -79,53 +70,35 @@ function MembersPage() {
           {members.map((m) => (
             <div
               key={m.id}
-              role="button"
-              tabIndex={0}
-              onPointerDown={(e) => {
-                draggedRef.current = false;
-                touchStartRef.current = { x: e.clientX, y: e.clientY };
-              }}
-              onPointerMove={(e) => {
-                if (!touchStartRef.current) return;
-                const dx = Math.abs(e.clientX - touchStartRef.current.x);
-                const dy = Math.abs(e.clientY - touchStartRef.current.y);
-                if (dx > 10 || dy > 10) {
-                  draggedRef.current = true;
-                }
-              }}
-              onClick={() => {
-                if (draggedRef.current) return;
-                openMemberProfile(m.id);
-              }}
-              onKeyDown={(e) => {
-                if (e.key === "Enter" || e.key === " ") {
-                  e.preventDefault();
-                  openMemberProfile(m.id);
-                }
-              }}
-              className="grid cursor-pointer grid-cols-[auto_minmax(0,1fr)] items-center gap-3 rounded-2xl border bg-card/70 p-4 backdrop-blur transition-colors hover:bg-card/90 active:scale-[0.99] sm:flex"
+              className="grid grid-cols-[auto_minmax(0,1fr)] items-center gap-3 rounded-2xl border bg-card/70 p-4 backdrop-blur transition-colors hover:bg-card/90 sm:flex"
             >
-              <UserAvatar url={m.avatar_url} name={m.username} />
-              <div className="min-w-0 flex-1">
-                <div className="flex flex-wrap items-center gap-2">
-                  <p className="truncate font-semibold">@{m.username}</p>
-                  <Badge variant="secondary">{m.isAdmin ? "Admin" : "Miembro"}</Badge>
+              <Link
+                to="/miembros/$userId"
+                params={{ userId: m.id }}
+                className="contents"
+              >
+                <UserAvatar url={m.avatar_url} name={m.username} />
+                <div className="min-w-0 flex-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <p className="truncate font-semibold">@{m.username}</p>
+                    <Badge variant="secondary">{m.isAdmin ? "Admin" : "Miembro"}</Badge>
+                  </div>
+                  {m.instagram_handle && (
+                    <a
+                      href={`https://instagram.com/${m.instagram_handle}`}
+                      target="_blank"
+                      rel="noreferrer"
+                      onClick={(e) => e.stopPropagation()}
+                      className="mt-0.5 inline-block text-sm text-primary underline-offset-2 hover:underline"
+                    >
+                      @{m.instagram_handle}
+                    </a>
+                  )}
                 </div>
-                {m.instagram_handle && (
-                  <a
-                    href={`https://instagram.com/${m.instagram_handle}`}
-                    target="_blank"
-                    rel="noreferrer"
-                    onClick={(e) => e.stopPropagation()}
-                    className="mt-0.5 inline-block text-sm text-primary underline-offset-2 hover:underline"
-                  >
-                    @{m.instagram_handle}
-                  </a>
-                )}
-              </div>
-              <div className="col-span-2 flex items-center justify-end sm:col-span-1">
-                <Totems value={m.totems} />
-              </div>
+                <div className="col-span-2 flex items-center justify-end sm:col-span-1">
+                  <Totems value={m.totems} />
+                </div>
+              </Link>
             </div>
           ))}
         </div>
