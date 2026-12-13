@@ -1,4 +1,4 @@
-import { createFileRoute, useNavigate } from "@tanstack/react-router";
+import { createFileRoute, Link } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
 import { useRef } from "react";
 import { supabase } from "@/integrations/supabase/client";
@@ -20,9 +20,8 @@ export const Route = createFileRoute("/_authenticated/miembros")({
 });
 
 function MembersPage() {
-  const navigate = useNavigate();
-  const touchStartRef = useRef<{ x: number; y: number } | null>(null);
-  const draggedRef = useRef(false);
+  const startPos = useRef<{ x: number; y: number } | null>(null);
+  const movedTooMuch = useRef(false);
 
   const { data: members, isLoading, isError } = useQuery({
     queryKey: ["community-members"],
@@ -46,10 +45,6 @@ function MembersPage() {
       }));
     },
   });
-
-  function openMemberProfile(userId: string) {
-    navigate({ to: "/miembros/$userId", params: { userId } });
-  }
 
   return (
     <div className="space-y-6">
@@ -77,33 +72,33 @@ function MembersPage() {
       {!isLoading && !isError && members && members.length > 0 && (
         <div className="space-y-3">
           {members.map((m) => (
-            <div
+            <Link
               key={m.id}
-              role="button"
-              tabIndex={0}
+              to="/miembros/$userId"
+              params={{ userId: m.id }}
               onPointerDown={(e) => {
-                draggedRef.current = false;
-                touchStartRef.current = { x: e.clientX, y: e.clientY };
+                movedTooMuch.current = false;
+                startPos.current = { x: e.clientX, y: e.clientY };
               }}
               onPointerMove={(e) => {
-                if (!touchStartRef.current) return;
-                const dx = Math.abs(e.clientX - touchStartRef.current.x);
-                const dy = Math.abs(e.clientY - touchStartRef.current.y);
-                if (dx > 10 || dy > 10) {
-                  draggedRef.current = true;
+                if (!startPos.current) return;
+                if (
+                  Math.abs(e.clientX - startPos.current.x) > 14 ||
+                  Math.abs(e.clientY - startPos.current.y) > 14
+                ) {
+                  movedTooMuch.current = true;
                 }
               }}
-              onClick={() => {
-                if (draggedRef.current) return;
-                openMemberProfile(m.id);
+              onPointerUp={() => {
+                startPos.current = null;
               }}
-              onKeyDown={(e) => {
-                if (e.key === "Enter" || e.key === " ") {
+              onClick={(e) => {
+                if (movedTooMuch.current) {
                   e.preventDefault();
-                  openMemberProfile(m.id);
+                  movedTooMuch.current = false;
                 }
               }}
-              className="grid cursor-pointer grid-cols-[auto_minmax(0,1fr)] items-center gap-3 rounded-2xl border bg-card/70 p-4 backdrop-blur transition-colors hover:bg-card/90 active:scale-[0.99] sm:flex"
+              className="grid grid-cols-[auto_minmax(0,1fr)] items-center gap-3 rounded-2xl border bg-card/70 p-4 backdrop-blur transition-colors hover:bg-card/90 active:scale-[0.99] sm:flex"
             >
               <UserAvatar url={m.avatar_url} name={m.username} />
               <div className="min-w-0 flex-1">
@@ -126,7 +121,7 @@ function MembersPage() {
               <div className="col-span-2 flex items-center justify-end sm:col-span-1">
                 <Totems value={m.totems} />
               </div>
-            </div>
+            </Link>
           ))}
         </div>
       )}
