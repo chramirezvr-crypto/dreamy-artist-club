@@ -1,6 +1,6 @@
 import { createFileRoute, Link, Outlet, redirect, useNavigate } from "@tanstack/react-router";
 import { useQueryClient } from "@tanstack/react-query";
-import { LayoutGrid, LogOut, Shield, UserRound } from "lucide-react";
+import { LayoutGrid, LogOut, Shield, UserRound, Users } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
 import { Button } from "@/components/ui/button";
 import { Logo, Totems } from "@/components/dreamy/brand";
@@ -58,6 +58,7 @@ function Layout() {
 
   const links = [
     { to: "/retos" as const, label: "Retos", icon: LayoutGrid },
+    { to: "/miembros" as const, label: "Miembros", icon: Users },
     { to: "/perfil" as const, label: "Perfil", icon: UserRound },
   ];
 
