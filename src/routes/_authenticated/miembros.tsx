@@ -70,35 +70,40 @@ function MembersPage() {
           {members.map((m) => (
             <div
               key={m.id}
-              className="grid grid-cols-[auto_minmax(0,1fr)] items-center gap-3 rounded-2xl border bg-card/70 p-4 backdrop-blur transition-colors hover:bg-card/90 sm:flex"
+              className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 rounded-2xl border bg-card/70 p-4 backdrop-blur transition-colors hover:bg-card/90"
             >
               <Link
                 to="/miembros/$userId"
                 params={{ userId: m.id }}
-                className="contents"
+                className="flex min-w-0 items-center gap-3"
               >
-                <UserAvatar url={m.avatar_url} name={m.username} />
+                <UserAvatar url={m.avatar_url} name={m.username} className="shrink-0" />
                 <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-center gap-2">
                     <p className="truncate font-semibold">@{m.username}</p>
                     <Badge variant="secondary">{m.isAdmin ? "Admin" : "Miembro"}</Badge>
                   </div>
                   {m.instagram_handle && (
-                    <a
-                      href={`https://instagram.com/${m.instagram_handle}`}
-                      target="_blank"
-                      rel="noreferrer"
-                      onClick={(e) => e.stopPropagation()}
-                      className="mt-0.5 inline-block text-sm text-primary underline-offset-2 hover:underline"
-                    >
+                    <span className="mt-0.5 block truncate text-sm text-primary">
                       @{m.instagram_handle}
-                    </a>
+                    </span>
                   )}
                 </div>
-                <div className="col-span-2 flex items-center justify-end sm:col-span-1">
-                  <Totems value={m.totems} />
-                </div>
               </Link>
+
+              <div className="flex flex-col items-end gap-1.5">
+                <Totems value={m.totems} />
+                {m.instagram_handle && (
+                  <a
+                    href={`https://instagram.com/${m.instagram_handle}`}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="text-xs text-muted-foreground underline-offset-2 hover:text-primary hover:underline"
+                  >
+                    Ver IG
+                  </a>
+                )}
+              </div>
             </div>
           ))}
         </div>
