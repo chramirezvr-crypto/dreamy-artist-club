@@ -1,4 +1,4 @@
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, Link } from "@tanstack/react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import { Camera, Globe, Instagram, Settings } from "lucide-react";
@@ -10,7 +10,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { TotemIcon, UserAvatar } from "@/components/dreamy/brand";
-import { Link } from "@tanstack/react-router";
+import { AvatarLightbox } from "@/components/dreamy/avatar-lightbox";
 import { useTags } from "@/lib/branding";
 import { useMe } from "@/lib/session";
 import { STATUS_LABEL, formatDate } from "@/lib/dreamy";
@@ -37,6 +37,7 @@ function ProfilePage() {
   const [displayName, setDisplayName] = useState("");
   const [socials, setSocials] = useState<Record<string, string>>({});
   const [uploading, setUploading] = useState(false);
+  const [previewOpen, setPreviewOpen] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -114,18 +115,28 @@ function ProfilePage() {
     <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.3fr)]">
       <section className="rounded-3xl border bg-card/70 p-6 backdrop-blur">
         <div className="flex items-center gap-4">
-          <button
-            type="button"
-            onClick={() => fileRef.current?.click()}
-            disabled={uploading}
-            aria-label="Cambiar foto de perfil"
-            className="relative shrink-0 rounded-full"
-          >
-            <UserAvatar url={me.profile.avatar_url} name={me.profile.username} className="size-20 text-3xl" />
-            <span className="absolute -bottom-1 -right-1 grid size-8 place-items-center rounded-full bg-dream text-primary-foreground shadow-glow">
+          <div className="relative shrink-0">
+            <button
+              type="button"
+              onClick={() => setPreviewOpen(true)}
+              aria-label="Ver foto de perfil en grande"
+              className="block rounded-full transition-transform active:scale-95"
+            >
+              <UserAvatar url={me.profile.avatar_url} name={me.profile.username} className="size-20 text-3xl" />
+            </button>
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                fileRef.current?.click();
+              }}
+              disabled={uploading}
+              aria-label="Cambiar foto de perfil"
+              className="absolute -bottom-1 -right-1 grid size-8 place-items-center rounded-full bg-dream text-primary-foreground shadow-glow"
+            >
               <Camera className="size-4" />
-            </span>
-          </button>
+            </button>
+          </div>
           <input ref={fileRef} type="file" accept="image/*" className="hidden" onChange={(e) => e.target.files?.[0] && uploadAvatar(e.target.files[0])} />
           <div className="min-w-0">
             <h1 className="truncate text-2xl font-bold">{me.profile.display_name || `@${me.profile.username}`}</h1>
@@ -219,6 +230,13 @@ function ProfilePage() {
           )}
         </section>
       </div>
+
+      <AvatarLightbox
+        open={previewOpen}
+        onOpenChange={setPreviewOpen}
+        url={me.profile.avatar_url}
+        name={me.profile.username}
+      />
     </div>
   );
 }
