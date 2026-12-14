@@ -54,26 +54,38 @@ export function AvisosModal({ open, onOpenChange, isAdmin }: Props) {
 
   async function handleCreateAviso(e: React.FormEvent) {
     e.preventDefault();
-    if (!title.trim() || !content.trim()) return;
+    const cleanTitle = title.trim();
+    const cleanContent = content.trim();
+    if (!cleanTitle || !cleanContent) return;
+
     setBusy(true);
     const { error } = await supabase.from("announcements").insert({
-      title: title.trim(),
-      content: content.trim(),
+      title: cleanTitle,
+      content: cleanContent,
     });
-    setBusy(false);
+
     if (error) {
+      setBusy(false);
       toast.error("No se pudo publicar el aviso");
       return;
     }
+
     toast.success("Aviso publicado");
     setTitle("");
     setContent("");
     setShowForm(false);
     queryClient.invalidateQueries({ queryKey: ["announcements"] });
-    // Enviar notificación a todos los dispositivos suscritos
-sendAnnouncementPushFn({
-  data: { title: title.trim(), content: content.trim() }
-}).catch((err) => console.error("Error push:", err));
+
+    // Esperar a que se dispare la server function de notificación push
+    try {
+      await sendAnnouncementPushFn({
+        data: { title: cleanTitle, content: cleanContent },
+      });
+    } catch (err) {
+      console.error("Error push:", err);
+    } finally {
+      setBusy(false);
+    }
   }
 
   async function handleDeleteAviso(id: string) {
@@ -166,7 +178,7 @@ sendAnnouncementPushFn({
                   required
                 />
                 <Button type="submit" disabled={busy} className="w-full rounded-full">
-                  Publicar
+                  {busy ? "Publicando…" : "Publicar"}
                 </Button>
               </form>
             )}
