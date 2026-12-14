@@ -1,6 +1,6 @@
 import { createFileRoute, Link, Outlet, redirect, useNavigate } from "@tanstack/react-router";
-import { useQueryClient } from "@tanstack/react-query";
-import { LayoutGrid, LogOut, Shield, UserRound, Users } from "lucide-react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { LayoutGrid, LogOut, Megaphone, Shield, UserRound, Users } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
 import { Button } from "@/components/ui/button";
 import { Logo, Totems } from "@/components/dreamy/brand";
@@ -11,6 +11,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { INSTAGRAM_RULE, cleanInstagram } from "@/lib/dreamy";
 import { applyTheme, useThemes } from "@/lib/branding";
+import { AvisosModal } from "@/components/dreamy/avisos-modal";
 
 export const Route = createFileRoute("/_authenticated")({
   ssr: false,
@@ -26,6 +27,23 @@ function Layout() {
   const queryClient = useQueryClient();
   const navigate = useNavigate();
   const { data: themes } = useThemes();
+  const [avisosOpen, setAvisosOpen] = useState(false);
+
+  // Consulta ligera de solicitudes pendientes para mostrar indicador al admin
+  const { data: pendingCount = 0 } = useQuery({
+    queryKey: ["pending-count"],
+    queryFn: async () => {
+      const { count, error } = await supabase
+        .from("profiles")
+        .select("id", { count: "exact", head: true })
+        .eq("membership_status", "pending");
+      if (error) return 0;
+      return count || 0;
+    },
+    enabled: Boolean(me?.isAdmin),
+    refetchInterval: 30000,
+  });
+
   const themeId = me?.profile.theme_id;
   const theme = themes?.find((t) => t.id === themeId);
   useEffect(() => {
@@ -40,18 +58,50 @@ function Layout() {
     navigate({ to: "/auth", replace: true });
   }
 
+  // 1. Bloqueo por baneo
   if (me?.profile.is_banned) {
     return (
       <div className="flex min-h-screen items-center justify-center px-5">
         <div className="w-full max-w-sm space-y-4 rounded-3xl border bg-card/70 p-6 text-center">
           <h1 className="text-2xl font-bold">Tu cuenta ha sido suspendida</h1>
-          <p className="text-muted-foreground">Motivo: {me.profile.ban_reason}</p>
+          <p className="text-muted-foreground">Motivo: {me.profile.ban_reason || "Infracción de normas"}</p>
           <Button onClick={signOut} className="w-full rounded-full">Cerrar sesión</Button>
         </div>
       </div>
     );
   }
 
+  // 2. Bloqueo por solicitud rechazada
+  if ((me?.profile as any)?.membership_status === "rejected") {
+    return (
+      <div className="flex min-h-screen items-center justify-center px-5">
+        <div className="w-full max-w-sm space-y-4 rounded-3xl border bg-card/70 p-6 text-center">
+          <h1 className="text-2xl font-bold">Solicitud no aprobada</h1>
+          <p className="text-sm text-muted-foreground">
+            Intenta de nuevo en 24 horas, por ahora ponte en contacto con los administradores mediante Instagram.
+          </p>
+          <Button onClick={signOut} className="w-full rounded-full">Cerrar sesión</Button>
+        </div>
+      </div>
+    );
+  }
+
+  // 3. Bloqueo por solicitud en revisión
+  if ((me?.profile as any)?.membership_status === "pending" && !me?.isAdmin) {
+    return (
+      <div className="flex min-h-screen items-center justify-center px-5">
+        <div className="w-full max-w-sm space-y-4 rounded-3xl border bg-card/70 p-6 text-center">
+          <h1 className="text-2xl font-bold">Solicitud en revisión</h1>
+          <p className="text-sm text-muted-foreground">
+            Tu cuenta está pendiente de aprobación por los administradores. En cuanto sea validada podrás ingresar a los retos y actividades.
+          </p>
+          <Button onClick={signOut} variant="outline" className="w-full rounded-full">Cerrar sesión</Button>
+        </div>
+      </div>
+    );
+  }
+
+  // 4. Bloqueo por falta de Instagram
   if (me && !me.profile.instagram_handle) {
     return <InstagramRequired userId={me.profile.id} onSignOut={signOut} />;
   }
@@ -82,6 +132,23 @@ function Layout() {
             ))}
           </nav>
           <div className="flex items-center gap-2">
+            {/* Botón de Avisos / Solicitudes */}
+            <Button
+              variant="ghost"
+              size="icon"
+              onClick={() => setAvisosOpen(true)}
+              className="relative"
+              aria-label="Avisos"
+            >
+              <Megaphone className="size-4" />
+              {me?.isAdmin && pendingCount > 0 && (
+                <span className="absolute -top-0.5 -right-0.5 flex size-2.5">
+                  <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-destructive opacity-75" />
+                  <span className="relative inline-flex size-2.5 rounded-full bg-destructive" />
+                </span>
+              )}
+            </Button>
+
             {me?.isAdmin && (
               <Link
                 to="/admin"
@@ -103,6 +170,13 @@ function Layout() {
       <main className="mx-auto max-w-5xl px-4 py-6">
         <Outlet />
       </main>
+
+      <AvisosModal
+        open={avisosOpen}
+        onOpenChange={setAvisosOpen}
+        isAdmin={me?.isAdmin}
+      />
+
       <nav className="fixed inset-x-0 bottom-0 z-20 flex justify-around border-t bg-background/90 py-2 backdrop-blur sm:hidden">
         {links.map((l) => (
           <Link
@@ -124,6 +198,7 @@ function InstagramRequired({ userId, onSignOut }: { userId: string; onSignOut: (
   const queryClient = useQueryClient();
   const [value, setValue] = useState("");
   const [busy, setBusy] = useState(false);
+
   async function save(e: React.FormEvent) {
     e.preventDefault();
     const ig = cleanInstagram(value);
@@ -141,6 +216,7 @@ function InstagramRequired({ userId, onSignOut }: { userId: string; onSignOut: (
     toast.success("¡Listo! Gracias.");
     queryClient.invalidateQueries({ queryKey: ["me"] });
   }
+
   return (
     <div className="flex min-h-screen items-center justify-center px-5">
       <form onSubmit={save} className="w-full max-w-sm space-y-4 rounded-3xl border bg-card/70 p-6">
