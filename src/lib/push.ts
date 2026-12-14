@@ -2,8 +2,9 @@
 import { supabase } from "@/integrations/supabase/client";
 
 function urlBase64ToUint8Array(base64String: string) {
-  const padding = "=".repeat((4 - (base64String.length % 4)) % 4);
-  const base64 = (base64String + padding).replace(/-/g, "+").replace(/_/g, "/");
+  const cleanKey = base64String.trim();
+  const padding = "=".repeat((4 - (cleanKey.length % 4)) % 4);
+  const base64 = (cleanKey + padding).replace(/-/g, "+").replace(/_/g, "/");
   const rawData = window.atob(base64);
   const outputArray = new Uint8Array(rawData.length);
   for (let i = 0; i < rawData.length; ++i) {
@@ -17,7 +18,7 @@ export async function subscribeToPush(userId: string, vapidPublicKey: string) {
     throw new Error("Tu navegador o dispositivo no soporta notificaciones push.");
   }
 
-  if (!vapidPublicKey) {
+  if (!vapidPublicKey?.trim()) {
     throw new Error("Falta la clave pública VAPID en las variables de entorno.");
   }
 
@@ -31,7 +32,13 @@ export async function subscribeToPush(userId: string, vapidPublicKey: string) {
   const registration = await navigator.serviceWorker.register("/sw.js");
   await navigator.serviceWorker.ready;
 
-  // 3. Crear o recuperar la suscripción
+  // 3. Limpiar suscripción anterior si existía para evitar conflictos al rotar VAPID
+  const existingSub = await registration.pushManager.getSubscription();
+  if (existingSub) {
+    await existingSub.unsubscribe().catch(() => {});
+  }
+
+  // 4. Crear la nueva suscripción
   const subscription = await registration.pushManager.subscribe({
     userVisibleOnly: true,
     applicationServerKey: urlBase64ToUint8Array(vapidPublicKey),
@@ -46,7 +53,7 @@ export async function subscribeToPush(userId: string, vapidPublicKey: string) {
     throw new Error("No se pudieron obtener las claves del dispositivo.");
   }
 
-  // 4. Guardar en la tabla push_subscriptions
+  // 5. Guardar en la tabla push_subscriptions
   const { error } = await (supabase.from as any)("push_subscriptions").upsert(
     {
       user_id: userId,
