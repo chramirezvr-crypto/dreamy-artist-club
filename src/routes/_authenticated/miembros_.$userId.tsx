@@ -10,7 +10,7 @@ import { TotemIcon, UserAvatar } from "@/components/dreamy/brand";
 import { STATUS_LABEL, type ParticipationStatus } from "@/lib/dreamy";
 import { cn } from "@/lib/utils";
 
-export const Route = createFileRoute("/_authenticated/miembros/$userId")({
+export const Route = createFileRoute("/_authenticated/miembros_/$userId")({
   head: () => ({
     meta: [
       { title: "Perfil de artista — Dreamy & Artist" },
