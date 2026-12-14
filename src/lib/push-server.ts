@@ -1,23 +1,32 @@
 import webpush from "web-push";
+import { supabaseAdmin } from "@/integrations/supabase/client.server";
 
-webpush.setVapidDetails(
-  "mailto:admin@dreamyartist.app",
-  process.env.VAPID_PUBLIC_KEY!,
-  process.env.VAPID_PRIVATE_KEY!
-);
+function initWebPush() {
+  const publicKey = process.env["VAPID_PUBLIC_KEY"];
+  const privateKey = process.env["VAPID_PRIVATE_KEY"];
 
-export async function broadcastPushNotification(title: string, body: string, url: string) {
+  if (publicKey && privateKey) {
+    webpush.setVapidDetails(
+      "mailto:admin@dreamyartist.app",
+      publicKey,
+      privateKey
+    );
+  }
+}
+
+export async function broadcastPushNotification(title: string, body: string, url = "/retos") {
+  initWebPush();
+
   // 1. Obtener todas las suscripciones activas
-  const { data: subscriptions } = await supabaseAdmin
-    .from("push_subscriptions")
+  const { data: subscriptions, error } = await (supabaseAdmin.from as any)("push_subscriptions")
     .select("endpoint, p256dh, auth");
 
-  if (!subscriptions || subscriptions.length === 0) return;
+  if (error || !subscriptions || subscriptions.length === 0) return;
 
   const payload = JSON.stringify({ title, body, url });
 
   // 2. Enviar a cada dispositivo en paralelo
-  const promises = subscriptions.map(async (sub) => {
+  const promises = (subscriptions as Array<{ endpoint: string; p256dh: string; auth: string }>).map(async (sub) => {
     try {
       await webpush.sendNotification(
         {
@@ -30,9 +39,9 @@ export async function broadcastPushNotification(title: string, body: string, url
         payload
       );
     } catch (err: any) {
-      // Si el usuario desinstaló la app o revocó el permiso, se elimina la suscripción caducada (código 410 o 404)
-      if (err.statusCode === 410 || err.statusCode === 404) {
-        await supabaseAdmin.from("push_subscriptions").delete().eq("endpoint", sub.endpoint);
+      // Si el usuario desinstaló la app o revocó el permiso (410 Gone / 404 Not Found), limpiamos la suscripción
+      if (err?.statusCode === 410 || err?.statusCode === 404) {
+        await (supabaseAdmin.from as any)("push_subscriptions").delete().eq("endpoint", sub.endpoint);
       }
     }
   });
