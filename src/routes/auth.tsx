@@ -73,8 +73,8 @@ function AuthPage() {
         password,
         options: { data: { username: normalizeUsername(username), instagram: ig } },
       });
-      setBusy(false);
       if (error) {
+        setBusy(false);
         toast.error(
           error.message.toLowerCase().includes("registered")
             ? "Ese nombre de usuario ya está en uso."
@@ -84,15 +84,21 @@ function AuthPage() {
         );
         return;
       }
-      toast.success("¡Bienvenida/o a Dreamy & Artist!");
-      // Avisar a los administradores de la nueva solicitud
-notifyAdminsNewMemberFn({
-  data: {
-    username: normalizeUsername(username),
-    instagram: ig,
-  },
-}).catch((err) => console.error("Error push admin:", err));
 
+      toast.success("¡Bienvenida/o a Dreamy & Artist!");
+
+      try {
+        await notifyAdminsNewMemberFn({
+          data: {
+            username: normalizeUsername(username),
+            instagram: ig,
+          },
+        });
+      } catch (err) {
+        console.error("Error push admin:", err);
+      }
+
+      setBusy(false);
     } else {
       const { error } = await supabase.auth.signInWithPassword({ email, password });
       setBusy(false);
@@ -117,15 +123,15 @@ notifyAdminsNewMemberFn({
           </TabsList>
         </Tabs>
         <form onSubmit={submit} className="mt-6 space-y-4">
-         <label className="flex items-center gap-2 text-sm text-muted-foreground cursor-pointer select-none">
-  <input
-    type="checkbox"
-    checked={rememberMe}
-    onChange={(e) => setRememberMe(e.target.checked)}
-    className="h-4 w-4 rounded border-border accent-primary"
-  />
-  <span>Mantener sesión iniciada</span>
-</label>
+          <label className="flex items-center gap-2 text-sm text-muted-foreground cursor-pointer select-none">
+            <input
+              type="checkbox"
+              checked={rememberMe}
+              onChange={(e) => setRememberMe(e.target.checked)}
+              className="h-4 w-4 rounded border-border accent-primary"
+            />
+            <span>Mantener sesión iniciada</span>
+          </label>
           <div className="space-y-2">
             <Label htmlFor="username">Nombre de usuario</Label>
             <Input id="username" autoComplete="username" value={username} onChange={(e) => setUsername(e.target.value)} placeholder="luna.artista" />
@@ -140,22 +146,22 @@ notifyAdminsNewMemberFn({
           <div className="space-y-2">
             <Label htmlFor="password">Contraseña</Label>
             <div className="relative">
-            <Input
-              id="password"
-              type={showPw ? "text" : "password"}
-              className="pr-11"
-              autoComplete={mode === "login" ? "current-password" : "new-password"}
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-            />
-            <button
-              type="button"
-              onClick={() => setShowPw((v) => !v)}
-              aria-label={showPw ? "Ocultar contraseña" : "Mostrar contraseña"}
-              className="absolute inset-y-0 right-0 flex w-11 items-center justify-center text-muted-foreground hover:text-foreground"
-            >
-              {showPw ? <EyeOff className="size-4" /> : <Eye className="size-4" />}
-            </button>
+              <Input
+                id="password"
+                type={showPw ? "text" : "password"}
+                className="pr-11"
+                autoComplete={mode === "login" ? "current-password" : "new-password"}
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+              />
+              <button
+                type="button"
+                onClick={() => setShowPw((v) => !v)}
+                aria-label={showPw ? "Ocultar contraseña" : "Mostrar contraseña"}
+                className="absolute inset-y-0 right-0 flex w-11 items-center justify-center text-muted-foreground hover:text-foreground"
+              >
+                {showPw ? <EyeOff className="size-4" /> : <Eye className="size-4" />}
+              </button>
             </div>
           </div>
           <Button type="submit" disabled={busy} className="w-full rounded-full bg-dream">
