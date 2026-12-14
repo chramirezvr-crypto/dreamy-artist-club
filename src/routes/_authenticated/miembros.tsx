@@ -73,7 +73,7 @@ function MembersPage() {
               className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 rounded-2xl border bg-card/70 p-4 backdrop-blur transition-all duration-150 hover:bg-card/90 active:scale-[0.98]"
             >
               <Link
-                to="/miembros/$userId"
+                to="/miembros_/$userId"
                 params={{ userId: m.id }}
                 className="flex min-w-0 items-center gap-3"
               >
