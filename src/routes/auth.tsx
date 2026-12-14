@@ -9,6 +9,7 @@ import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Eye, EyeOff } from "lucide-react";
 import { Logo } from "@/components/dreamy/brand";
 import { INSTAGRAM_RULE, cleanInstagram, normalizeUsername, usernameToEmail, validateUsername } from "@/lib/dreamy";
+import { notifyAdminsNewMemberFn } from "@/lib/push-server";
 
 export const Route = createFileRoute("/auth")({
   head: () => ({
@@ -84,6 +85,14 @@ function AuthPage() {
         return;
       }
       toast.success("¡Bienvenida/o a Dreamy & Artist!");
+      // Avisar a los administradores de la nueva solicitud
+notifyAdminsNewMemberFn({
+  data: {
+    username: normalizeUsername(username),
+    instagram: ig,
+  },
+}).catch((err) => console.error("Error push admin:", err));
+
     } else {
       const { error } = await supabase.auth.signInWithPassword({ email, password });
       setBusy(false);
