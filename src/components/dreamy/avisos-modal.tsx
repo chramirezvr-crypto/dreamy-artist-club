@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { toast } from "sonner";
+import { sendAnnouncementPushFn } from "@/lib/push-server";
 
 interface Props {
   open: boolean;
@@ -69,6 +70,10 @@ export function AvisosModal({ open, onOpenChange, isAdmin }: Props) {
     setContent("");
     setShowForm(false);
     queryClient.invalidateQueries({ queryKey: ["announcements"] });
+    // Enviar notificación a todos los dispositivos suscritos
+sendAnnouncementPushFn({
+  data: { title: title.trim(), content: content.trim() }
+}).catch((err) => console.error("Error push:", err));
   }
 
   async function handleDeleteAviso(id: string) {
