@@ -28,8 +28,9 @@ function Layout() {
   const navigate = useNavigate();
   const { data: themes } = useThemes();
   const [avisosOpen, setAvisosOpen] = useState(false);
+  const [hasUnreadAvisos, setHasUnreadAvisos] = useState(false);
 
-  // Consulta ligera de solicitudes pendientes para mostrar indicador al admin
+  // Consulta ligera de solicitudes pendientes para administradores
   const { data: pendingCount = 0 } = useQuery({
     queryKey: ["pending-count"],
     queryFn: async () => {
@@ -43,6 +44,37 @@ function Layout() {
     enabled: Boolean(me?.isAdmin),
     refetchInterval: 30000,
   });
+
+  // Consulta de la fecha del aviso más reciente para detectar novedades
+  const { data: latestAnnouncement } = useQuery({
+    queryKey: ["latest-announcement-date"],
+    queryFn: async () => {
+      const { data, error } = await supabase
+        .from("announcements")
+        .select("created_at")
+        .order("created_at", { ascending: false })
+        .limit(1)
+        .maybeSingle();
+      if (error) return null;
+      return data?.created_at ? new Date(data.created_at).getTime() : null;
+    },
+    refetchInterval: 30000,
+  });
+
+  // Detecta si hay avisos sin leer comparando con localStorage
+  useEffect(() => {
+    if (!latestAnnouncement) return;
+    const lastSeen = Number(localStorage.getItem("dreamy_last_seen_aviso") || "0");
+    if (latestAnnouncement > lastSeen) {
+      setHasUnreadAvisos(true);
+    }
+  }, [latestAnnouncement]);
+
+  function handleOpenAvisos() {
+    setAvisosOpen(true);
+    setHasUnreadAvisos(false);
+    localStorage.setItem("dreamy_last_seen_aviso", Date.now().toString());
+  }
 
   const themeId = me?.profile.theme_id;
   const theme = themes?.find((t) => t.id === themeId);
@@ -112,6 +144,8 @@ function Layout() {
     { to: "/perfil" as const, label: "Perfil", icon: UserRound },
   ];
 
+  const showNotificationDot = hasUnreadAvisos || (Boolean(me?.isAdmin) && pendingCount > 0);
+
   return (
     <div className="min-h-screen pb-24 sm:pb-8">
       <header className="sticky top-0 z-20 border-b bg-background/70 backdrop-blur">
@@ -132,19 +166,19 @@ function Layout() {
             ))}
           </nav>
           <div className="flex items-center gap-2">
-            {/* Botón de Avisos / Solicitudes */}
+            {/* Botón de Megáfono con punto rojo si hay mensajes o solicitudes nuevas */}
             <Button
               variant="ghost"
               size="icon"
-              onClick={() => setAvisosOpen(true)}
+              onClick={handleOpenAvisos}
               className="relative"
               aria-label="Avisos"
             >
               <Megaphone className="size-4" />
-              {me?.isAdmin && pendingCount > 0 && (
+              {showNotificationDot && (
                 <span className="absolute -top-0.5 -right-0.5 flex size-2.5">
-                  <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-destructive opacity-75" />
-                  <span className="relative inline-flex size-2.5 rounded-full bg-destructive" />
+                  <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-rose-500 opacity-75" />
+                  <span className="relative inline-flex size-2.5 rounded-full bg-rose-500" />
                 </span>
               )}
             </Button>
@@ -167,6 +201,7 @@ function Layout() {
           </div>
         </div>
       </header>
+
       <main className="mx-auto max-w-5xl px-4 py-6">
         <Outlet />
       </main>
