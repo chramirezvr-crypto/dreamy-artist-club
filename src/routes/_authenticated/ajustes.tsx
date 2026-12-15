@@ -1,301 +1,791 @@
-import { useState, useEffect } from "react";
-import { createFileRoute, Link } from "@tanstack/react-router";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useEffect, useRef, useState } from "react";
+import { createFileRoute } from "@tanstack/react-router";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
+  Archive,
   ArrowLeft,
-  Bell,
-  BellOff,
+  CalendarClock,
   Check,
+  CheckCircle2,
+  Clock,
   HelpCircle,
-  Loader2,
   MoreVertical,
-  PanelBottom,
-  Sparkles,
+  Send,
+  SlidersHorizontal,
+  Upload,
+  Users,
+  X,
 } from "lucide-react";
 import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
-import { useMe } from "@/lib/session";
-import { useThemes } from "@/lib/branding";
-import { cn } from "@/lib/utils";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { subscribeToPush, isPushSubscribed } from "@/lib/push";
-import { getStoredNavStyle, setStoredNavStyle, type NavStyle } from "@/lib/nav-style";
+import { Totems } from "@/components/dreamy/brand";
+import { useMe } from "@/lib/session";
+import { ACTIVITY_TYPES, STATUS_LABEL, TYPE_LABEL, formatDate, type Activity, type ActivityType } from "@/lib/dreamy";
+import { cn } from "@/lib/utils";
 
-export const Route = createFileRoute("/_authenticated/ajustes")({
-  head: () => ({
-    meta: [
-      { title: "Ajustes — Dreamy & Artist" },
-      { name: "description", content: "Elige la paleta de colores y configura las notificaciones de tu app." },
-      { property: "og:title", content: "Ajustes — Dreamy & Artist" },
-      { property: "og:description", content: "Elige la paleta de colores y configura las notificaciones de tu app." },
-    ],
-  }),
-  component: SettingsPage,
-});
+type TypeFilter = ActivityType | "all";
+type SectionView = "board" | "confirmed" | "completed" | "expired";
+type SortBy = "default" | "date" | "name" | "totems";
 
-const DEFAULT = {
-  id: null,
-  name: "Dreamy Violeta (original)",
-  colors: ["#e9a3e0", "#a9a6f0", "#f3c27a", "#1a1530"],
-  background_url: null as string | null,
+type RetosSearch = {
+  tipo?: TypeFilter;
+  vista?: "confirmed" | "completed" | "expired";
+  orden?: Exclude<SortBy, "default">;
 };
 
-function SettingsPage() {
+type ParticipationRow = {
+  id: string;
+  activity_id: string;
+  user_id: string;
+  status: string;
+  submission_url?: string | null;
+};
+
+const AWAITING_COMPLETION_STATUSES = new Set([
+  "confirmed",
+  "submitted",
+  "pending_review",
+  "in_review",
+  "delivered",
+]);
+
+const MAX_ARTWORK_BYTES = 25 * 1024 * 1024; // 25 MB para ilustraciones sin compresión
+
+export const Route = createFileRoute("/_authenticated/retos")({
+  validateSearch: (s: Record<string, unknown>): RetosSearch => {
+    const tipo = s["tipo"];
+    const vista = s["vista"];
+    const orden = s["orden"];
+    return {
+      ...(tipo === "daily" || tipo === "weekly" || tipo === "monthly" ? { tipo } : {}),
+      ...(vista === "confirmed" || vista === "completed" || vista === "expired" ? { vista } : {}),
+      ...(orden === "date" || orden === "name" || orden === "totems" ? { orden } : {}),
+    };
+  },
+  head: () => ({
+    meta: [
+      { title: "Retos — Dreamy & Artist" },
+      { name: "description", content: "Tablero de actividades y retos de la comunidad." },
+      { property: "og:title", content: "Retos — Dreamy & Artist" },
+      { property: "og:description", content: "Tablero de actividades y retos de la comunidad." },
+      { property: "og:type", content: "website" },
+      { name: "twitter:card", content: "summary" },
+    ],
+  }),
+  component: Board,
+});
+
+export const boardQuery = {
+  queryKey: ["board"],
+  queryFn: async () => {
+    const [{ data: activities, error }, { data: parts }] = await Promise.all([
+      supabase.from("activities").select("*").order("deadline", { ascending: true }),
+      supabase.from("participations").select("*"),
+    ]);
+    if (error) throw error;
+    return {
+      activities: (activities ?? []) as Activity[],
+      parts: (parts ?? []) as ParticipationRow[],
+    };
+  },
+};
+
+function getCompactBadgeLabel(typeFilter: TypeFilter, sortBy: SortBy): string {
+  if (sortBy === "name") return "A→Z";
+  if (sortBy === "date") return "Fecha";
+  if (sortBy === "totems") return "Totems";
+  if (typeFilter !== "all") return TYPE_LABEL[typeFilter];
+  return "Todos";
+}
+
+function getParticipationBadgeText(status: string): string {
+  if (status in STATUS_LABEL) {
+    return STATUS_LABEL[status as keyof typeof STATUS_LABEL];
+  }
+  if (status === "submitted" || status === "pending_review" || status === "in_review" || status === "delivered") {
+    return "Entregado · En revisión";
+  }
+  return status;
+}
+
+function Board() {
+  const { tipo, vista, orden } = Route.useSearch();
+  const navigate = Route.useNavigate();
+
+  const typeFilter: TypeFilter = tipo ?? "all";
+  const section: SectionView =
+    vista === "confirmed" || vista === "completed" || vista === "expired" ? vista : "board";
+  const sortBy: SortBy = orden ?? "default";
+
   const { data: me } = useMe();
-  const { data: themes } = useThemes();
   const qc = useQueryClient();
+  const { data, isLoading } = useQuery(boardQuery);
 
   const [menuOpen, setMenuOpen] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
-  const [navStyle, setNavStyle] = useState<NavStyle>(() => getStoredNavStyle());
+  const [filterMenuOpen, setFilterMenuOpen] = useState(false);
+  const [selectedActivity, setSelectedActivity] = useState<Activity | null>(null);
+  const [deliveryComposerOpen, setDeliveryComposerOpen] = useState(false);
+  const [selectedFile, setSelectedFile] = useState<File | null>(null);
+  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
 
-  // Estado de las notificaciones
-  const [pushActive, setPushActive] = useState<boolean | null>(null);
-  const [pushBusy, setPushBusy] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
-    isPushSubscribed().then(setPushActive);
-  }, []);
-
-  const handleEnablePush = async () => {
-    if (!me?.profile?.id) return;
-    setPushBusy(true);
-    try {
-      const publicKey = import.meta.env.VITE_VAPID_PUBLIC_KEY;
-      await subscribeToPush(me.profile.id, publicKey);
-      setPushActive(true);
-      toast.success("¡Notificaciones activadas en este dispositivo!");
-    } catch (err: any) {
-      toast.error(err.message || "No se pudieron activar las notificaciones");
-    } finally {
-      setPushBusy(false);
+    if (!selectedFile) {
+      setPreviewUrl(null);
+      return;
     }
-  };
+    const objectUrl = URL.createObjectURL(selectedFile);
+    setPreviewUrl(objectUrl);
+    return () => URL.revokeObjectURL(objectUrl);
+  }, [selectedFile]);
 
-  const handleChangeNavStyle = (next: NavStyle) => {
-    setNavStyle(next);
-    setStoredNavStyle(next);
-    toast.success(next === "bubble" ? "Barra tipo burbuja activada" : "Barra tipo caja activada");
-  };
+  function openChallengeModal(activity: Activity) {
+    setSelectedActivity(activity);
+    setDeliveryComposerOpen(false);
+    setSelectedFile(null);
+  }
 
-  const choose = useMutation({
-    mutationFn: async (id: string | null) => {
-      const { error } = await supabase.from("profiles").update({ theme_id: id }).eq("id", me!.profile.id);
+  function closeChallengeModal() {
+    setSelectedActivity(null);
+    setDeliveryComposerOpen(false);
+    setSelectedFile(null);
+  }
+
+  const join = useMutation({
+    mutationFn: async (activityId: string) => {
+      if (!me) throw new Error("Sesión no disponible");
+      const { error } = await supabase
+        .from("participations")
+        .insert({ activity_id: activityId, user_id: me.profile.id, status: "confirmed" });
       if (error) throw error;
     },
     onSuccess: () => {
-      toast.success("Tema aplicado");
-      qc.invalidateQueries({ queryKey: ["me"] });
+      toast.success("¡Participación confirmada!");
+      qc.invalidateQueries({ queryKey: ["board"] });
     },
-    onError: () => toast.error("No se pudo cambiar el tema"),
+    onError: () => toast.error("No se pudo confirmar."),
   });
 
-  if (!me) return <p className="text-muted-foreground">Cargando…</p>;
-  const current = me.profile.theme_id ?? null;
-  const options = [
-    DEFAULT,
-    ...(themes ?? []).map((t) => ({
-      id: t.id,
-      name: t.name,
-      colors: [t.primary_color, t.glow_color, t.accent_color, t.background_color],
-      background_url: t.background_url,
-    })),
-  ];
+  const leave = useMutation({
+    mutationFn: async (id: string) => {
+      const { error } = await supabase.from("participations").delete().eq("id", id);
+      if (error) throw error;
+    },
+    onSuccess: () => {
+      toast.success("Participación cancelada");
+      qc.invalidateQueries({ queryKey: ["board"] });
+    },
+    onError: () => toast.error("No se pudo cancelar."),
+  });
+
+  const submitArtwork = useMutation({
+    mutationFn: async ({ activity, file }: { activity: Activity; file: File }) => {
+      if (!me) throw new Error("Sesión no disponible");
+      if (file.size > MAX_ARTWORK_BYTES) {
+        throw new Error("El archivo supera el límite de 25 MB.");
+      }
+
+      const safeExt = (file.name.split(".").pop() || "png").toLowerCase().replace(/[^a-z0-9]/g, "");
+      const filePath = `${me.profile.id}/${activity.id}/${Date.now()}.${safeExt || "png"}`;
+
+      // Subida directa del archivo original sin re-compresión ni recorte
+      const { error: uploadError } = await supabase.storage
+        .from("submissions")
+        .upload(filePath, file, {
+          contentType: file.type || "image/png",
+          upsert: false,
+        });
+      if (uploadError) throw uploadError;
+
+      const { data: pubData } = supabase.storage.from("submissions").getPublicUrl(filePath);
+      const submissionUrl = pubData.publicUrl || filePath;
+
+      const existing = (data?.parts ?? []).find(
+        (p) => p.activity_id === activity.id && p.user_id === me.profile.id,
+      );
+
+      if (existing) {
+        const { error: updateErr } = await supabase
+          .from("participations")
+          .update({
+            status: existing.status === "completed" ? "completed" : "submitted",
+            submission_url: submissionUrl,
+          })
+          .eq("id", existing.id);
+        if (updateErr) throw updateErr;
+      } else {
+        const { error: insertErr } = await supabase.from("participations").insert({
+          activity_id: activity.id,
+          user_id: me.profile.id,
+          status: "submitted",
+          submission_url: submissionUrl,
+        });
+        if (insertErr) throw insertErr;
+      }
+    },
+    onSuccess: () => {
+      toast.success("¡Entrega enviada sin compresión! En espera de revisión.");
+      qc.invalidateQueries({ queryKey: ["board"] });
+      setSelectedFile(null);
+      setDeliveryComposerOpen(false);
+    },
+    onError: (err: unknown) => {
+      toast.error(err instanceof Error ? err.message : "No se pudo subir el archivo.");
+    },
+  });
+
+  function updateSearch(next: {
+    tipo?: TypeFilter;
+    vista?: "confirmed" | "completed" | "expired" | null;
+    orden?: SortBy;
+  }) {
+    const mergedTipo = next.tipo !== undefined ? next.tipo : typeFilter;
+    const mergedVista = next.vista !== undefined ? next.vista : section === "board" ? null : section;
+    const mergedOrden = next.orden !== undefined ? next.orden : sortBy;
+
+    const search: RetosSearch = {};
+    if (mergedTipo !== "all") search.tipo = mergedTipo;
+    if (mergedVista) search.vista = mergedVista;
+    if (mergedOrden !== "default") search.orden = mergedOrden;
+
+    navigate({ to: ".", search });
+  }
+
+  function applyTypeFilter(nextType: TypeFilter) {
+    setFilterMenuOpen(false);
+    updateSearch({ tipo: nextType, vista: null });
+  }
+
+  function applySort(nextSort: SortBy) {
+    setFilterMenuOpen(false);
+    updateSearch({ orden: nextSort === sortBy ? "default" : nextSort });
+  }
+
+  function openSection(nextSection: "confirmed" | "completed" | "expired") {
+    setFilterMenuOpen(false);
+    setMenuOpen(false);
+    updateSearch({ vista: section === nextSection ? null : nextSection });
+  }
+
+  const now = new Date();
+  const allActivities = data?.activities ?? [];
+  const allParts = data?.parts ?? [];
+  const myId = me?.profile.id;
+
+  const confirmedActivityIds = new Set(
+    allParts
+      .filter((p) => p.user_id === myId && AWAITING_COMPLETION_STATUSES.has(p.status))
+      .map((p) => p.activity_id),
+  );
+
+  const completedActivityIds = new Set(
+    allParts.filter((p) => p.user_id === myId && p.status === "completed").map((p) => p.activity_id),
+  );
+
+  const confirmedActivities = allActivities.filter((a) => confirmedActivityIds.has(a.id));
+  const completedActivities = allActivities.filter((a) => completedActivityIds.has(a.id));
+  const expiredActivities = allActivities
+    .filter((a) => new Date(a.deadline) < now)
+    .sort((a, b) => new Date(b.deadline).getTime() - new Date(a.deadline).getTime());
+
+  const activeActivities = allActivities
+    .filter((a) => {
+      if (new Date(a.deadline) < now) return false;
+      if (typeFilter !== "all" && a.type !== typeFilter) return false;
+      return true;
+    })
+    .sort((a, b) => {
+      if (sortBy === "date") {
+        return new Date(a.deadline).getTime() - new Date(b.deadline).getTime();
+      }
+      if (sortBy === "name") {
+        return a.title.localeCompare(b.title, "es", { sensitivity: "base" });
+      }
+      if (sortBy === "totems") {
+        return (b.reward ?? 0) - (a.reward ?? 0);
+      }
+      return new Date(a.deadline).getTime() - new Date(b.deadline).getTime();
+    });
+
+  const visibleList =
+    section === "expired"
+      ? expiredActivities
+      : section === "completed"
+        ? completedActivities
+        : section === "confirmed"
+          ? confirmedActivities
+          : activeActivities;
+
+  const pageTitle =
+    section === "expired"
+      ? "Retos caducados"
+      : section === "completed"
+        ? "Retos completados"
+        : section === "confirmed"
+          ? "Retos confirmados"
+          : "Retos";
+
+  const helpText =
+    section === "expired"
+      ? "Retos cuya fecha límite ya venció. Se mantienen aquí para no saturar el tablero principal."
+      : section === "completed"
+        ? "Retos que ya completaste y por los que sumaste Dreamy totems."
+        : section === "confirmed"
+          ? "Retos confirmados y entregas enviadas en espera de que un administrador los marque como Completado."
+          : "Toca un reto para abrirlo y entregar tu arte sin compresión. Usa Filtrar para tipo u orden.";
+
+  const dynamicCapsuleLabel = getCompactBadgeLabel(typeFilter, sortBy);
+  const modalParticipation = selectedActivity
+    ? allParts.find((p) => p.activity_id === selectedActivity.id && p.user_id === myId)
+    : undefined;
+  const modalExpired = selectedActivity ? new Date(selectedActivity.deadline) < now : false;
 
   return (
-    <div className="space-y-6">
-      {/* Encabezado compacto + menú de 3 puntos con Ayuda */}
-      <div>
-        <div className="relative flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
-            <Link
-              to="/perfil"
-              aria-label="Volver a Perfil"
-              className="grid size-8 place-items-center rounded-full text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"
-            >
-              <ArrowLeft className="size-4" />
-            </Link>
-            <h1 className="text-lg font-semibold sm:text-3xl sm:font-bold">Ajustes</h1>
-          </div>
-
-          <div className="relative">
+    <div>
+      {/* Encabezado corto + Menú de 3 puntos con Ayuda */}
+      <div className="relative flex items-center justify-between gap-2">
+        <div className="flex items-center gap-2">
+          {section !== "board" && (
             <Button
               type="button"
               variant="ghost"
               size="icon"
-              aria-label="Opciones de Ajustes"
-              onClick={() => setMenuOpen((prev) => !prev)}
+              aria-label="Volver a retos activos"
+              onClick={() => updateSearch({ vista: null })}
+              className="size-8"
             >
-              <MoreVertical className="size-5" />
+              <ArrowLeft className="size-4" />
             </Button>
-
-            {menuOpen && (
-              <div className="absolute right-0 z-30 mt-1.5 w-44 rounded-2xl border bg-card p-1.5 shadow-lg">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setMenuOpen(false);
-                    setHelpOpen((prev) => !prev);
-                  }}
-                  className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-sm transition-colors hover:bg-secondary"
-                >
-                  <HelpCircle className="size-4 text-muted-foreground" />
-                  Ayuda
-                </button>
-              </div>
-            )}
-          </div>
+          )}
+          <h1 className="text-lg font-semibold sm:text-3xl sm:font-bold">{pageTitle}</h1>
         </div>
 
-        {helpOpen && (
-          <div className="mt-3 flex items-start justify-between gap-3 rounded-2xl border bg-card/60 px-4 py-3 text-sm text-muted-foreground">
-            <p>Configura las notificaciones de este dispositivo, el estilo de barra inferior y desliza los temas.</p>
-            <button
-              type="button"
-              onClick={() => setHelpOpen(false)}
-              className="shrink-0 text-xs text-foreground underline-offset-2 hover:underline"
-            >
-              Cerrar
-            </button>
+        <div className="relative">
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon"
+            aria-label="Opciones de Retos"
+            onClick={() => setMenuOpen((prev) => !prev)}
+          >
+            <MoreVertical className="size-5" />
+          </Button>
+
+          {menuOpen && (
+            <div className="absolute right-0 z-30 mt-1.5 w-48 rounded-2xl border bg-card p-1.5 shadow-lg">
+              <button
+                type="button"
+                onClick={() => {
+                  setMenuOpen(false);
+                  setHelpOpen((prev) => !prev);
+                }}
+                className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-sm transition-colors hover:bg-secondary"
+              >
+                <HelpCircle className="size-4 text-muted-foreground" />
+                Ayuda
+              </button>
+            </div>
+          )}
+        </div>
+      </div>
+
+      {helpOpen && (
+        <div className="mt-3 flex items-start justify-between gap-3 rounded-2xl border bg-card/60 px-4 py-3 text-sm text-muted-foreground">
+          <p>{helpText}</p>
+          <button
+            type="button"
+            onClick={() => setHelpOpen(false)}
+            className="shrink-0 text-xs text-foreground underline-offset-2 hover:underline"
+          >
+            Cerrar
+          </button>
+        </div>
+      )}
+
+      {/* Barra deslizante: Filtrar + Cápsula dinámica + Confirmado + Completado + Caducados */}
+      <div className="relative mt-4">
+        <div className="flex items-center gap-2 overflow-x-auto pb-1 no-scrollbar">
+          <button
+            type="button"
+            onClick={() => setFilterMenuOpen((prev) => !prev)}
+            className={cn(
+              "inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border px-3.5 py-1.5 text-sm font-medium transition-colors",
+              filterMenuOpen
+                ? "border-primary bg-primary/15 text-primary"
+                : "bg-card/70 hover:bg-secondary",
+            )}
+          >
+            <SlidersHorizontal className="size-3.5" />
+            Filtrar
+          </button>
+
+          <button
+            type="button"
+            onClick={() => updateSearch({ tipo: "all", vista: null, orden: "default" })}
+            title="Restablecer a Todos"
+            className={cn(
+              "inline-flex shrink-0 items-center whitespace-nowrap rounded-full border px-3.5 py-1.5 text-sm font-medium transition-colors",
+              section === "board"
+                ? "border-primary bg-primary text-primary-foreground"
+                : "text-muted-foreground hover:text-foreground",
+            )}
+          >
+            {dynamicCapsuleLabel}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => openSection("confirmed")}
+            className={cn(
+              "inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border px-3.5 py-1.5 text-sm transition-colors",
+              section === "confirmed"
+                ? "border-primary bg-primary font-medium text-primary-foreground"
+                : "text-muted-foreground hover:text-foreground",
+            )}
+          >
+            <Clock className="size-3.5" />
+            Confirmado ({confirmedActivities.length})
+          </button>
+
+          <button
+            type="button"
+            onClick={() => openSection("completed")}
+            className={cn(
+              "inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border px-3.5 py-1.5 text-sm transition-colors",
+              section === "completed"
+                ? "border-primary bg-primary font-medium text-primary-foreground"
+                : "text-muted-foreground hover:text-foreground",
+            )}
+          >
+            <CheckCircle2 className="size-3.5" />
+            Completado ({completedActivities.length})
+          </button>
+
+          <button
+            type="button"
+            onClick={() => openSection("expired")}
+            className={cn(
+              "inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border px-3.5 py-1.5 text-sm transition-colors",
+              section === "expired"
+                ? "border-primary bg-primary font-medium text-primary-foreground"
+                : "text-muted-foreground hover:text-foreground",
+            )}
+          >
+            <Archive className="size-3.5" />
+            Caducados ({expiredActivities.length})
+          </button>
+        </div>
+
+        {/* Menú desplegable de Filtrar: Diario, Semanal, Mensual + Ordenar por Fecha, Nombre, Totems */}
+        {filterMenuOpen && (
+          <div className="mt-2 w-64 rounded-2xl border bg-card p-2 shadow-lg">
+            <p className="px-2.5 py-1 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+              Tipo de reto
+            </p>
+            {(["all", ...ACTIVITY_TYPES] as TypeFilter[]).map((f) => {
+              const label = f === "all" ? "Todos" : TYPE_LABEL[f];
+              const isSelected = section === "board" && typeFilter === f;
+              return (
+                <button
+                  key={f}
+                  type="button"
+                  onClick={() => applyTypeFilter(f)}
+                  className={cn(
+                    "flex w-full items-center justify-between rounded-xl px-2.5 py-2 text-left text-sm transition-colors",
+                    isSelected ? "bg-primary/15 font-medium text-primary" : "hover:bg-secondary",
+                  )}
+                >
+                  <span>{label}</span>
+                  {isSelected && <Check className="size-4" />}
+                </button>
+              );
+            })}
+
+            <div className="my-1.5 border-t" />
+
+            <p className="px-2.5 py-1 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+              Ordenar por
+            </p>
+            {(
+              [
+                { id: "date", label: "Fecha" },
+                { id: "name", label: "Nombre (A→Z)" },
+                { id: "totems", label: "Cantidad de totems" },
+              ] as const
+            ).map((opt) => {
+              const isSelected = sortBy === opt.id;
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => applySort(opt.id)}
+                  className={cn(
+                    "flex w-full items-center justify-between rounded-xl px-2.5 py-2 text-left text-sm transition-colors",
+                    isSelected ? "bg-primary/15 font-medium text-primary" : "hover:bg-secondary",
+                  )}
+                >
+                  <span>{opt.label}</span>
+                  {isSelected && <Check className="size-4" />}
+                </button>
+              );
+            })}
           </div>
         )}
       </div>
 
-      {/* Sección Notificaciones Push */}
-      <section className="rounded-2xl border bg-card/60 p-5 backdrop-blur-md">
-        <div className="flex items-start gap-4">
-          <div className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary">
-            {pushActive ? <Bell className="size-5" /> : <BellOff className="size-5 text-muted-foreground" />}
-          </div>
-          <div className="flex-1">
-            <h2 className="text-base font-semibold sm:text-lg">Notificaciones en este dispositivo</h2>
-            <p className="mt-1 text-sm text-muted-foreground">
-              Recibe avisos de administradores y recordatorios antes de que cierren los retos directamente en la barra de tu celular o computadora.
-            </p>
+      {isLoading && <p className="mt-10 text-muted-foreground">Cargando retos…</p>}
 
-            <div className="mt-4 flex flex-wrap items-center gap-3">
-              {pushActive ? (
-                <div className="inline-flex items-center gap-2 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-3.5 py-1.5 text-xs font-medium text-emerald-400">
-                  <Check className="size-3.5" />
-                  Notificaciones activadas
+      {!isLoading && visibleList.length === 0 && (
+        <p className="mt-10 rounded-2xl border border-dashed p-10 text-center text-muted-foreground">
+          {section === "expired"
+            ? "No hay retos caducados por ahora."
+            : section === "completed"
+              ? "Aún no tienes retos completados."
+              : section === "confirmed"
+                ? "No tienes retos confirmados ni entregas pendientes de revisión."
+                : "No hay retos activos de este tipo por ahora."}
+        </p>
+      )}
+
+      <div className="mt-6 grid gap-4 md:grid-cols-2">
+        {visibleList.map((a) => {
+          const mine = allParts.find((p) => p.activity_id === a.id && p.user_id === myId);
+          const count = allParts.filter((p) => p.activity_id === a.id).length;
+          const expired = new Date(a.deadline) < now;
+
+          return (
+            <article
+              key={a.id}
+              onClick={() => openChallengeModal(a)}
+              className="flex cursor-pointer flex-col rounded-2xl border bg-card/70 p-5 backdrop-blur transition-all hover:border-primary/50 hover:bg-card/90 active:scale-[0.99]"
+              data-testid="activity-card"
+            >
+              <div className="flex items-start justify-between gap-3">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <Badge variant="secondary">{TYPE_LABEL[a.type]}</Badge>
+                  {expired && <Badge variant="outline">Caducado</Badge>}
                 </div>
-              ) : (
-                <Button
-                  onClick={handleEnablePush}
-                  disabled={pushBusy}
-                  className="rounded-full bg-dream shadow-md transition-all hover:opacity-90"
-                >
-                  {pushBusy ? (
-                    <>
-                      <Loader2 className="mr-2 size-4 animate-spin" />
-                      Activando…
-                    </>
-                  ) : (
-                    <>
-                      <Bell className="mr-2 size-4" />
-                      Activar notificaciones
-                    </>
-                  )}
-                </Button>
-              )}
-            </div>
-          </div>
-        </div>
-      </section>
-
-      {/* Sección Estilo de Barra Inferior: Caja vs Burbuja */}
-      <section className="space-y-3 rounded-2xl border bg-card/60 p-5 backdrop-blur-md">
-        <div className="flex items-center gap-2">
-          <PanelBottom className="size-4 text-muted-foreground" />
-          <h2 className="text-base font-semibold sm:text-lg">Estilo de barra inferior</h2>
-        </div>
-
-        <div className="grid grid-cols-2 gap-3">
-          <button
-            type="button"
-            aria-pressed={navStyle === "box"}
-            onClick={() => handleChangeNavStyle("box")}
-            className={cn(
-              "flex flex-col items-start gap-1.5 rounded-2xl border p-3.5 text-left transition-all",
-              navStyle === "box"
-                ? "border-primary bg-primary/15 ring-2 ring-ring"
-                : "bg-card/50 hover:border-primary/50",
-            )}
-          >
-            <div className="flex w-full items-center justify-between">
-              <span className="text-sm font-semibold">Caja</span>
-              {navStyle === "box" && <Check className="size-4 text-primary" />}
-            </div>
-            <span className="text-xs text-muted-foreground">Barra clásica pegada abajo.</span>
-          </button>
-
-          <button
-            type="button"
-            aria-pressed={navStyle === "bubble"}
-            onClick={() => handleChangeNavStyle("bubble")}
-            className={cn(
-              "flex flex-col items-start gap-1.5 rounded-2xl border p-3.5 text-left transition-all",
-              navStyle === "bubble"
-                ? "border-primary bg-primary/15 ring-2 ring-ring"
-                : "bg-card/50 hover:border-primary/50",
-            )}
-          >
-            <div className="flex w-full items-center justify-between">
-              <span className="text-sm font-semibold">Burbuja</span>
-              {navStyle === "bubble" && <Check className="size-4 text-primary" />}
-            </div>
-            <span className="text-xs text-muted-foreground">Cápsula flotante con borde.</span>
-          </button>
-        </div>
-      </section>
-
-      {/* Sección Temas Visuales en fila horizontal deslizable */}
-      <section className="space-y-3">
-        <div className="flex items-center gap-2">
-          <Sparkles className="size-4 text-muted-foreground" />
-          <h2 className="text-base font-semibold sm:text-lg">Tema y apariencia</h2>
-        </div>
-
-        <div className="flex flex-nowrap gap-3 overflow-x-auto pb-2 no-scrollbar">
-          {options.map((o) => {
-            const on = current === o.id;
-            return (
-              <button
-                key={o.id ?? "default"}
-                type="button"
-                aria-pressed={on}
-                disabled={choose.isPending}
-                onClick={() => choose.mutate(o.id)}
-                className={cn(
-                  "w-48 shrink-0 overflow-hidden rounded-2xl border text-left transition-all sm:w-56",
-                  on ? "ring-3 ring-ring" : "hover:border-primary/50",
+                <Totems value={a.reward} />
+              </div>
+              <h2 className="mt-3 text-xl font-semibold">{a.title}</h2>
+              <p className="mt-1 flex-1 text-sm text-muted-foreground">{a.description}</p>
+              <div className="mt-4 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground">
+                <span className={cn("inline-flex items-center gap-1", expired && "text-destructive")}>
+                  <CalendarClock className="size-3.5" /> {expired ? "Cerró" : "Límite"}: {formatDate(a.deadline)}
+                </span>
+                <span className="inline-flex items-center gap-1">
+                  <Users className="size-3.5" /> {count} participantes
+                </span>
+              </div>
+              <div className="mt-4 flex items-center justify-between gap-3">
+                {mine ? (
+                  <>
+                    <Badge className="bg-primary/20 text-primary hover:bg-primary/20">
+                      <Check className="mr-1 size-3" /> {getParticipationBadgeText(mine.status)}
+                    </Badge>
+                    {mine.status === "confirmed" && !expired && (
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          leave.mutate(mine.id);
+                        }}
+                      >
+                        Cancelar
+                      </Button>
+                    )}
+                  </>
+                ) : (
+                  <Button
+                    size="sm"
+                    className="rounded-full bg-dream"
+                    disabled={expired || join.isPending}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      join.mutate(a.id);
+                    }}
+                  >
+                    {expired ? "Reto cerrado" : "Confirmar participación"}
+                  </Button>
                 )}
+              </div>
+            </article>
+          );
+        })}
+      </div>
+
+      {/* Ventana grande al pulsar un reto (estilo Avisos) */}
+      {selectedActivity && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={selectedActivity.title}
+          onClick={closeChallengeModal}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="flex max-h-[88vh] w-full max-w-2xl flex-col overflow-hidden rounded-3xl border bg-card shadow-2xl"
+          >
+            <div className="flex items-center justify-between gap-3 border-b px-5 py-4">
+              <div className="flex min-w-0 items-center gap-2">
+                <Badge variant="secondary">{TYPE_LABEL[selectedActivity.type]}</Badge>
+                <span className="truncate text-sm font-medium text-muted-foreground">
+                  Detalle del reto
+                </span>
+              </div>
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon"
+                aria-label="Cerrar ventana"
+                onClick={closeChallengeModal}
               >
-                <div
-                  className="h-24 bg-cover bg-center"
-                  style={{
-                    backgroundColor: o.colors[3],
-                    backgroundImage: o.background_url
-                      ? `url("${o.background_url}")`
-                      : `radial-gradient(circle at 30% 30%, ${o.colors[0]}66, transparent 60%), radial-gradient(circle at 80% 70%, ${o.colors[1]}55, transparent 60%)`,
-                  }}
-                />
-                <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2 bg-card/80 p-3">
-                  <div className="min-w-0">
-                    <p className="truncate text-sm font-medium">{o.name}</p>
-                    <div className="mt-1 flex gap-1">
-                      {o.colors.map((c, i) => (
-                        <span key={i} className="size-4 rounded-full border" style={{ background: c }} />
-                      ))}
-                    </div>
-                  </div>
-                  {on && <Check className="size-5 shrink-0 text-primary" />}
+                <X className="size-5" />
+              </Button>
+            </div>
+
+            <div className="flex-1 space-y-5 overflow-y-auto px-5 py-5">
+              <div className="flex items-start justify-between gap-4">
+                <h2 className="text-2xl font-bold sm:text-3xl">{selectedActivity.title}</h2>
+                <Totems value={selectedActivity.reward} />
+              </div>
+
+              <p className="whitespace-pre-line text-sm leading-relaxed text-muted-foreground sm:text-base">
+                {selectedActivity.description}
+              </p>
+
+              <div className="flex flex-wrap items-center gap-x-5 gap-y-2 rounded-2xl border bg-background/50 p-3.5 text-xs text-muted-foreground sm:text-sm">
+                <span className={cn("inline-flex items-center gap-1.5", modalExpired && "text-destructive")}>
+                  <CalendarClock className="size-4" />
+                  {modalExpired ? "Cerró" : "Límite"}: {formatDate(selectedActivity.deadline)}
+                </span>
+                <span className="inline-flex items-center gap-1.5">
+                  <Users className="size-4" />
+                  {allParts.filter((p) => p.activity_id === selectedActivity.id).length} participantes
+                </span>
+                {modalParticipation && (
+                  <Badge className="bg-primary/20 text-primary hover:bg-primary/20">
+                    <Check className="mr-1 size-3.5" />
+                    {getParticipationBadgeText(modalParticipation.status)}
+                  </Badge>
+                )}
+              </div>
+
+              {modalParticipation?.submission_url && (
+                <div className="space-y-2 rounded-2xl border bg-background/50 p-4">
+                  <p className="text-xs font-medium text-muted-foreground">Archivo enviado actualmente</p>
+                  <a
+                    href={modalParticipation.submission_url}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-block text-sm font-medium text-primary underline-offset-2 hover:underline"
+                  >
+                    Ver archivo original sin compresión
+                  </a>
                 </div>
-              </button>
-            );
-          })}
+              )}
+
+              {deliveryComposerOpen && (
+                <div className="space-y-4 rounded-2xl border bg-background/70 p-4">
+                  <div className="space-y-1">
+                    <p className="text-sm font-semibold">Subir arte sin compresión</p>
+                    <p className="text-xs text-muted-foreground">
+                      Se sube el archivo original tal como lo elijas (conserva PNG transparente y resolución completa). Máx. 25 MB.
+                    </p>
+                  </div>
+
+                  <input
+                    ref={fileInputRef}
+                    type="file"
+                    accept="image/png,image/jpeg,image/webp,image/heic,.png,.jpg,.jpeg,.webp"
+                    className="hidden"
+                    onChange={(e) => {
+                      const f = e.target.files?.[0] ?? null;
+                      setSelectedFile(f);
+                    }}
+                  />
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Button
+                      type="button"
+                      variant="outline"
+                      onClick={() => fileInputRef.current?.click()}
+                      className="rounded-full"
+                    >
+                      <Upload className="mr-2 size-4" />
+                      {selectedFile ? "Cambiar archivo" : "Elegir imagen"}
+                    </Button>
+
+                    {selectedFile && (
+                      <span className="truncate text-xs text-muted-foreground">
+                        {selectedFile.name} ({(selectedFile.size / (1024 * 1024)).toFixed(2)} MB)
+                      </span>
+                    )}
+                  </div>
+
+                  {previewUrl && (
+                    <div className="overflow-hidden rounded-2xl border bg-secondary/30 p-2">
+                      <img
+                        src={previewUrl}
+                        alt="Vista previa de tu entrega"
+                        className="mx-auto max-h-64 object-contain"
+                      />
+                    </div>
+                  )}
+
+                  {selectedFile && (
+                    <Button
+                      type="button"
+                      disabled={submitArtwork.isPending}
+                      onClick={() =>
+                        submitArtwork.mutate({ activity: selectedActivity, file: selectedFile })
+                      }
+                      className="w-full rounded-full bg-dream"
+                    >
+                      <Send className="mr-2 size-4" />
+                      {submitArtwork.isPending ? "Enviando sin compresión…" : "Enviar entrega"}
+                    </Button>
+                  )}
+                </div>
+              )}
+
+              {/* Al deslizar hasta abajo: cápsula Entregar */}
+              <div className="pt-2">
+                {!modalExpired && modalParticipation?.status !== "completed" ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setDeliveryComposerOpen((prev) => {
+                        const next = !prev;
+                        if (next && !selectedFile) {
+                          setTimeout(() => fileInputRef.current?.click(), 50);
+                        }
+                        return next;
+                      });
+                    }}
+                    className="inline-flex w-full items-center justify-center gap-2 rounded-full bg-dream px-5 py-3 text-sm font-semibold text-primary-foreground shadow-glow transition-transform active:scale-[0.99]"
+                  >
+                    <Upload className="size-4" />
+                    Entregar
+                  </button>
+                ) : (
+                  <p className="text-center text-xs text-muted-foreground">
+                    {modalParticipation?.status === "completed"
+                      ? "Este reto ya fue marcado como Completado."
+                      : "Este reto ya cerró su fecha límite."}
+                  </p>
+                )}
+              </div>
+            </div>
+          </div>
         </div>
-      </section>
+      )}
     </div>
   );
 }
