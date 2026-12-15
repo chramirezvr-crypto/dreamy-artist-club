@@ -1,7 +1,10 @@
+import { useState } from "react";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
+import { HelpCircle, MoreVertical } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
 import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
 import { Totems, UserAvatar } from "@/components/dreamy/brand";
 
 export const Route = createFileRoute("/_authenticated/miembros")({
@@ -19,6 +22,9 @@ export const Route = createFileRoute("/_authenticated/miembros")({
 });
 
 function MembersPage() {
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [helpOpen, setHelpOpen] = useState(false);
+
   const { data: members, isLoading, isError } = useQuery({
     queryKey: ["community-members"],
     queryFn: async () => {
@@ -45,10 +51,50 @@ function MembersPage() {
   return (
     <div className="space-y-6">
       <div>
-        <h1 className="text-3xl font-bold sm:text-4xl">Miembros de la comunidad</h1>
-        <p className="mt-1 text-muted-foreground">
-          Artistas que participan en los retos y suman Dreamy totems.
-        </p>
+        <div className="relative flex items-center justify-between gap-2">
+          <h1 className="text-lg font-semibold sm:text-3xl sm:font-bold">Miembros</h1>
+
+          <div className="relative">
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              aria-label="Opciones de Miembros"
+              onClick={() => setMenuOpen((prev) => !prev)}
+            >
+              <MoreVertical className="size-5" />
+            </Button>
+
+            {menuOpen && (
+              <div className="absolute right-0 z-30 mt-1.5 w-44 rounded-2xl border bg-card p-1.5 shadow-lg">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMenuOpen(false);
+                    setHelpOpen((prev) => !prev);
+                  }}
+                  className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-sm transition-colors hover:bg-secondary"
+                >
+                  <HelpCircle className="size-4 text-muted-foreground" />
+                  Ayuda
+                </button>
+              </div>
+            )}
+          </div>
+        </div>
+
+        {helpOpen && (
+          <div className="mt-3 flex items-start justify-between gap-3 rounded-2xl border bg-card/60 px-4 py-3 text-sm text-muted-foreground">
+            <p>Artistas que participan en los retos y suman Dreamy totems.</p>
+            <button
+              type="button"
+              onClick={() => setHelpOpen(false)}
+              className="shrink-0 text-xs text-foreground underline-offset-2 hover:underline"
+            >
+              Cerrar
+            </button>
+          </div>
+        )}
       </div>
 
       {isLoading && <p className="text-muted-foreground">Cargando miembros…</p>}
