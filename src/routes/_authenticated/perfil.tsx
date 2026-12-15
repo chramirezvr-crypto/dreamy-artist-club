@@ -1,7 +1,7 @@
-import { createFileRoute, Link } from "@tanstack/react-router";
+import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
-import { Camera, Globe, Instagram, Settings } from "lucide-react";
+import { Camera, Globe, Instagram, LogOut, Settings } from "lucide-react";
 import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
 import { Badge } from "@/components/ui/badge";
@@ -33,10 +33,12 @@ export const Route = createFileRoute("/_authenticated/perfil")({
 function ProfilePage() {
   const { data: me } = useMe();
   const qc = useQueryClient();
+  const navigate = useNavigate();
   const [bio, setBio] = useState("");
   const [displayName, setDisplayName] = useState("");
   const [socials, setSocials] = useState<Record<string, string>>({});
   const [uploading, setUploading] = useState(false);
+  const [signingOut, setSigningOut] = useState(false);
   const [previewOpen, setPreviewOpen] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
 
@@ -84,6 +86,19 @@ function ProfilePage() {
     },
     onError: () => toast.error("No se pudo guardar"),
   });
+
+  async function handleSignOut() {
+    setSigningOut(true);
+    try {
+      await qc.cancelQueries();
+      qc.clear();
+      await supabase.auth.signOut();
+      navigate({ to: "/auth", replace: true });
+    } catch {
+      setSigningOut(false);
+      toast.error("No se pudo cerrar sesión");
+    }
+  }
 
   async function uploadAvatar(file: File) {
     if (!file.type.startsWith("image/")) { toast.error("Elige una imagen"); return; }
@@ -214,6 +229,7 @@ function ProfilePage() {
             <p className="mt-3 text-sm text-muted-foreground">Aún no tienes movimientos.</p>
           )}
         </section>
+
         <section className="rounded-3xl border bg-card/70 p-6 backdrop-blur">
           <h2 className="text-xl font-semibold">Mis retos</h2>
           {mine?.length ? (
@@ -228,6 +244,20 @@ function ProfilePage() {
           ) : (
             <p className="mt-3 text-sm text-muted-foreground">Todavía no participas en ningún reto.</p>
           )}
+        </section>
+
+        <section className="rounded-3xl border bg-card/70 p-6 backdrop-blur space-y-3">
+          <Button
+            type="button"
+            variant="outline"
+            disabled={signingOut}
+            onClick={handleSignOut}
+            className="w-full rounded-full justify-center gap-2"
+          >
+            <LogOut className="size-4" />
+            {signingOut ? "Cerrando sesión…" : "Cerrar sesión"}
+          </Button>
+          {/* Aquí podrás añadir más adelante el botón de Eliminar cuenta */}
         </section>
       </div>
 
