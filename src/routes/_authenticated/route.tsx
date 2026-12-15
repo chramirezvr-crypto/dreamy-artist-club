@@ -1,6 +1,6 @@
 import { createFileRoute, Link, Outlet, redirect, useNavigate } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { LayoutGrid, LogOut, Megaphone, Shield, UserRound, Users } from "lucide-react";
+import { LayoutGrid, Megaphone, Shield, UserRound, Users } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
 import { Button } from "@/components/ui/button";
 import { Logo, Totems } from "@/components/dreamy/brand";
@@ -150,8 +150,8 @@ function Layout() {
     <div className="min-h-screen pb-24 sm:pb-8">
       <header className="sticky top-0 z-20 border-b bg-background/70 backdrop-blur">
         <div className="mx-auto flex max-w-5xl items-center justify-between gap-3 px-4 py-3">
-          <Link to="/retos">
-            <Logo className="text-lg" />
+          <Link to="/retos" className="shrink-0">
+            <Logo className="whitespace-nowrap text-lg" />
           </Link>
           <nav className="hidden items-center gap-1 sm:flex">
             {links.map((l) => (
@@ -195,9 +195,6 @@ function Layout() {
               </Link>
             )}
             {me && <Totems value={me.profile.totems} />}
-            <Button variant="ghost" size="icon" onClick={signOut} aria-label="Cerrar sesión">
-              <LogOut className="size-4" />
-            </Button>
           </div>
         </div>
       </header>
