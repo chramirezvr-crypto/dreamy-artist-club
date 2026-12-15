@@ -12,6 +12,13 @@ import { Label } from "@/components/ui/label";
 import { INSTAGRAM_RULE, cleanInstagram } from "@/lib/dreamy";
 import { applyTheme, useThemes } from "@/lib/branding";
 import { AvisosModal } from "@/components/dreamy/avisos-modal";
+import {
+  getStoredNavStyle,
+  NAV_STYLE_CHANGE_EVENT,
+  NAV_STYLE_STORAGE_KEY,
+  type NavStyle,
+} from "@/lib/nav-style";
+import { cn } from "@/lib/utils";
 
 export const Route = createFileRoute("/_authenticated")({
   ssr: false,
@@ -29,6 +36,29 @@ function Layout() {
   const { data: themes } = useThemes();
   const [avisosOpen, setAvisosOpen] = useState(false);
   const [hasUnreadAvisos, setHasUnreadAvisos] = useState(false);
+  const [navStyle, setNavStyle] = useState<NavStyle>(() => getStoredNavStyle());
+
+  useEffect(() => {
+    const syncStyle = () => setNavStyle(getStoredNavStyle());
+    const onCustomEvent = (e: Event) => {
+      const detail = (e as CustomEvent<NavStyle>).detail;
+      if (detail === "box" || detail === "bubble") {
+        setNavStyle(detail);
+      } else {
+        syncStyle();
+      }
+    };
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === NAV_STYLE_STORAGE_KEY) syncStyle();
+    };
+
+    window.addEventListener(NAV_STYLE_CHANGE_EVENT, onCustomEvent);
+    window.addEventListener("storage", onStorage);
+    return () => {
+      window.removeEventListener(NAV_STYLE_CHANGE_EVENT, onCustomEvent);
+      window.removeEventListener("storage", onStorage);
+    };
+  }, []);
 
   // Consulta ligera de solicitudes pendientes para administradores
   const { data: pendingCount = 0 } = useQuery({
@@ -145,9 +175,10 @@ function Layout() {
   ];
 
   const showNotificationDot = hasUnreadAvisos || (Boolean(me?.isAdmin) && pendingCount > 0);
+  const isBubble = navStyle === "bubble";
 
   return (
-    <div className="min-h-screen pb-24 sm:pb-8">
+    <div className={cn("min-h-screen sm:pb-8", isBubble ? "pb-28" : "pb-24")}>
       <header className="sticky top-0 z-20 border-b bg-background/70 backdrop-blur">
         <div className="mx-auto flex max-w-5xl items-center justify-between gap-3 px-4 py-3">
           <Link to="/retos" className="shrink-0">
@@ -209,19 +240,41 @@ function Layout() {
         isAdmin={me?.isAdmin}
       />
 
-      <nav className="fixed inset-x-0 bottom-0 z-20 flex justify-around border-t bg-background/90 py-2 backdrop-blur sm:hidden">
-        {links.map((l) => (
-          <Link
-            key={l.to}
-            to={l.to}
-            className="flex flex-col items-center gap-0.5 px-4 py-1 text-xs text-muted-foreground"
-            activeProps={{ className: "text-primary" }}
-          >
-            <l.icon className="size-5" />
-            {l.label}
-          </Link>
-        ))}
-      </nav>
+      {isBubble ? (
+        <nav
+          aria-label="Navegación inferior"
+          className="fixed inset-x-4 bottom-4 z-20 mx-auto flex max-w-md items-center justify-around rounded-full border bg-background/85 px-2 py-1.5 shadow-xl backdrop-blur-md sm:hidden"
+        >
+          {links.map((l) => (
+            <Link
+              key={l.to}
+              to={l.to}
+              className="flex flex-1 flex-col items-center gap-0.5 rounded-full px-3 py-1.5 text-xs text-muted-foreground transition-colors"
+              activeProps={{ className: "bg-secondary font-medium text-primary" }}
+            >
+              <l.icon className="size-5" />
+              <span>{l.label}</span>
+            </Link>
+          ))}
+        </nav>
+      ) : (
+        <nav
+          aria-label="Navegación inferior"
+          className="fixed inset-x-0 bottom-0 z-20 flex justify-around border-t bg-background/90 py-2 backdrop-blur sm:hidden"
+        >
+          {links.map((l) => (
+            <Link
+              key={l.to}
+              to={l.to}
+              className="flex flex-col items-center gap-0.5 px-4 py-1 text-xs text-muted-foreground"
+              activeProps={{ className: "text-primary" }}
+            >
+              <l.icon className="size-5" />
+              {l.label}
+            </Link>
+          ))}
+        </nav>
+      )}
     </div>
   );
 }
