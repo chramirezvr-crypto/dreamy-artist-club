@@ -1,790 +1,510 @@
-import { useEffect, useRef, useState } from "react";
 import { createFileRoute } from "@tanstack/react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useRef, useState } from "react";
 import {
-  Archive,
-  ArrowLeft,
-  CalendarClock,
-  Check,
   CheckCircle2,
   Clock,
-  HelpCircle,
-  MoreVertical,
+  FileCheck2,
   Send,
-  SlidersHorizontal,
+  Sparkles,
   Upload,
-  Users,
   X,
 } from "lucide-react";
 import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Totems } from "@/components/dreamy/brand";
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { TotemIcon } from "@/components/dreamy/brand";
 import { useMe } from "@/lib/session";
-import { ACTIVITY_TYPES, STATUS_LABEL, TYPE_LABEL, formatDate, type Activity, type ActivityType } from "@/lib/dreamy";
+import {
+  ACTIVITY_TYPES,
+  STATUS_LABEL,
+  TYPE_LABEL,
+  formatDate,
+  type Activity,
+  type ActivityType,
+} from "@/lib/dreamy";
 import { cn } from "@/lib/utils";
 
-type TypeFilter = ActivityType | "all";
-type SectionView = "board" | "confirmed" | "completed" | "expired";
-type SortBy = "default" | "date" | "name" | "totems";
+export const Route = createFileRoute("/_authenticated/retos")({
+  head: () => ({
+    meta: [
+      { title: "Retos — Dreamy & Artist" },
+      { name: "description", content: "Participa en los retos diarios, semanales y mensuales." },
+      { property: "og:title", content: "Retos — Dreamy & Artist" },
+      { property: "og:description", content: "Participa en los retos diarios, semanales y mensuales." },
+      { property: "og:type", content: "website" },
+      { name: "twitter:card", content: "summary" },
+    ],
+  }),
+  component: RetosPage,
+});
 
-type RetosSearch = {
-  tipo?: TypeFilter;
-  vista?: "confirmed" | "completed" | "expired";
-  orden?: Exclude<SortBy, "default">;
-};
+const MAX_FILE_BYTES = 25 * 1024 * 1024; // 25 MB
 
 type ParticipationRow = {
   id: string;
   activity_id: string;
   user_id: string;
   status: string;
+  rewarded?: boolean | null;
   submission_url?: string | null;
+  created_at?: string | null;
 };
 
-const AWAITING_COMPLETION_STATUSES = new Set([
-  "confirmed",
-  "submitted",
-  "pending_review",
-  "in_review",
-  "delivered",
-]);
-
-const MAX_ARTWORK_BYTES = 25 * 1024 * 1024; // 25 MB para ilustraciones sin compresión
-
-export const Route = createFileRoute("/_authenticated/retos")({
-  validateSearch: (s: Record<string, unknown>): RetosSearch => {
-    const tipo = s["tipo"];
-    const vista = s["vista"];
-    const orden = s["orden"];
-    return {
-      ...(tipo === "daily" || tipo === "weekly" || tipo === "monthly" ? { tipo } : {}),
-      ...(vista === "confirmed" || vista === "completed" || vista === "expired" ? { vista } : {}),
-      ...(orden === "date" || orden === "name" || orden === "totems" ? { orden } : {}),
-    };
-  },
-  head: () => ({
-    meta: [
-      { title: "Retos — Dreamy & Artist" },
-      { name: "description", content: "Tablero de actividades y retos de la comunidad." },
-      { property: "og:title", content: "Retos — Dreamy & Artist" },
-      { property: "og:description", content: "Tablero de actividades y retos de la comunidad." },
-      { property: "og:type", content: "website" },
-      { name: "twitter:card", content: "summary" },
-    ],
-  }),
-  component: Board,
-});
-
-export const boardQuery = {
-  queryKey: ["board"],
-  queryFn: async () => {
-    const [{ data: activities, error }, { data: parts }] = await Promise.all([
-      supabase.from("activities").select("*").order("deadline", { ascending: true }),
-      supabase.from("participations").select("*"),
-    ]);
-    if (error) throw error;
-    return {
-      activities: (activities ?? []) as Activity[],
-      parts: (parts ?? []) as ParticipationRow[],
-    };
-  },
-};
-
-function getCompactBadgeLabel(typeFilter: TypeFilter, sortBy: SortBy): string {
-  if (sortBy === "name") return "A→Z";
-  if (sortBy === "date") return "Fecha";
-  if (sortBy === "totems") return "Totems";
-  if (typeFilter !== "all") return TYPE_LABEL[typeFilter];
-  return "Todos";
+function getReadableError(err: unknown): string {
+  if (err instanceof Error && err.message) return err.message;
+  if (err && typeof err === "object") {
+    const obj = err as Record<string, unknown>;
+    if (typeof obj.message === "string" && obj.message) return obj.message;
+    if (typeof obj.error_description === "string" && obj.error_description) {
+      return obj.error_description;
+    }
+    if (typeof obj.details === "string" && obj.details) return obj.details;
+  }
+  return "No se pudo subir el archivo.";
 }
 
-function getParticipationBadgeText(status: string): string {
-  if (status in STATUS_LABEL) {
-    return STATUS_LABEL[status as keyof typeof STATUS_LABEL];
-  }
-  if (status === "submitted" || status === "pending_review" || status === "in_review" || status === "delivered") {
-    return "Entregado · En revisión";
-  }
-  return status;
-}
-
-function Board() {
-  const { tipo, vista, orden } = Route.useSearch();
-  const navigate = Route.useNavigate();
-
-  const typeFilter: TypeFilter = tipo ?? "all";
-  const section: SectionView =
-    vista === "confirmed" || vista === "completed" || vista === "expired" ? vista : "board";
-  const sortBy: SortBy = orden ?? "default";
-
+function RetosPage() {
   const { data: me } = useMe();
   const qc = useQueryClient();
-  const { data, isLoading } = useQuery(boardQuery);
 
-  const [menuOpen, setMenuOpen] = useState(false);
-  const [helpOpen, setHelpOpen] = useState(false);
-  const [filterMenuOpen, setFilterMenuOpen] = useState(false);
+  const [typeFilter, setTypeFilter] = useState<ActivityType | "all">("all");
   const [selectedActivity, setSelectedActivity] = useState<Activity | null>(null);
-  const [deliveryComposerOpen, setDeliveryComposerOpen] = useState(false);
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
 
-  const fileInputRef = useRef<HTMLInputElement>(null);
+  const { data: activities = [], isLoading: loadingActivities } = useQuery({
+    queryKey: ["activities"],
+    queryFn: async () => {
+      const { data, error } = await supabase
+        .from("activities")
+        .select("*")
+        .order("deadline", { ascending: true });
+      if (error) throw error;
+      return (data ?? []) as Activity[];
+    },
+  });
 
-  useEffect(() => {
-    if (!selectedFile) {
-      setPreviewUrl(null);
-      return;
-    }
-    const objectUrl = URL.createObjectURL(selectedFile);
-    setPreviewUrl(objectUrl);
-    return () => URL.revokeObjectURL(objectUrl);
-  }, [selectedFile]);
-
-  function openChallengeModal(activity: Activity) {
-    setSelectedActivity(activity);
-    setDeliveryComposerOpen(false);
-    setSelectedFile(null);
-  }
-
-  function closeChallengeModal() {
-    setSelectedActivity(null);
-    setDeliveryComposerOpen(false);
-    setSelectedFile(null);
-  }
-
-  const join = useMutation({
-    mutationFn: async (activityId: string) => {
-      if (!me) throw new Error("Sesión no disponible");
-      const { error } = await supabase
+  const { data: myParticipations = [] } = useQuery({
+    queryKey: ["my-participations", me?.profile.id],
+    enabled: Boolean(me?.profile.id),
+    queryFn: async () => {
+      const { data, error } = await supabase
         .from("participations")
-        .insert({ activity_id: activityId, user_id: me.profile.id, status: "confirmed" });
+        .select("*")
+        .eq("user_id", me!.profile.id);
+      if (error) throw error;
+      return (data ?? []) as ParticipationRow[];
+    },
+  });
+
+  const participationByActivity = new Map<string, ParticipationRow>(
+    myParticipations.map((p) => [p.activity_id, p]),
+  );
+
+  const confirmParticipation = useMutation({
+    mutationFn: async (activityId: string) => {
+      if (!me?.profile.id) throw new Error("Inicia sesión para participar.");
+      const { error } = await supabase.from("participations").insert({
+        activity_id: activityId,
+        user_id: me.profile.id,
+        status: "confirmed",
+      });
       if (error) throw error;
     },
     onSuccess: () => {
-      toast.success("¡Participación confirmada!");
-      qc.invalidateQueries({ queryKey: ["board"] });
+      toast.success("Participación confirmada");
+      qc.invalidateQueries({ queryKey: ["my-participations"] });
+      qc.invalidateQueries({ queryKey: ["admin-parts"] });
     },
-    onError: () => toast.error("No se pudo confirmar."),
+    onError: (err) => toast.error(getReadableError(err)),
   });
 
-  const leave = useMutation({
-    mutationFn: async (id: string) => {
-      const { error } = await supabase.from("participations").delete().eq("id", id);
+  const cancelParticipation = useMutation({
+    mutationFn: async (participationId: string) => {
+      const { error } = await supabase
+        .from("participations")
+        .delete()
+        .eq("id", participationId);
       if (error) throw error;
     },
     onSuccess: () => {
       toast.success("Participación cancelada");
-      qc.invalidateQueries({ queryKey: ["board"] });
+      qc.invalidateQueries({ queryKey: ["my-participations"] });
+      qc.invalidateQueries({ queryKey: ["admin-parts"] });
     },
-    onError: () => toast.error("No se pudo cancelar."),
+    onError: (err) => toast.error(getReadableError(err)),
   });
 
   const submitArtwork = useMutation({
     mutationFn: async ({ activity, file }: { activity: Activity; file: File }) => {
-      if (!me) throw new Error("Sesión no disponible");
-      if (file.size > MAX_ARTWORK_BYTES) {
+      const { data: authData, error: authErr } = await supabase.auth.getUser();
+      if (authErr) throw authErr;
+      const uid = authData.user?.id ?? me?.profile.id;
+      if (!uid) throw new Error("No se encontró tu sesión activa.");
+
+      if (file.size > MAX_FILE_BYTES) {
         throw new Error("El archivo supera el límite de 25 MB.");
       }
 
-      const safeExt = (file.name.split(".").pop() || "png").toLowerCase().replace(/[^a-z0-9]/g, "");
-      const filePath = `${me.profile.id}/${activity.id}/${Date.now()}.${safeExt || "png"}`;
+      const rawExt = file.name.split(".").pop()?.toLowerCase() ?? "png";
+      const safeExt = rawExt.replace(/[^a-z0-9]/g, "") || "png";
+      const filePath = `${uid}/${activity.id}/${Date.now()}.${safeExt}`;
 
-      // Subida directa del archivo original sin re-compresión ni recorte
+      // Subida directa del archivo original sin compresión ni pérdida de transparencia
       const { error: uploadError } = await supabase.storage
         .from("submissions")
         .upload(filePath, file, {
+          cacheControl: "3600",
           contentType: file.type || "image/png",
-          upsert: false,
+          upsert: true,
         });
+
       if (uploadError) throw uploadError;
 
-      const { data: pubData } = supabase.storage.from("submissions").getPublicUrl(filePath);
-      const submissionUrl = pubData.publicUrl || filePath;
+      const { data: publicUrlData } = supabase.storage
+        .from("submissions")
+        .getPublicUrl(filePath);
 
-      const existing = (data?.parts ?? []).find(
-        (p) => p.activity_id === activity.id && p.user_id === me.profile.id,
-      );
+      const submissionUrl = publicUrlData.publicUrl;
+      const existing = participationByActivity.get(activity.id);
 
       if (existing) {
-        const { error: updateErr } = await supabase
+        const { error: updateError } = await supabase
           .from("participations")
           .update({
-            status: existing.status === "completed" ? "completed" : "submitted",
             submission_url: submissionUrl,
+            status: "submitted",
           })
           .eq("id", existing.id);
-        if (updateErr) throw updateErr;
+
+        if (updateError) throw updateError;
       } else {
-        const { error: insertErr } = await supabase.from("participations").insert({
-          activity_id: activity.id,
-          user_id: me.profile.id,
-          status: "submitted",
-          submission_url: submissionUrl,
-        });
-        if (insertErr) throw insertErr;
+        const { error: insertError } = await supabase
+          .from("participations")
+          .insert({
+            activity_id: activity.id,
+            user_id: uid,
+            submission_url: submissionUrl,
+            status: "submitted",
+          });
+
+        if (insertError) throw insertError;
       }
+
+      return submissionUrl;
     },
     onSuccess: () => {
-      toast.success("¡Entrega enviada sin compresión! En espera de revisión.");
-      qc.invalidateQueries({ queryKey: ["board"] });
-      setSelectedFile(null);
-      setDeliveryComposerOpen(false);
+      toast.success("¡Entrega enviada sin compresión!");
+      clearSelectedFile();
+      setSelectedActivity(null);
+      qc.invalidateQueries({ queryKey: ["my-participations"] });
+      qc.invalidateQueries({ queryKey: ["admin-parts"] });
     },
-    onError: (err: unknown) => { console.error("submitArtwork error:", err); const msg = err && typeof err === "object" && "message" in err ? String((err as { message: unknown }).message) : "No se pudo subir el archivo."; toast.error(msg); }
+    onError: (err: unknown) => {
+      console.error("submitArtwork error:", err);
+      toast.error(getReadableError(err));
     },
   });
 
-  function updateSearch(next: {
-    tipo?: TypeFilter;
-    vista?: "confirmed" | "completed" | "expired" | null;
-    orden?: SortBy;
-  }) {
-    const mergedTipo = next.tipo !== undefined ? next.tipo : typeFilter;
-    const mergedVista = next.vista !== undefined ? next.vista : section === "board" ? null : section;
-    const mergedOrden = next.orden !== undefined ? next.orden : sortBy;
-
-    const search: RetosSearch = {};
-    if (mergedTipo !== "all") search.tipo = mergedTipo;
-    if (mergedVista) search.vista = mergedVista;
-    if (mergedOrden !== "default") search.orden = mergedOrden;
-
-    navigate({ to: ".", search });
+  function clearSelectedFile() {
+    if (previewUrl) URL.revokeObjectURL(previewUrl);
+    setSelectedFile(null);
+    setPreviewUrl(null);
+    if (fileInputRef.current) fileInputRef.current.value = "";
   }
 
-  function applyTypeFilter(nextType: TypeFilter) {
-    setFilterMenuOpen(false);
-    updateSearch({ tipo: nextType, vista: null });
+  function handleOpenModal(activity: Activity) {
+    clearSelectedFile();
+    setSelectedActivity(activity);
   }
 
-  function applySort(nextSort: SortBy) {
-    setFilterMenuOpen(false);
-    updateSearch({ orden: nextSort === sortBy ? "default" : nextSort });
+  function handleFileChange(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    if (file.size > MAX_FILE_BYTES) {
+      toast.error("El archivo pesa más de 25 MB.");
+      return;
+    }
+    if (previewUrl) URL.revokeObjectURL(previewUrl);
+    setSelectedFile(file);
+    setPreviewUrl(URL.createObjectURL(file));
   }
 
-  function openSection(nextSection: "confirmed" | "completed" | "expired") {
-    setFilterMenuOpen(false);
-    setMenuOpen(false);
-    updateSearch({ vista: section === nextSection ? null : nextSection });
-  }
+  const filteredActivities =
+    typeFilter === "all"
+      ? activities
+      : activities.filter((a) => a.type === typeFilter);
 
-  const now = new Date();
-  const allActivities = data?.activities ?? [];
-  const allParts = data?.parts ?? [];
-  const myId = me?.profile.id;
-
-  const confirmedActivityIds = new Set(
-    allParts
-      .filter((p) => p.user_id === myId && AWAITING_COMPLETION_STATUSES.has(p.status))
-      .map((p) => p.activity_id),
-  );
-
-  const completedActivityIds = new Set(
-    allParts.filter((p) => p.user_id === myId && p.status === "completed").map((p) => p.activity_id),
-  );
-
-  const confirmedActivities = allActivities.filter((a) => confirmedActivityIds.has(a.id));
-  const completedActivities = allActivities.filter((a) => completedActivityIds.has(a.id));
-  const expiredActivities = allActivities
-    .filter((a) => new Date(a.deadline) < now)
-    .sort((a, b) => new Date(b.deadline).getTime() - new Date(a.deadline).getTime());
-
-  const activeActivities = allActivities
-    .filter((a) => {
-      if (new Date(a.deadline) < now) return false;
-      if (typeFilter !== "all" && a.type !== typeFilter) return false;
-      return true;
-    })
-    .sort((a, b) => {
-      if (sortBy === "date") {
-        return new Date(a.deadline).getTime() - new Date(b.deadline).getTime();
-      }
-      if (sortBy === "name") {
-        return a.title.localeCompare(b.title, "es", { sensitivity: "base" });
-      }
-      if (sortBy === "totems") {
-        return (b.reward ?? 0) - (a.reward ?? 0);
-      }
-      return new Date(a.deadline).getTime() - new Date(b.deadline).getTime();
-    });
-
-  const visibleList =
-    section === "expired"
-      ? expiredActivities
-      : section === "completed"
-        ? completedActivities
-        : section === "confirmed"
-          ? confirmedActivities
-          : activeActivities;
-
-  const pageTitle =
-    section === "expired"
-      ? "Retos caducados"
-      : section === "completed"
-        ? "Retos completados"
-        : section === "confirmed"
-          ? "Retos confirmados"
-          : "Retos";
-
-  const helpText =
-    section === "expired"
-      ? "Retos cuya fecha límite ya venció. Se mantienen aquí para no saturar el tablero principal."
-      : section === "completed"
-        ? "Retos que ya completaste y por los que sumaste Dreamy totems."
-        : section === "confirmed"
-          ? "Retos confirmados y entregas enviadas en espera de que un administrador los marque como Completado."
-          : "Toca un reto para abrirlo y entregar tu arte sin compresión. Usa Filtrar para tipo u orden.";
-
-  const dynamicCapsuleLabel = getCompactBadgeLabel(typeFilter, sortBy);
-  const modalParticipation = selectedActivity
-    ? allParts.find((p) => p.activity_id === selectedActivity.id && p.user_id === myId)
+  const selectedParticipation = selectedActivity
+    ? participationByActivity.get(selectedActivity.id)
     : undefined;
-  const modalExpired = selectedActivity ? new Date(selectedActivity.deadline) < now : false;
 
   return (
-    <div>
-      {/* Encabezado corto + Menú de 3 puntos con Ayuda */}
-      <div className="relative flex items-center justify-between gap-2">
-        <div className="flex items-center gap-2">
-          {section !== "board" && (
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon"
-              aria-label="Volver a retos activos"
-              onClick={() => updateSearch({ vista: null })}
-              className="size-8"
-            >
-              <ArrowLeft className="size-4" />
-            </Button>
-          )}
-          <h1 className="text-lg font-semibold sm:text-3xl sm:font-bold">{pageTitle}</h1>
-        </div>
-
-        <div className="relative">
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon"
-            aria-label="Opciones de Retos"
-            onClick={() => setMenuOpen((prev) => !prev)}
-          >
-            <MoreVertical className="size-5" />
-          </Button>
-
-          {menuOpen && (
-            <div className="absolute right-0 z-30 mt-1.5 w-48 rounded-2xl border bg-card p-1.5 shadow-lg">
-              <button
-                type="button"
-                onClick={() => {
-                  setMenuOpen(false);
-                  setHelpOpen((prev) => !prev);
-                }}
-                className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-sm transition-colors hover:bg-secondary"
-              >
-                <HelpCircle className="size-4 text-muted-foreground" />
-                Ayuda
-              </button>
-            </div>
-          )}
-        </div>
-      </div>
-
-      {helpOpen && (
-        <div className="mt-3 flex items-start justify-between gap-3 rounded-2xl border bg-card/60 px-4 py-3 text-sm text-muted-foreground">
-          <p>{helpText}</p>
-          <button
-            type="button"
-            onClick={() => setHelpOpen(false)}
-            className="shrink-0 text-xs text-foreground underline-offset-2 hover:underline"
-          >
-            Cerrar
-          </button>
-        </div>
-      )}
-
-      {/* Barra deslizante: Filtrar + Cápsula dinámica + Confirmado + Completado + Caducados */}
-      <div className="relative mt-4">
-        <div className="flex items-center gap-2 overflow-x-auto pb-1 no-scrollbar">
-          <button
-            type="button"
-            onClick={() => setFilterMenuOpen((prev) => !prev)}
-            className={cn(
-              "inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border px-3.5 py-1.5 text-sm font-medium transition-colors",
-              filterMenuOpen
-                ? "border-primary bg-primary/15 text-primary"
-                : "bg-card/70 hover:bg-secondary",
-            )}
-          >
-            <SlidersHorizontal className="size-3.5" />
-            Filtrar
-          </button>
-
-          <button
-            type="button"
-            onClick={() => updateSearch({ tipo: "all", vista: null, orden: "default" })}
-            title="Restablecer a Todos"
-            className={cn(
-              "inline-flex shrink-0 items-center whitespace-nowrap rounded-full border px-3.5 py-1.5 text-sm font-medium transition-colors",
-              section === "board"
-                ? "border-primary bg-primary text-primary-foreground"
-                : "text-muted-foreground hover:text-foreground",
-            )}
-          >
-            {dynamicCapsuleLabel}
-          </button>
-
-          <button
-            type="button"
-            onClick={() => openSection("confirmed")}
-            className={cn(
-              "inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border px-3.5 py-1.5 text-sm transition-colors",
-              section === "confirmed"
-                ? "border-primary bg-primary font-medium text-primary-foreground"
-                : "text-muted-foreground hover:text-foreground",
-            )}
-          >
-            <Clock className="size-3.5" />
-            Confirmado ({confirmedActivities.length})
-          </button>
-
-          <button
-            type="button"
-            onClick={() => openSection("completed")}
-            className={cn(
-              "inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border px-3.5 py-1.5 text-sm transition-colors",
-              section === "completed"
-                ? "border-primary bg-primary font-medium text-primary-foreground"
-                : "text-muted-foreground hover:text-foreground",
-            )}
-          >
-            <CheckCircle2 className="size-3.5" />
-            Completado ({completedActivities.length})
-          </button>
-
-          <button
-            type="button"
-            onClick={() => openSection("expired")}
-            className={cn(
-              "inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border px-3.5 py-1.5 text-sm transition-colors",
-              section === "expired"
-                ? "border-primary bg-primary font-medium text-primary-foreground"
-                : "text-muted-foreground hover:text-foreground",
-            )}
-          >
-            <Archive className="size-3.5" />
-            Caducados ({expiredActivities.length})
-          </button>
-        </div>
-
-        {/* Menú desplegable de Filtrar: Diario, Semanal, Mensual + Ordenar por Fecha, Nombre, Totems */}
-        {filterMenuOpen && (
-          <div className="mt-2 w-64 rounded-2xl border bg-card p-2 shadow-lg">
-            <p className="px-2.5 py-1 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
-              Tipo de reto
-            </p>
-            {(["all", ...ACTIVITY_TYPES] as TypeFilter[]).map((f) => {
-              const label = f === "all" ? "Todos" : TYPE_LABEL[f];
-              const isSelected = section === "board" && typeFilter === f;
-              return (
-                <button
-                  key={f}
-                  type="button"
-                  onClick={() => applyTypeFilter(f)}
-                  className={cn(
-                    "flex w-full items-center justify-between rounded-xl px-2.5 py-2 text-left text-sm transition-colors",
-                    isSelected ? "bg-primary/15 font-medium text-primary" : "hover:bg-secondary",
-                  )}
-                >
-                  <span>{label}</span>
-                  {isSelected && <Check className="size-4" />}
-                </button>
-              );
-            })}
-
-            <div className="my-1.5 border-t" />
-
-            <p className="px-2.5 py-1 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
-              Ordenar por
-            </p>
-            {(
-              [
-                { id: "date", label: "Fecha" },
-                { id: "name", label: "Nombre (A→Z)" },
-                { id: "totems", label: "Cantidad de totems" },
-              ] as const
-            ).map((opt) => {
-              const isSelected = sortBy === opt.id;
-              return (
-                <button
-                  key={opt.id}
-                  type="button"
-                  onClick={() => applySort(opt.id)}
-                  className={cn(
-                    "flex w-full items-center justify-between rounded-xl px-2.5 py-2 text-left text-sm transition-colors",
-                    isSelected ? "bg-primary/15 font-medium text-primary" : "hover:bg-secondary",
-                  )}
-                >
-                  <span>{opt.label}</span>
-                  {isSelected && <Check className="size-4" />}
-                </button>
-              );
-            })}
-          </div>
-        )}
-      </div>
-
-      {isLoading && <p className="mt-10 text-muted-foreground">Cargando retos…</p>}
-
-      {!isLoading && visibleList.length === 0 && (
-        <p className="mt-10 rounded-2xl border border-dashed p-10 text-center text-muted-foreground">
-          {section === "expired"
-            ? "No hay retos caducados por ahora."
-            : section === "completed"
-              ? "Aún no tienes retos completados."
-              : section === "confirmed"
-                ? "No tienes retos confirmados ni entregas pendientes de revisión."
-                : "No hay retos activos de este tipo por ahora."}
+    <div className="space-y-5">
+      <div>
+        <h1 className="text-xl font-bold sm:text-3xl">Retos</h1>
+        <p className="mt-1 text-sm text-muted-foreground">
+          Confirma tu participación y sube tu ilustración en calidad original.
         </p>
-      )}
-
-      <div className="mt-6 grid gap-4 md:grid-cols-2">
-        {visibleList.map((a) => {
-          const mine = allParts.find((p) => p.activity_id === a.id && p.user_id === myId);
-          const count = allParts.filter((p) => p.activity_id === a.id).length;
-          const expired = new Date(a.deadline) < now;
-
-          return (
-            <article
-              key={a.id}
-              onClick={() => openChallengeModal(a)}
-              className="flex cursor-pointer flex-col rounded-2xl border bg-card/70 p-5 backdrop-blur transition-all hover:border-primary/50 hover:bg-card/90 active:scale-[0.99]"
-              data-testid="activity-card"
-            >
-              <div className="flex items-start justify-between gap-3">
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <Badge variant="secondary">{TYPE_LABEL[a.type]}</Badge>
-                  {expired && <Badge variant="outline">Caducado</Badge>}
-                </div>
-                <Totems value={a.reward} />
-              </div>
-              <h2 className="mt-3 text-xl font-semibold">{a.title}</h2>
-              <p className="mt-1 flex-1 text-sm text-muted-foreground">{a.description}</p>
-              <div className="mt-4 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground">
-                <span className={cn("inline-flex items-center gap-1", expired && "text-destructive")}>
-                  <CalendarClock className="size-3.5" /> {expired ? "Cerró" : "Límite"}: {formatDate(a.deadline)}
-                </span>
-                <span className="inline-flex items-center gap-1">
-                  <Users className="size-3.5" /> {count} participantes
-                </span>
-              </div>
-              <div className="mt-4 flex items-center justify-between gap-3">
-                {mine ? (
-                  <>
-                    <Badge className="bg-primary/20 text-primary hover:bg-primary/20">
-                      <Check className="mr-1 size-3" /> {getParticipationBadgeText(mine.status)}
-                    </Badge>
-                    {mine.status === "confirmed" && !expired && (
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          leave.mutate(mine.id);
-                        }}
-                      >
-                        Cancelar
-                      </Button>
-                    )}
-                  </>
-                ) : (
-                  <Button
-                    size="sm"
-                    className="rounded-full bg-dream"
-                    disabled={expired || join.isPending}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      join.mutate(a.id);
-                    }}
-                  >
-                    {expired ? "Reto cerrado" : "Confirmar participación"}
-                  </Button>
-                )}
-              </div>
-            </article>
-          );
-        })}
       </div>
 
-      {/* Ventana grande al pulsar un reto (estilo Avisos) */}
-      {selectedActivity && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-label={selectedActivity.title}
-          onClick={closeChallengeModal}
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm"
+      {/* Filtros horizontales */}
+      <div className="flex flex-nowrap items-center gap-2 overflow-x-auto pb-1 no-scrollbar">
+        <button
+          type="button"
+          onClick={() => setTypeFilter("all")}
+          className={cn(
+            "shrink-0 rounded-full border px-3.5 py-1.5 text-xs font-medium transition-colors",
+            typeFilter === "all"
+              ? "border-primary bg-primary text-primary-foreground"
+              : "bg-card/70 text-muted-foreground hover:text-foreground",
+          )}
         >
-          <div
-            onClick={(e) => e.stopPropagation()}
-            className="flex max-h-[88vh] w-full max-w-2xl flex-col overflow-hidden rounded-3xl border bg-card shadow-2xl"
+          Todos
+        </button>
+        {ACTIVITY_TYPES.map((t) => (
+          <button
+            key={t}
+            type="button"
+            onClick={() => setTypeFilter(t)}
+            className={cn(
+              "shrink-0 rounded-full border px-3.5 py-1.5 text-xs font-medium transition-colors",
+              typeFilter === t
+                ? "border-primary bg-primary text-primary-foreground"
+                : "bg-card/70 text-muted-foreground hover:text-foreground",
+            )}
           >
-            <div className="flex items-center justify-between gap-3 border-b px-5 py-4">
-              <div className="flex min-w-0 items-center gap-2">
-                <Badge variant="secondary">{TYPE_LABEL[selectedActivity.type]}</Badge>
-                <span className="truncate text-sm font-medium text-muted-foreground">
-                  Detalle del reto
-                </span>
-              </div>
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon"
-                aria-label="Cerrar ventana"
-                onClick={closeChallengeModal}
+            {TYPE_LABEL[t]}
+          </button>
+        ))}
+      </div>
+
+      {/* Listado de retos */}
+      {loadingActivities ? (
+        <p className="text-sm text-muted-foreground">Cargando retos…</p>
+      ) : filteredActivities.length === 0 ? (
+        <div className="rounded-3xl border bg-card/60 p-8 text-center text-sm text-muted-foreground">
+          No hay retos disponibles en esta categoría.
+        </div>
+      ) : (
+        <div className="grid gap-3 sm:grid-cols-2">
+          {filteredActivities.map((activity) => {
+            const part = participationByActivity.get(activity.id);
+            const hasFile = Boolean(part?.submission_url);
+
+            return (
+              <div
+                key={activity.id}
+                className="flex flex-col justify-between gap-4 rounded-3xl border bg-card/75 p-4 backdrop-blur"
               >
-                <X className="size-5" />
-              </Button>
-            </div>
-
-            <div className="flex-1 space-y-5 overflow-y-auto px-5 py-5">
-              <div className="flex items-start justify-between gap-4">
-                <h2 className="text-2xl font-bold sm:text-3xl">{selectedActivity.title}</h2>
-                <Totems value={selectedActivity.reward} />
-              </div>
-
-              <p className="whitespace-pre-line text-sm leading-relaxed text-muted-foreground sm:text-base">
-                {selectedActivity.description}
-              </p>
-
-              <div className="flex flex-wrap items-center gap-x-5 gap-y-2 rounded-2xl border bg-background/50 p-3.5 text-xs text-muted-foreground sm:text-sm">
-                <span className={cn("inline-flex items-center gap-1.5", modalExpired && "text-destructive")}>
-                  <CalendarClock className="size-4" />
-                  {modalExpired ? "Cerró" : "Límite"}: {formatDate(selectedActivity.deadline)}
-                </span>
-                <span className="inline-flex items-center gap-1.5">
-                  <Users className="size-4" />
-                  {allParts.filter((p) => p.activity_id === selectedActivity.id).length} participantes
-                </span>
-                {modalParticipation && (
-                  <Badge className="bg-primary/20 text-primary hover:bg-primary/20">
-                    <Check className="mr-1 size-3.5" />
-                    {getParticipationBadgeText(modalParticipation.status)}
-                  </Badge>
-                )}
-              </div>
-
-              {modalParticipation?.submission_url && (
-                <div className="space-y-2 rounded-2xl border bg-background/50 p-4">
-                  <p className="text-xs font-medium text-muted-foreground">Archivo enviado actualmente</p>
-                  <a
-                    href={modalParticipation.submission_url}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="inline-block text-sm font-medium text-primary underline-offset-2 hover:underline"
-                  >
-                    Ver archivo original sin compresión
-                  </a>
-                </div>
-              )}
-
-              {deliveryComposerOpen && (
-                <div className="space-y-4 rounded-2xl border bg-background/70 p-4">
-                  <div className="space-y-1">
-                    <p className="text-sm font-semibold">Subir arte sin compresión</p>
-                    <p className="text-xs text-muted-foreground">
-                      Se sube el archivo original tal como lo elijas (conserva PNG transparente y resolución completa). Máx. 25 MB.
-                    </p>
+                <div>
+                  <div className="flex items-center justify-between gap-2">
+                    <Badge variant="secondary">{TYPE_LABEL[activity.type]}</Badge>
+                    <span className="inline-flex items-center gap-1 text-xs font-semibold text-foreground">
+                      <TotemIcon /> {activity.reward}
+                    </span>
                   </div>
 
-                  <input
-                    ref={fileInputRef}
-                    type="file"
-                    accept="image/png,image/jpeg,image/webp,image/heic,.png,.jpg,.jpeg,.webp"
-                    className="hidden"
-                    onChange={(e) => {
-                      const f = e.target.files?.[0] ?? null;
-                      setSelectedFile(f);
-                    }}
-                  />
+                  <h2 className="mt-2.5 text-base font-bold sm:text-lg">{activity.title}</h2>
+                  {activity.description && (
+                    <p className="mt-1 line-clamp-2 text-xs text-muted-foreground sm:text-sm">
+                      {activity.description}
+                    </p>
+                  )}
 
-                  <div className="flex flex-wrap items-center gap-2">
+                  <div className="mt-3 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+                    <span className="inline-flex items-center gap-1">
+                      <Clock className="size-3.5" />
+                      Límite: {formatDate(activity.deadline)}
+                    </span>
+
+                    {part && (
+                      <Badge variant="outline" className="gap-1">
+                        {hasFile ? (
+                          <FileCheck2 className="size-3 text-emerald-400" />
+                        ) : (
+                          <CheckCircle2 className="size-3" />
+                        )}
+                        {part.status in STATUS_LABEL
+                          ? STATUS_LABEL[part.status as keyof typeof STATUS_LABEL]
+                          : part.status}
+                      </Badge>
+                    )}
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2 pt-1">
+                  {!part ? (
                     <Button
                       type="button"
-                      variant="outline"
-                      onClick={() => fileInputRef.current?.click()}
-                      className="rounded-full"
+                      size="sm"
+                      disabled={confirmParticipation.isPending}
+                      onClick={() => confirmParticipation.mutate(activity.id)}
+                      className="rounded-full bg-dream"
                     >
-                      <Upload className="mr-2 size-4" />
-                      {selectedFile ? "Cambiar archivo" : "Elegir imagen"}
+                      <Sparkles className="size-3.5" />
+                      Participar
                     </Button>
+                  ) : (
+                    <>
+                      <Button
+                        type="button"
+                        size="sm"
+                        onClick={() => handleOpenModal(activity)}
+                        className="rounded-full bg-dream"
+                      >
+                        <Upload className="size-3.5" />
+                        {hasFile ? "Reemplazar entrega" : "Entregar"}
+                      </Button>
 
-                    {selectedFile && (
-                      <span className="truncate text-xs text-muted-foreground">
-                        {selectedFile.name} ({(selectedFile.size / (1024 * 1024)).toFixed(2)} MB)
-                      </span>
-                    )}
-                  </div>
-
-                  {previewUrl && (
-                    <div className="overflow-hidden rounded-2xl border bg-secondary/30 p-2">
-                      <img
-                        src={previewUrl}
-                        alt="Vista previa de tu entrega"
-                        className="mx-auto max-h-64 object-contain"
-                      />
-                    </div>
+                      {part.status === "confirmed" && !hasFile && (
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="ghost"
+                          disabled={cancelParticipation.isPending}
+                          onClick={() => cancelParticipation.mutate(part.id)}
+                          className="rounded-full text-xs text-muted-foreground hover:text-destructive"
+                        >
+                          Cancelar
+                        </Button>
+                      )}
+                    </>
                   )}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+
+      {/* Modal de entrega sin compresión */}
+      <Dialog
+        open={selectedActivity !== null}
+        onOpenChange={(open) => {
+          if (!open) {
+            clearSelectedFile();
+            setSelectedActivity(null);
+          }
+        }}
+      >
+        <DialogContent className="max-w-md rounded-3xl">
+          <DialogHeader>
+            <div className="flex items-center gap-2">
+              {selectedActivity && (
+                <Badge variant="secondary">{TYPE_LABEL[selectedActivity.type]}</Badge>
+              )}
+              <DialogTitle className="truncate">Detalle del reto</DialogTitle>
+            </div>
+          </DialogHeader>
+
+          {selectedActivity && (
+            <div className="space-y-4">
+              <div>
+                <h3 className="text-base font-bold">{selectedActivity.title}</h3>
+                {selectedActivity.description && (
+                  <p className="mt-1 text-xs text-muted-foreground">
+                    {selectedActivity.description}
+                  </p>
+                )}
+              </div>
+
+              <div className="rounded-2xl border bg-secondary/40 p-4">
+                <p className="text-sm font-semibold">Subir arte sin compresión</p>
+                <p className="mt-1 text-xs text-muted-foreground">
+                  Se sube el archivo original tal como lo elijas (conserva PNG transparente y
+                  resolución completa). Máx. 25 MB.
+                </p>
+
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  accept="image/png,image/jpeg,image/webp,image/heic"
+                  onChange={handleFileChange}
+                  className="hidden"
+                />
+
+                <div className="mt-3 flex flex-wrap items-center gap-2">
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    size="sm"
+                    onClick={() => fileInputRef.current?.click()}
+                    className="rounded-full"
+                  >
+                    <Upload className="size-4" />
+                    {selectedFile ? "Cambiar archivo" : "Elegir archivo"}
+                  </Button>
 
                   {selectedFile && (
                     <Button
                       type="button"
-                      disabled={submitArtwork.isPending}
-                      onClick={() =>
-                        submitArtwork.mutate({ activity: selectedActivity, file: selectedFile })
-                      }
-                      className="w-full rounded-full bg-dream"
+                      variant="ghost"
+                      size="icon"
+                      aria-label="Quitar archivo"
+                      onClick={clearSelectedFile}
                     >
-                      <Send className="mr-2 size-4" />
-                      {submitArtwork.isPending ? "Enviando sin compresión…" : "Enviar entrega"}
+                      <X className="size-4" />
                     </Button>
                   )}
                 </div>
-              )}
 
-              {/* Al deslizar hasta abajo: cápsula Entregar */}
-              <div className="pt-2">
-                {!modalExpired && modalParticipation?.status !== "completed" ? (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setDeliveryComposerOpen((prev) => {
-                        const next = !prev;
-                        if (next && !selectedFile) {
-                          setTimeout(() => fileInputRef.current?.click(), 50);
-                        }
-                        return next;
-                      });
-                    }}
-                    className="inline-flex w-full items-center justify-center gap-2 rounded-full bg-dream px-5 py-3 text-sm font-semibold text-primary-foreground shadow-glow transition-transform active:scale-[0.99]"
-                  >
-                    <Upload className="size-4" />
-                    Entregar
-                  </button>
-                ) : (
-                  <p className="text-center text-xs text-muted-foreground">
-                    {modalParticipation?.status === "completed"
-                      ? "Este reto ya fue marcado como Completado."
-                      : "Este reto ya cerró su fecha límite."}
+                {selectedFile && (
+                  <p className="mt-2 truncate text-xs text-muted-foreground">
+                    {selectedFile.name} ({(selectedFile.size / (1024 * 1024)).toFixed(2)} MB)
                   </p>
+                )}
+
+                {previewUrl && (
+                  <div className="mt-3 overflow-hidden rounded-2xl border bg-background/60 p-2">
+                    <img
+                      src={previewUrl}
+                      alt="Vista previa de entrega"
+                      className="mx-auto max-h-60 w-auto rounded-xl object-contain"
+                    />
+                  </div>
+                )}
+
+                {!selectedFile && selectedParticipation?.submission_url && (
+                  <div className="mt-3 space-y-1.5">
+                    <p className="text-[11px] font-medium text-emerald-400">
+                      Entrega actual guardada:
+                    </p>
+                    <div className="overflow-hidden rounded-2xl border bg-background/60 p-2">
+                      <img
+                        src={selectedParticipation.submission_url}
+                        alt="Entrega actual"
+                        className="mx-auto max-h-48 w-auto rounded-xl object-contain"
+                      />
+                    </div>
+                  </div>
+                )}
+
+                {selectedFile && (
+                  <Button
+                    type="button"
+                    disabled={submitArtwork.isPending}
+                    onClick={() =>
+                      submitArtwork.mutate({
+                        activity: selectedActivity,
+                        file: selectedFile,
+                      })
+                    }
+                    className="mt-4 w-full rounded-full bg-dream"
+                  >
+                    <Send className="size-4" />
+                    {submitArtwork.isPending ? "Subiendo archivo…" : "Enviar entrega"}
+                  </Button>
                 )}
               </div>
             </div>
-          </div>
-        </div>
-      )}
+          )}
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }
