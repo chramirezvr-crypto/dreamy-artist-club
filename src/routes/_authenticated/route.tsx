@@ -1,11 +1,11 @@
-import { createFileRoute, Link, Outlet, redirect, useNavigate } from "@tanstack/react-router";
+import { createFileRoute, Link, Outlet, redirect, useNavigate, useRouterState } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { LayoutGrid, Megaphone, Shield, UserRound, Users } from "lucide-react";
+import { Compass, Home, LayoutGrid, Megaphone, Shield, UserRound, Users } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
 import { Button } from "@/components/ui/button";
 import { Logo, Totems } from "@/components/dreamy/brand";
 import { useMe } from "@/lib/session";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -29,14 +29,42 @@ export const Route = createFileRoute("/_authenticated")({
   component: Layout,
 });
 
+const MAIN_NAV_LINKS = [
+  { to: "/principal" as const, label: "Principal", icon: Home },
+  { to: "/moore" as const, label: "Moore", icon: Compass },
+  { to: "/retos" as const, label: "Retos", icon: LayoutGrid },
+  { to: "/miembros" as const, label: "Miembros", icon: Users },
+  { to: "/perfil" as const, label: "Perfil", icon: UserRound },
+  // Futuro acceso: { to: "/mensajes" as const, label: "Mensajería", icon: MessageCircle }
+];
+
 function Layout() {
   const { data: me } = useMe();
   const queryClient = useQueryClient();
   const navigate = useNavigate();
+  const pathname = useRouterState({ select: (s) => s.location.pathname });
   const { data: themes } = useThemes();
+
   const [avisosOpen, setAvisosOpen] = useState(false);
   const [hasUnreadAvisos, setHasUnreadAvisos] = useState(false);
   const [navStyle, setNavStyle] = useState<NavStyle>(() => getStoredNavStyle());
+
+  // Estado de transición horizontal en <main>
+  const [dragX, setDragX] = useState(0);
+  const [isDragging, setIsDragging] = useState(false);
+  const [routeAnim, setRouteAnim] = useState<"idle" | "exit-left" | "exit-right" | "enter-left" | "enter-right">("idle");
+
+  const swipeRef = useRef<{
+    startX: number;
+    startY: number;
+    axis: "x" | "y" | null;
+    ignore: boolean;
+  }>({
+    startX: 0,
+    startY: 0,
+    axis: null,
+    ignore: false,
+  });
 
   useEffect(() => {
     const syncStyle = () => setNavStyle(getStoredNavStyle());
@@ -100,6 +128,13 @@ function Layout() {
     }
   }, [latestAnnouncement]);
 
+  // Suaviza la entrada al cambiar de ruta
+  useEffect(() => {
+    setRouteAnim((prev) => (prev === "exit-left" ? "enter-right" : prev === "exit-right" ? "enter-left" : "idle"));
+    const timer = setTimeout(() => setRouteAnim("idle"), 190);
+    return () => clearTimeout(timer);
+  }, [pathname]);
+
   function handleOpenAvisos() {
     setAvisosOpen(true);
     setHasUnreadAvisos(false);
@@ -118,6 +153,92 @@ function Layout() {
     queryClient.clear();
     await supabase.auth.signOut();
     navigate({ to: "/auth", replace: true });
+  }
+
+  function getAdjacentRoute(direction: -1 | 1) {
+    const idx = MAIN_NAV_LINKS.findIndex((item) => pathname.startsWith(item.to));
+    if (idx === -1) return null;
+    const nextIdx = idx + direction;
+    if (nextIdx < 0 || nextIdx >= MAIN_NAV_LINKS.length) return null;
+    return MAIN_NAV_LINKS[nextIdx].to;
+  }
+
+  function handleTouchStart(e: React.TouchEvent<HTMLElement>) {
+    if (avisosOpen || e.touches.length !== 1) {
+      swipeRef.current.ignore = true;
+      return;
+    }
+
+    const target = e.target as HTMLElement | null;
+    const shouldIgnore = Boolean(
+      target?.closest(
+        "[data-no-swipe='true'], .overflow-x-auto, [role='dialog'], input, textarea, select, button, a",
+      ),
+    );
+
+    const touch = e.touches[0];
+    swipeRef.current = {
+      startX: touch.clientX,
+      startY: touch.clientY,
+      axis: null,
+      ignore: shouldIgnore,
+    };
+    setIsDragging(false);
+    setDragX(0);
+  }
+
+  function handleTouchMove(e: React.TouchEvent<HTMLElement>) {
+    if (swipeRef.current.ignore || e.touches.length !== 1) return;
+
+    const touch = e.touches[0];
+    const dx = touch.clientX - swipeRef.current.startX;
+    const dy = touch.clientY - swipeRef.current.startY;
+
+    if (!swipeRef.current.axis) {
+      if (Math.abs(dx) < 12 && Math.abs(dy) < 12) return;
+      if (Math.abs(dx) > Math.abs(dy) * 1.45) {
+        swipeRef.current.axis = "x";
+        setIsDragging(true);
+      } else {
+        swipeRef.current.axis = "y";
+        swipeRef.current.ignore = true;
+        return;
+      }
+    }
+
+    if (swipeRef.current.axis === "x") {
+      // Solo desplaza si hay una sección adyacente disponible
+      const dir: -1 | 1 = dx < 0 ? 1 : -1;
+      const targetRoute = getAdjacentRoute(dir);
+      if (!targetRoute) {
+        setDragX(dx * 0.15);
+        return;
+      }
+      setDragX(Math.max(-90, Math.min(90, dx * 0.35)));
+    }
+  }
+
+  function handleTouchEnd(e: React.TouchEvent<HTMLElement>) {
+    if (swipeRef.current.ignore || swipeRef.current.axis !== "x") {
+      setIsDragging(false);
+      setDragX(0);
+      return;
+    }
+
+    const touch = e.changedTouches[0];
+    const dx = touch.clientX - swipeRef.current.startX;
+    setIsDragging(false);
+    setDragX(0);
+
+    if (Math.abs(dx) >= 85) {
+      // Deslizar a la izquierda (-dx) -> siguiente pestaña (1); a la derecha (+dx) -> anterior (-1)
+      const dir: -1 | 1 = dx < 0 ? 1 : -1;
+      const targetRoute = getAdjacentRoute(dir);
+      if (targetRoute) {
+        setRouteAnim(dir === 1 ? "exit-left" : "exit-right");
+        navigate({ to: targetRoute });
+      }
+    }
   }
 
   // 1. Bloqueo por baneo
@@ -168,24 +289,31 @@ function Layout() {
     return <InstagramRequired userId={me.profile.id} onSignOut={signOut} />;
   }
 
-  const links = [
-    { to: "/retos" as const, label: "Retos", icon: LayoutGrid },
-    { to: "/miembros" as const, label: "Miembros", icon: Users },
-    { to: "/perfil" as const, label: "Perfil", icon: UserRound },
-  ];
-
   const showNotificationDot = hasUnreadAvisos || (Boolean(me?.isAdmin) && pendingCount > 0);
   const isBubble = navStyle === "bubble";
 
+  const mainStyle = {
+    transform:
+      dragX !== 0
+        ? `translateX(${dragX}px)`
+        : routeAnim === "enter-right"
+          ? "translateX(14px)"
+          : routeAnim === "enter-left"
+            ? "translateX(-14px)"
+            : "translateX(0px)",
+    opacity: routeAnim === "exit-left" || routeAnim === "exit-right" ? 0.65 : 1,
+    transition: isDragging ? "none" : "transform 180ms ease-out, opacity 180ms ease-out",
+  };
+
   return (
-    <div className={cn("min-h-screen sm:pb-8", isBubble ? "pb-28" : "pb-24")}>
+    <div className={cn("min-h-screen overflow-x-clip sm:pb-8", isBubble ? "pb-28" : "pb-24")}>
       <header className="sticky top-0 z-20 border-b bg-background/70 backdrop-blur">
         <div className="mx-auto flex max-w-5xl items-center justify-between gap-3 px-4 py-3">
-          <Link to="/retos" className="shrink-0">
+          <Link to="/principal" className="shrink-0">
             <Logo className="whitespace-nowrap text-lg" />
           </Link>
           <nav className="hidden items-center gap-1 sm:flex">
-            {links.map((l) => (
+            {MAIN_NAV_LINKS.map((l) => (
               <Link
                 key={l.to}
                 to={l.to}
@@ -230,7 +358,13 @@ function Layout() {
         </div>
       </header>
 
-      <main className="mx-auto max-w-5xl px-4 py-6">
+      <main
+        onTouchStart={handleTouchStart}
+        onTouchMove={handleTouchMove}
+        onTouchEnd={handleTouchEnd}
+        style={mainStyle}
+        className="mx-auto max-w-5xl px-4 py-6 will-change-transform"
+      >
         <Outlet />
       </main>
 
@@ -245,15 +379,15 @@ function Layout() {
           aria-label="Navegación inferior"
           className="fixed inset-x-4 bottom-4 z-20 mx-auto flex max-w-md items-center justify-around rounded-full border bg-background/85 px-2 py-1.5 shadow-xl backdrop-blur-md sm:hidden"
         >
-          {links.map((l) => (
+          {MAIN_NAV_LINKS.map((l) => (
             <Link
               key={l.to}
               to={l.to}
-              className="flex flex-1 flex-col items-center gap-0.5 rounded-full px-3 py-1.5 text-xs text-muted-foreground transition-colors"
+              className="flex flex-1 flex-col items-center gap-0.5 rounded-full px-2 py-1.5 text-[11px] text-muted-foreground transition-colors"
               activeProps={{ className: "bg-secondary font-medium text-primary" }}
             >
               <l.icon className="size-5" />
-              <span>{l.label}</span>
+              <span className="truncate">{l.label}</span>
             </Link>
           ))}
         </nav>
@@ -262,15 +396,15 @@ function Layout() {
           aria-label="Navegación inferior"
           className="fixed inset-x-0 bottom-0 z-20 flex justify-around border-t bg-background/90 py-2 backdrop-blur sm:hidden"
         >
-          {links.map((l) => (
+          {MAIN_NAV_LINKS.map((l) => (
             <Link
               key={l.to}
               to={l.to}
-              className="flex flex-col items-center gap-0.5 px-4 py-1 text-xs text-muted-foreground"
+              className="flex flex-col items-center gap-0.5 px-2 py-1 text-[11px] text-muted-foreground"
               activeProps={{ className: "text-primary" }}
             >
               <l.icon className="size-5" />
-              {l.label}
+              <span className="truncate">{l.label}</span>
             </Link>
           ))}
         </nav>
