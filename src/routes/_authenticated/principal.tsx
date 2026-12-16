@@ -13,6 +13,7 @@ type MemberStoryRow = {
   username: string;
   display_name?: string | null;
   avatar_url?: string | null;
+  totems?: number | null;
 };
 
 type MooreBoardPreviewRow = {
@@ -42,7 +43,9 @@ export const Route = createFileRoute("/_authenticated/principal")({
   component: PrincipalPage,
 });
 
-function cleanGreetingName(p?: { display_name?: string | null; username?: string | null } | null): string {
+function cleanGreetingName(
+  p?: { display_name?: string | null; username?: string | null } | null,
+): string {
   const display = p?.display_name?.trim();
   if (display) return display.replace(/^@+/, "");
   return (p?.username ?? "Artista").replace(/^@+/, "");
@@ -52,14 +55,19 @@ function PrincipalPage() {
   const { data: me } = useMe();
   const navigate = useNavigate();
 
-  const { data: members = [] } = useQuery({
+  const {
+    data: members = [],
+    isLoading: loadingMembers,
+    isError: errorMembers,
+  } = useQuery({
     queryKey: ["home-members"],
     queryFn: async () => {
       const { data, error } = await supabase
         .from("profiles")
-        .select("id, username, display_name, avatar_url")
+        .select("id, username, display_name, avatar_url, totems")
         .eq("is_banned", false)
-        .order("updated_at", { ascending: false })
+        .eq("membership_status", "approved")
+        .order("totems", { ascending: false })
         .limit(20);
       if (error) throw error;
       return (data ?? []) as MemberStoryRow[];
@@ -119,31 +127,51 @@ function PrincipalPage() {
 
       {/* Burbuja deslizable horizontal de Miembros estilo historias */}
       <section className="space-y-3" data-no-swipe="true">
-        <div className="inline-flex items-center rounded-full border bg-secondary/60 px-3.5 py-1 text-xs font-semibold text-foreground">
-          Miembros
+        <div className="flex items-center justify-between">
+          <div className="inline-flex items-center rounded-full border bg-secondary/60 px-3.5 py-1 text-xs font-semibold text-foreground">
+            Miembros
+          </div>
+          <Link
+            to="/miembros"
+            className="inline-flex items-center gap-1 text-xs font-medium text-muted-foreground hover:text-foreground"
+          >
+            Ver todos <ChevronRight className="size-3.5" />
+          </Link>
         </div>
 
         <div className="rounded-3xl border bg-card/70 p-4 backdrop-blur">
-          <div className="flex items-start gap-4 overflow-x-auto pb-1 no-scrollbar">
-            {members.map((m) => {
-              const label = cleanGreetingName(m);
-              return (
-                <Link
-                  key={m.id}
-                  to="/miembros/$userId"
-                  params={{ userId: m.id }}
-                  className="group flex w-16 shrink-0 flex-col items-center gap-1.5 text-center"
-                >
-                  <div className="rounded-full border-2 border-primary/60 p-0.5 transition-transform group-active:scale-95">
-                    <UserAvatar url={m.avatar_url} name={label} className="size-14 text-base" />
-                  </div>
-                  <span className="w-full truncate text-xs font-medium text-foreground">
-                    {label}
-                  </span>
-                </Link>
-              );
-            })}
-          </div>
+          {loadingMembers ? (
+            <p className="py-2 text-xs text-muted-foreground">Cargando miembros…</p>
+          ) : errorMembers ? (
+            <p className="py-2 text-xs text-muted-foreground">
+              No se pudieron cargar los miembros en este momento.
+            </p>
+          ) : members.length === 0 ? (
+            <p className="py-2 text-xs text-muted-foreground">
+              No hay miembros aprobados para mostrar.
+            </p>
+          ) : (
+            <div className="flex items-start gap-4 overflow-x-auto pb-1 no-scrollbar">
+              {members.map((m) => {
+                const label = cleanGreetingName(m);
+                return (
+                  <Link
+                    key={m.id}
+                    to="/miembros/$userId"
+                    params={{ userId: m.id }}
+                    className="group flex w-16 shrink-0 flex-col items-center gap-1.5 text-center"
+                  >
+                    <div className="rounded-full border-2 border-primary/60 p-0.5 transition-transform group-active:scale-95">
+                      <UserAvatar url={m.avatar_url} name={label} className="size-14 text-base" />
+                    </div>
+                    <span className="w-full truncate text-xs font-medium text-foreground">
+                      {label}
+                    </span>
+                  </Link>
+                );
+              })}
+            </div>
+          )}
         </div>
       </section>
 
@@ -169,9 +197,7 @@ function PrincipalPage() {
         ) : (
           <div className="flex gap-3.5 overflow-x-auto pb-1 no-scrollbar">
             {boards.map((b) => {
-              const thumbs = recentPosts
-                .filter((p) => p.board_id === b.id)
-                .slice(0, 4);
+              const thumbs = recentPosts.filter((p) => p.board_id === b.id).slice(0, 4);
 
               return (
                 <button
@@ -180,12 +206,14 @@ function PrincipalPage() {
                   onClick={() => navigate({ to: "/moore" })}
                   className="group relative aspect-square w-44 shrink-0 overflow-hidden rounded-3xl border bg-card/80 text-left shadow-sm transition-transform active:scale-[0.98] sm:w-52"
                 >
-                  {/* Cuadrante dividido en 4 con las 4 imágenes más recientes */}
                   <div className="grid h-full w-full grid-cols-2 grid-rows-2 gap-0.5 bg-secondary/40">
                     {[0, 1, 2, 3].map((slot) => {
                       const item = thumbs[slot];
                       return (
-                        <div key={slot} className="relative h-full w-full overflow-hidden bg-muted/40">
+                        <div
+                          key={slot}
+                          className="relative h-full w-full overflow-hidden bg-muted/40"
+                        >
                           {item ? (
                             <img
                               src={item.image_url}
@@ -203,7 +231,6 @@ function PrincipalPage() {
                     })}
                   </div>
 
-                  {/* Degradado inferior para legibilidad del nombre del tablero */}
                   <div className="pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/80 via-black/40 to-transparent p-3 pt-8">
                     <p className="truncate text-sm font-bold text-white">{b.name}</p>
                   </div>
