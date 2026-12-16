@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+Import { useEffect, useRef, useState } from "react";
 import { createFileRoute } from "@tanstack/react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -22,14 +22,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Totems } from "@/components/dreamy/brand";
 import { useMe } from "@/lib/session";
-import {
-  ACTIVITY_TYPES,
-  STATUS_LABEL,
-  TYPE_LABEL,
-  formatDate,
-  type Activity,
-  type ActivityType,
-} from "@/lib/dreamy";
+import { ACTIVITY_TYPES, STATUS_LABEL, TYPE_LABEL, formatDate, type Activity, type ActivityType } from "@/lib/dreamy";
 import { cn } from "@/lib/utils";
 
 type TypeFilter = ActivityType | "all";
@@ -49,8 +42,6 @@ type ParticipationRow = {
   status: string;
   submission_url?: string | null;
 };
-
-const SECTION_CYCLE: SectionView[] = ["board", "confirmed", "completed", "expired"];
 
 const AWAITING_COMPLETION_STATUSES = new Set([
   "confirmed",
@@ -113,12 +104,7 @@ function getParticipationBadgeText(status: string): string {
   if (status in STATUS_LABEL) {
     return STATUS_LABEL[status as keyof typeof STATUS_LABEL];
   }
-  if (
-    status === "submitted" ||
-    status === "pending_review" ||
-    status === "in_review" ||
-    status === "delivered"
-  ) {
+  if (status === "submitted" || status === "pending_review" || status === "in_review" || status === "delivered") {
     return "Entregado · En revisión";
   }
   return status;
@@ -144,21 +130,6 @@ function Board() {
   const [deliveryComposerOpen, setDeliveryComposerOpen] = useState(false);
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
-
-  // Estado para gesto táctil horizontal estilo WhatsApp / Instagram
-  const [swipeOffset, setSwipeOffset] = useState(0);
-  const [isSwiping, setIsSwiping] = useState(false);
-  const touchRef = useRef<{
-    startX: number;
-    startY: number;
-    lockedAxis: "x" | "y" | null;
-    blocked: boolean;
-  }>({
-    startX: 0,
-    startY: 0,
-    lockedAxis: null,
-    blocked: false,
-  });
 
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -218,11 +189,10 @@ function Board() {
         throw new Error("El archivo supera el límite de 25 MB.");
       }
 
-      const safeExt = (file.name.split(".").pop() || "png")
-        .toLowerCase()
-        .replace(/[^a-z0-9]/g, "");
+      const safeExt = (file.name.split(".").pop() || "png").toLowerCase().replace(/[^a-z0-9]/g, "");
       const filePath = `${me.profile.id}/${activity.id}/${Date.now()}.${safeExt || "png"}`;
 
+      // Subida directa del archivo original sin re-compresión ni recorte
       const { error: uploadError } = await supabase.storage
         .from("submissions")
         .upload(filePath, file, {
@@ -274,8 +244,7 @@ function Board() {
     orden?: SortBy;
   }) {
     const mergedTipo = next.tipo !== undefined ? next.tipo : typeFilter;
-    const mergedVista =
-      next.vista !== undefined ? next.vista : section === "board" ? null : section;
+    const mergedVista = next.vista !== undefined ? next.vista : section === "board" ? null : section;
     const mergedOrden = next.orden !== undefined ? next.orden : sortBy;
 
     const search: RetosSearch = {};
@@ -302,83 +271,6 @@ function Board() {
     updateSearch({ vista: section === nextSection ? null : nextSection });
   }
 
-  function navigateSectionByDirection(direction: -1 | 1) {
-    const currentIndex = SECTION_CYCLE.indexOf(section);
-    const nextIndex =
-      (currentIndex + direction + SECTION_CYCLE.length) % SECTION_CYCLE.length;
-    const nextSection = SECTION_CYCLE[nextIndex];
-    setFilterMenuOpen(false);
-    setMenuOpen(false);
-    updateSearch({ vista: nextSection === "board" ? null : nextSection });
-  }
-
-  function handleTouchStart(e: React.TouchEvent<HTMLDivElement>) {
-    if (selectedActivity || filterMenuOpen || menuOpen) {
-      touchRef.current.blocked = true;
-      return;
-    }
-
-    const target = e.target as HTMLElement | null;
-    const insideNoSwipe = Boolean(
-      target?.closest("[data-no-swipe='true'], .overflow-x-auto, input, textarea, select"),
-    );
-
-    const t = e.touches[0];
-    touchRef.current = {
-      startX: t.clientX,
-      startY: t.clientY,
-      lockedAxis: null,
-      blocked: insideNoSwipe,
-    };
-    setIsSwiping(false);
-    setSwipeOffset(0);
-  }
-
-  function handleTouchMove(e: React.TouchEvent<HTMLDivElement>) {
-    if (touchRef.current.blocked || e.touches.length !== 1) return;
-
-    const t = e.touches[0];
-    const dx = t.clientX - touchRef.current.startX;
-    const dy = t.clientY - touchRef.current.startY;
-
-    if (!touchRef.current.lockedAxis) {
-      if (Math.abs(dx) < 10 && Math.abs(dy) < 10) return;
-      if (Math.abs(dx) > Math.abs(dy) * 1.35) {
-        touchRef.current.lockedAxis = "x";
-        setIsSwiping(true);
-      } else {
-        touchRef.current.lockedAxis = "y";
-        touchRef.current.blocked = true;
-        return;
-      }
-    }
-
-    if (touchRef.current.lockedAxis === "x") {
-      // Resistencia elástica suave para que se sienta natural
-      const clamped = Math.max(-110, Math.min(110, dx * 0.45));
-      setSwipeOffset(clamped);
-    }
-  }
-
-  function handleTouchEnd(e: React.TouchEvent<HTMLDivElement>) {
-    if (touchRef.current.blocked || touchRef.current.lockedAxis !== "x") {
-      setIsSwiping(false);
-      setSwipeOffset(0);
-      return;
-    }
-
-    const t = e.changedTouches[0];
-    const dx = t.clientX - touchRef.current.startX;
-
-    setIsSwiping(false);
-    setSwipeOffset(0);
-
-    if (Math.abs(dx) >= 75) {
-      // Deslizar a la izquierda (-dx) -> siguiente vista; a la derecha (+dx) -> anterior
-      navigateSectionByDirection(dx < 0 ? 1 : -1);
-    }
-  }
-
   const now = new Date();
   const allActivities = data?.activities ?? [];
   const allParts = data?.parts ?? [];
@@ -391,9 +283,7 @@ function Board() {
   );
 
   const completedActivityIds = new Set(
-    allParts
-      .filter((p) => p.user_id === myId && p.status === "completed")
-      .map((p) => p.activity_id),
+    allParts.filter((p) => p.user_id === myId && p.status === "completed").map((p) => p.activity_id),
   );
 
   const confirmedActivities = allActivities.filter((a) => confirmedActivityIds.has(a.id));
@@ -446,7 +336,7 @@ function Board() {
         ? "Retos que ya completaste y por los que sumaste Dreamy totems."
         : section === "confirmed"
           ? "Retos confirmados y entregas enviadas en espera de que un administrador los marque como Completado."
-          : "Toca un reto para abrirlo o desliza horizontalmente para cambiar de vista.";
+          : "Toca un reto para abrirlo y entregar tu arte sin compresión. Usa Filtrar para tipo u orden.";
 
   const dynamicCapsuleLabel = getCompactBadgeLabel(typeFilter, sortBy);
   const modalParticipation = selectedActivity
@@ -455,16 +345,7 @@ function Board() {
   const modalExpired = selectedActivity ? new Date(selectedActivity.deadline) < now : false;
 
   return (
-    <div
-      onTouchStart={handleTouchStart}
-      onTouchMove={handleTouchMove}
-      onTouchEnd={handleTouchEnd}
-      style={{
-        transform: swipeOffset ? `translateX(${swipeOffset}px)` : undefined,
-        transition: isSwiping ? "none" : "transform 220ms cubic-bezier(0.22, 1, 0.36, 1)",
-      }}
-      className="will-change-transform"
-    >
+    <div>
       {/* Encabezado corto + Menú de 3 puntos con Ayuda */}
       <div className="relative flex items-center justify-between gap-2">
         <div className="flex items-center gap-2">
@@ -526,7 +407,7 @@ function Board() {
       )}
 
       {/* Barra deslizante: Filtrar + Cápsula dinámica + Confirmado + Completado + Caducados */}
-      <div className="relative mt-4" data-no-swipe="true">
+      <div className="relative mt-4">
         <div className="flex items-center gap-2 overflow-x-auto pb-1 no-scrollbar">
           <button
             type="button"
@@ -694,8 +575,7 @@ function Board() {
               <p className="mt-1 flex-1 text-sm text-muted-foreground">{a.description}</p>
               <div className="mt-4 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground">
                 <span className={cn("inline-flex items-center gap-1", expired && "text-destructive")}>
-                  <CalendarClock className="size-3.5" /> {expired ? "Cerró" : "Límite"}:{" "}
-                  {formatDate(a.deadline)}
+                  <CalendarClock className="size-3.5" /> {expired ? "Cerró" : "Límite"}: {formatDate(a.deadline)}
                 </span>
                 <span className="inline-flex items-center gap-1">
                   <Users className="size-3.5" /> {count} participantes
@@ -781,9 +661,7 @@ function Board() {
               </p>
 
               <div className="flex flex-wrap items-center gap-x-5 gap-y-2 rounded-2xl border bg-background/50 p-3.5 text-xs text-muted-foreground sm:text-sm">
-                <span
-                  className={cn("inline-flex items-center gap-1.5", modalExpired && "text-destructive")}
-                >
+                <span className={cn("inline-flex items-center gap-1.5", modalExpired && "text-destructive")}>
                   <CalendarClock className="size-4" />
                   {modalExpired ? "Cerró" : "Límite"}: {formatDate(selectedActivity.deadline)}
                 </span>
@@ -801,9 +679,7 @@ function Board() {
 
               {modalParticipation?.submission_url && (
                 <div className="space-y-2 rounded-2xl border bg-background/50 p-4">
-                  <p className="text-xs font-medium text-muted-foreground">
-                    Archivo enviado actualmente
-                  </p>
+                  <p className="text-xs font-medium text-muted-foreground">Archivo enviado actualmente</p>
                   <a
                     href={modalParticipation.submission_url}
                     target="_blank"
@@ -820,8 +696,7 @@ function Board() {
                   <div className="space-y-1">
                     <p className="text-sm font-semibold">Subir arte sin compresión</p>
                     <p className="text-xs text-muted-foreground">
-                      Se sube el archivo original tal como lo elijas (conserva PNG transparente y
-                      resolución completa). Máx. 25 MB.
+                      Se sube el archivo original tal como lo elijas (conserva PNG transparente y resolución completa). Máx. 25 MB.
                     </p>
                   </div>
 
