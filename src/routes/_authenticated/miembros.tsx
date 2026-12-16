@@ -1,4 +1,4 @@
-Import { useState } from "react";
+import { useState } from "react";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
 import { HelpCircle, MoreVertical } from "lucide-react";
