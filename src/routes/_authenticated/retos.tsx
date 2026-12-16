@@ -233,8 +233,7 @@ function Board() {
       setSelectedFile(null);
       setDeliveryComposerOpen(false);
     },
-    onError: (err: unknown) => {
-      toast.error(err instanceof Error ? err.message : "No se pudo subir el archivo.");
+    onError: (err: unknown) => { console.error("submitArtwork error:", err); const msg = err && typeof err === "object" && "message" in err ? String((err as { message: unknown }).message) : "No se pudo subir el archivo."; toast.error(msg); }
     },
   });
 
