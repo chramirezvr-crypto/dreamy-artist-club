@@ -11,6 +11,7 @@ import {
   Pencil,
   Plus,
   Trash2,
+  Users,
   X,
 } from "lucide-react";
 import { toast } from "sonner";
@@ -28,7 +29,6 @@ import { BrandingAdmin } from "@/components/dreamy/branding-admin";
 import { useMe } from "@/lib/session";
 import {
   ACTIVITY_TYPES,
-  STATUSES,
   STATUS_LABEL,
   TYPE_LABEL,
   formatDate,
@@ -122,9 +122,6 @@ function AdminPage() {
           <TabsTrigger value="activities" className="shrink-0 whitespace-nowrap">
             Retos
           </TabsTrigger>
-          <TabsTrigger value="participations" className="shrink-0 whitespace-nowrap">
-            Participaciones
-          </TabsTrigger>
           <TabsTrigger value="members" className="shrink-0 whitespace-nowrap">
             Miembros
           </TabsTrigger>
@@ -137,9 +134,6 @@ function AdminPage() {
         </TabsList>
         <TabsContent value="activities">
           <ActivitiesAdmin />
-        </TabsContent>
-        <TabsContent value="participations">
-          <ParticipationsAdmin />
         </TabsContent>
         <TabsContent value="members">
           <MembersAdmin myId={me.profile.id} banned={false} />
@@ -162,13 +156,19 @@ function toLocalInput(iso: string) {
   return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
 }
 
+type RetosSubTab = "active" | "expired" | "participations";
+
 function ActivitiesAdmin() {
   const qc = useQueryClient();
+  const [subTab, setSubTab] = useState<RetosSubTab>("active");
   const [editing, setEditing] = useState<Activity | "new" | null>(null);
-  const { data } = useQuery({
+
+  const { data: activities = [] } = useQuery({
     queryKey: ["admin-activities"],
-    queryFn: async () => (await supabase.from("activities").select("*").order("deadline")).data ?? [],
+    queryFn: async () =>
+      ((await supabase.from("activities").select("*").order("deadline")).data ?? []) as Activity[],
   });
+
   const del = useMutation({
     mutationFn: async (id: string) => {
       const { error } = await supabase.from("activities").delete().eq("id", id);
@@ -181,34 +181,108 @@ function ActivitiesAdmin() {
     onError: (e) => toast.error(errMsg(e)),
   });
 
+  const nowMs = Date.now();
+  const activeActivities = activities.filter((a) => new Date(a.deadline).getTime() >= nowMs);
+  const expiredActivities = activities.filter((a) => new Date(a.deadline).getTime() < nowMs);
+  const listToShow = subTab === "active" ? activeActivities : expiredActivities;
+
   return (
-    <div className="space-y-3">
-      <Button onClick={() => setEditing("new")} className="rounded-full bg-dream">
-        <Plus className="size-4" /> Nuevo reto
-      </Button>
-      {data?.map((a) => (
-        <div key={a.id} className={`${card} grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3`}>
-          <div className="min-w-0">
-            <p className="truncate font-semibold">{a.title}</p>
-            <p className="text-xs text-muted-foreground">
-              {TYPE_LABEL[a.type]} · {formatDate(a.deadline)} · <TotemIcon /> {a.reward}
+    <div className="space-y-4">
+      {/* Barra horizontal deslizable: + Nuevo (color principal) + Activos / Caducados / Participaciones */}
+      <div className="flex w-full flex-nowrap items-center gap-2 overflow-x-auto pb-1 no-scrollbar">
+        <Button
+          type="button"
+          onClick={() => setEditing("new")}
+          className="shrink-0 whitespace-nowrap rounded-full bg-dream px-4"
+        >
+          <Plus className="size-4" /> Nuevo
+        </Button>
+
+        <button
+          type="button"
+          onClick={() => setSubTab("active")}
+          className={cn(
+            "shrink-0 whitespace-nowrap rounded-full border px-4 py-2 text-xs font-semibold transition-colors",
+            subTab === "active"
+              ? "border-amber-400/70 bg-amber-500/20 text-amber-200"
+              : "border-border/70 bg-secondary/40 text-muted-foreground hover:text-foreground",
+          )}
+        >
+          Activos ({activeActivities.length})
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setSubTab("expired")}
+          className={cn(
+            "shrink-0 whitespace-nowrap rounded-full border px-4 py-2 text-xs font-semibold transition-colors",
+            subTab === "expired"
+              ? "border-amber-400/70 bg-amber-500/20 text-amber-200"
+              : "border-border/70 bg-secondary/40 text-muted-foreground hover:text-foreground",
+          )}
+        >
+          Caducados ({expiredActivities.length})
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setSubTab("participations")}
+          className={cn(
+            "shrink-0 whitespace-nowrap rounded-full border px-4 py-2 text-xs font-semibold transition-colors",
+            subTab === "participations"
+              ? "border-amber-400/70 bg-amber-500/20 text-amber-200"
+              : "border-border/70 bg-secondary/40 text-muted-foreground hover:text-foreground",
+          )}
+        >
+          Participaciones
+        </button>
+      </div>
+
+      {subTab === "participations" ? (
+        <ParticipationsAdmin />
+      ) : (
+        <div className="space-y-3">
+          {listToShow.length === 0 ? (
+            <p className="rounded-2xl border p-8 text-center text-sm text-muted-foreground">
+              {subTab === "active"
+                ? "No hay retos activos en este momento."
+                : "No hay retos caducados."}
             </p>
-          </div>
-          <div className="flex gap-1">
-            <Button size="icon" variant="ghost" aria-label="Editar" onClick={() => setEditing(a)}>
-              <Pencil className="size-4" />
-            </Button>
-            <Button
-              size="icon"
-              variant="ghost"
-              aria-label="Eliminar"
-              onClick={() => confirm(`¿Eliminar "${a.title}"?`) && del.mutate(a.id)}
-            >
-              <Trash2 className="size-4 text-destructive" />
-            </Button>
-          </div>
+          ) : (
+            listToShow.map((a) => (
+              <div key={a.id} className={`${card} grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3`}>
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2">
+                    <p className="truncate font-semibold">{a.title}</p>
+                    {subTab === "expired" && (
+                      <Badge variant="outline" className="shrink-0 text-[10px] text-muted-foreground">
+                        Caducado
+                      </Badge>
+                    )}
+                  </div>
+                  <p className="text-xs text-muted-foreground">
+                    {TYPE_LABEL[a.type]} · {formatDate(a.deadline)} · <TotemIcon /> {a.reward}
+                  </p>
+                </div>
+                <div className="flex gap-1">
+                  <Button size="icon" variant="ghost" aria-label="Editar" onClick={() => setEditing(a)}>
+                    <Pencil className="size-4" />
+                  </Button>
+                  <Button
+                    size="icon"
+                    variant="ghost"
+                    aria-label="Eliminar"
+                    onClick={() => confirm(`¿Eliminar "${a.title}"?`) && del.mutate(a.id)}
+                  >
+                    <Trash2 className="size-4 text-destructive" />
+                  </Button>
+                </div>
+              </div>
+            ))
+          )}
         </div>
-      ))}
+      )}
+
       <Dialog open={editing !== null} onOpenChange={(o) => !o && setEditing(null)}>
         <DialogContent>
           <DialogHeader>
@@ -327,6 +401,27 @@ type AdminParticipationItem = {
   } | null;
 };
 
+type ReviewStatusOption = {
+  key: "confirmed" | "attended" | "completed" | "absent";
+  label: string;
+  rpcStatus: ParticipationStatus;
+};
+
+const REVIEW_STATUS_OPTIONS: ReviewStatusOption[] = [
+  { key: "confirmed", label: "Confirmado", rpcStatus: "confirmed" as ParticipationStatus },
+  { key: "attended", label: "Asistió", rpcStatus: "submitted" as ParticipationStatus },
+  { key: "completed", label: "Completo", rpcStatus: "completed" as ParticipationStatus },
+  { key: "absent", label: "Ausente", rpcStatus: "confirmed" as ParticipationStatus },
+];
+
+function formatStatusLabel(status: string): string {
+  if (status === "confirmed") return "Confirmado";
+  if (status === "submitted") return "Asistió";
+  if (status === "completed") return "Completo";
+  if (status === "absent") return "Ausente";
+  return status in STATUS_LABEL ? STATUS_LABEL[status as keyof typeof STATUS_LABEL] : status;
+}
+
 function hasUploadedFile(p: AdminParticipationItem): boolean {
   return Boolean(p.submission_url && p.submission_url.trim().length > 0);
 }
@@ -341,11 +436,11 @@ function isDeliveredStatus(p: AdminParticipationItem): boolean {
 function ParticipationsAdmin() {
   const qc = useQueryClient();
 
-  // Por defecto plegada (null); al abrir otra actividad se pliega la anterior
   const [expandedActivityId, setExpandedActivityId] = useState<string | null>(null);
   const [subFilterByActivity, setSubFilterByActivity] = useState<Record<string, MemberSubFilter>>({});
   const [selectedParticipationId, setSelectedParticipationId] = useState<string | null>(null);
-  const [lightboxUrl, setLightboxUrl] = useState<string | null>(null);
+  const [selectedStatusKey, setSelectedStatusKey] = useState<string | null>(null);
+  const [fullscreenUrl, setFullscreenUrl] = useState<string | null>(null);
 
   const { data: activities = [] } = useQuery({
     queryKey: ["admin-activities-for-parts"],
@@ -384,6 +479,11 @@ function ParticipationsAdmin() {
     },
     onError: (e) => toast.error(errMsg(e)),
   });
+
+  function openParticipationModal(p: AdminParticipationItem) {
+    setSelectedParticipationId(p.id);
+    setSelectedStatusKey(p.status);
+  }
 
   function toggleActivityExpand(activityId: string, preferredSub?: MemberSubFilter) {
     setExpandedActivityId((prev) => {
@@ -430,110 +530,131 @@ function ParticipationsAdmin() {
 
   return (
     <div className="space-y-4">
-      <p className="text-sm text-muted-foreground">
-        Marcar como “Completado” suma la recompensa del reto automáticamente (una sola vez).
+      <p className="text-xs text-muted-foreground">
+        Marcar como “Completo” suma la recompensa del reto automáticamente (una sola vez).
       </p>
 
-      {/* Detalle del miembro seleccionado */}
+      {/* Ventana flotante estilo Avisos para revisar la entrega */}
       {selectedItem && (
-        <div className="rounded-3xl border bg-card/90 p-4 shadow-md backdrop-blur sm:p-5">
-          <div className="flex items-start justify-between gap-3">
-            <div className="min-w-0">
-              <div className="flex flex-wrap items-center gap-2">
-                <p className="text-xs font-medium uppercase tracking-wider text-muted-foreground">
-                  Entrega seleccionada
+        <div
+          role="dialog"
+          aria-modal="true"
+          onClick={() => setSelectedParticipationId(null)}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-md overflow-hidden rounded-3xl border bg-card shadow-2xl"
+          >
+            {/* Pestaña superior: @usuario + nombre del reto + X */}
+            <div className="flex items-start justify-between gap-3 border-b bg-card/90 px-4 py-3.5">
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center gap-2">
+                  <p className="truncate text-base font-bold">
+                    @{selectedItem.profiles?.username ?? "miembro"}
+                  </p>
+                  {hasUploadedFile(selectedItem) && (
+                    <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-medium text-emerald-400">
+                      <FileCheck2 className="size-3" />
+                      Archivo
+                    </span>
+                  )}
+                </div>
+                <p className="mt-0.5 truncate text-xs text-muted-foreground">
+                  {selectedItem.activities?.title ?? "Reto"} · <TotemIcon />{" "}
+                  {selectedItem.activities?.reward ?? 0}
                 </p>
-                {hasUploadedFile(selectedItem) && (
-                  <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-2.5 py-0.5 text-[11px] font-medium text-emerald-400">
-                    <FileCheck2 className="size-3.5" />
-                    Archivo subido
-                  </span>
-                )}
               </div>
-
-              <h3 className="mt-1 truncate text-lg font-bold">
-                @{selectedItem.profiles?.username ?? "miembro"}
-              </h3>
-              <p className="mt-0.5 truncate text-sm text-foreground">
-                {selectedItem.activities?.title ?? "Reto"}
-              </p>
-              {selectedItem.created_at && (
-                <p className="mt-1 text-xs text-muted-foreground">
-                  Fecha: {formatDate(selectedItem.created_at)}
-                </p>
-              )}
-            </div>
-
-            {/* 2 botones en esquina superior: burbuja con ícono en celular, cápsula con texto en PC */}
-            <div className="flex shrink-0 items-center gap-2">
-              {selectedItem.submission_url && (
-                <>
-                  <button
-                    type="button"
-                    aria-label="Ver en grande"
-                    onClick={() => setLightboxUrl(selectedItem.submission_url!)}
-                    className={cn(
-                      "inline-flex items-center justify-center border bg-secondary/80 text-foreground transition-colors hover:bg-secondary",
-                      "size-11 rounded-full sm:h-auto sm:w-auto sm:gap-1.5 sm:px-3.5 sm:py-2 sm:text-xs sm:font-medium",
-                    )}
-                  >
-                    <Maximize2 className="size-5 sm:size-4" />
-                    <span className="hidden sm:inline">Ver en grande</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    aria-label="Descargar"
-                    onClick={() =>
-                      handleDownload(
-                        selectedItem.submission_url!,
-                        selectedItem.profiles?.username ?? "entrega",
-                      )
-                    }
-                    className={cn(
-                      "inline-flex items-center justify-center rounded-full bg-dream text-primary-foreground shadow-sm transition-opacity hover:opacity-90",
-                      "size-11 sm:h-auto sm:w-auto sm:gap-1.5 sm:px-3.5 sm:py-2 sm:text-xs sm:font-medium",
-                    )}
-                  >
-                    <Download className="size-5 sm:size-4" />
-                    <span className="hidden sm:inline">Descargar</span>
-                  </button>
-                </>
-              )}
 
               <Button
                 type="button"
                 variant="ghost"
                 size="icon"
-                aria-label="Cerrar detalle"
+                aria-label="Cerrar ventana"
                 onClick={() => setSelectedParticipationId(null)}
+                className="shrink-0 rounded-full"
               >
-                <X className="size-4" />
+                <X className="size-5" />
               </Button>
             </div>
-          </div>
 
-          <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t pt-3">
-            <span className="text-xs text-muted-foreground">
-              Recompensa: <TotemIcon /> {selectedItem.activities?.reward ?? 0}
-            </span>
-            <Select
-              value={selectedItem.status}
-              onValueChange={(v) =>
-                setStatus.mutate({ id: selectedItem.id, status: v as ParticipationStatus })
-              }
-            >
-              <SelectTrigger className="w-40">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                {STATUSES.map((s) => (
-                  <SelectItem key={s} value={s}>
-                    {STATUS_LABEL[s]}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
+            {/* Centro: previsualización de imagen con Agrandar y Descargar superpuestos */}
+            <div className="relative bg-background/60 p-3">
+              {selectedItem.submission_url ? (
+                <div className="relative overflow-hidden rounded-2xl border bg-black/40">
+                  <div className="absolute right-2.5 top-2.5 z-10 flex items-center gap-2">
+                    <button
+                      type="button"
+                      aria-label="Agrandar imagen"
+                      onClick={() => setFullscreenUrl(selectedItem.submission_url!)}
+                      className="grid size-10 place-items-center rounded-full border border-white/15 bg-black/65 text-white shadow-md backdrop-blur transition-colors hover:bg-black/85"
+                    >
+                      <Maximize2 className="size-4" />
+                    </button>
+
+                    <button
+                      type="button"
+                      aria-label="Descargar imagen"
+                      onClick={() =>
+                        handleDownload(
+                          selectedItem.submission_url!,
+                          selectedItem.profiles?.username ?? "entrega",
+                        )
+                      }
+                      className="grid size-10 place-items-center rounded-full bg-dream text-white shadow-md transition-opacity hover:opacity-90"
+                    >
+                      <Download className="size-4" />
+                    </button>
+                  </div>
+
+                  <img
+                    src={selectedItem.submission_url}
+                    alt={`Entrega de @${selectedItem.profiles?.username ?? "miembro"}`}
+                    className="mx-auto max-h-72 w-full object-contain"
+                  />
+                </div>
+              ) : (
+                <div className="flex h-48 items-center justify-center rounded-2xl border border-dashed text-xs text-muted-foreground">
+                  Este miembro aún no ha subido archivo.
+                </div>
+              )}
+            </div>
+
+            {/* Pestaña inferior ampliada: Fecha/hora + cápsulas de estado */}
+            <div className="space-y-3 border-t bg-secondary/30 px-4 py-4">
+              <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
+                <span>
+                  {selectedItem.created_at
+                    ? `Fecha y hora: ${formatDate(selectedItem.created_at)}`
+                    : "Sin fecha registrada"}
+                </span>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                {REVIEW_STATUS_OPTIONS.map((opt) => {
+                  const isActive = (selectedStatusKey ?? selectedItem.status) === opt.key;
+                  return (
+                    <button
+                      key={opt.key}
+                      type="button"
+                      disabled={setStatus.isPending}
+                      onClick={() => {
+                        setSelectedStatusKey(opt.key);
+                        setStatus.mutate({ id: selectedItem.id, status: opt.rpcStatus });
+                      }}
+                      className={cn(
+                        "rounded-full border px-3.5 py-1.5 text-xs font-medium transition-colors",
+                        isActive
+                          ? "border-primary bg-primary text-primary-foreground"
+                          : "bg-card/80 text-foreground hover:bg-secondary",
+                      )}
+                    >
+                      {opt.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
           </div>
         </div>
       )}
@@ -560,10 +681,15 @@ function ParticipationsAdmin() {
                 </p>
               </div>
 
-              {/* Fila "Miembros" + 2 opciones (Confirmados / Entregados) + flecha hacia abajo */}
+              {/* Fila con ícono de Miembros + Confirmados y Entregados en la misma fila + flecha */}
               <div className="mt-3 flex items-center justify-between gap-2 px-1">
-                <div className="flex min-w-0 flex-wrap items-center gap-2">
-                  <span className="text-sm font-semibold">Miembros</span>
+                <div className="flex min-w-0 flex-nowrap items-center gap-2 overflow-x-auto no-scrollbar">
+                  <span
+                    aria-label="Miembros"
+                    className="grid size-8 shrink-0 place-items-center rounded-full bg-secondary/70 text-foreground"
+                  >
+                    <Users className="size-4" />
+                  </span>
 
                   <button
                     type="button"
@@ -578,7 +704,7 @@ function ParticipationsAdmin() {
                       }
                     }}
                     className={cn(
-                      "rounded-full border px-3 py-1 text-xs font-medium transition-colors",
+                      "shrink-0 whitespace-nowrap rounded-full border px-3 py-1 text-xs font-medium transition-colors",
                       isExpanded && activeSub === "confirmed"
                         ? "border-primary bg-primary text-primary-foreground"
                         : "bg-card/60 text-muted-foreground hover:text-foreground",
@@ -600,7 +726,7 @@ function ParticipationsAdmin() {
                       }
                     }}
                     className={cn(
-                      "rounded-full border px-3 py-1 text-xs font-medium transition-colors",
+                      "shrink-0 whitespace-nowrap rounded-full border px-3 py-1 text-xs font-medium transition-colors",
                       isExpanded && activeSub === "submitted"
                         ? "border-primary bg-primary text-primary-foreground"
                         : "bg-card/60 text-muted-foreground hover:text-foreground",
@@ -643,7 +769,7 @@ function ParticipationsAdmin() {
                         <button
                           key={p.id}
                           type="button"
-                          onClick={() => setSelectedParticipationId(isPicked ? null : p.id)}
+                          onClick={() => openParticipationModal(p)}
                           className={cn(
                             "flex w-full items-center justify-between gap-3 rounded-2xl border px-3.5 py-2.5 text-left transition-colors",
                             isPicked
@@ -681,9 +807,7 @@ function ParticipationsAdmin() {
                           </div>
 
                           <Badge variant="secondary" className="shrink-0">
-                            {p.status in STATUS_LABEL
-                              ? STATUS_LABEL[p.status as keyof typeof STATUS_LABEL]
-                              : p.status}
+                            {formatStatusLabel(p.status)}
                           </Badge>
                         </button>
                       );
@@ -696,35 +820,28 @@ function ParticipationsAdmin() {
         })}
       </div>
 
-      {/* Visor en grande */}
-      {lightboxUrl && (
+      {/* Vista a pantalla completa al tocar Agrandar */}
+      {fullscreenUrl && (
         <div
           role="dialog"
           aria-modal="true"
-          onClick={() => setLightboxUrl(null)}
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 p-4 backdrop-blur-sm"
+          onClick={() => setFullscreenUrl(null)}
+          className="fixed inset-0 z-[60] flex items-center justify-center bg-black/95 p-3"
         >
-          <div
-            onClick={(e) => e.stopPropagation()}
-            className="relative max-h-[90vh] max-w-4xl overflow-hidden rounded-3xl border bg-card p-3 shadow-2xl"
+          <button
+            type="button"
+            aria-label="Salir de pantalla completa"
+            onClick={() => setFullscreenUrl(null)}
+            className="absolute right-4 top-4 z-10 grid size-11 place-items-center rounded-full border border-white/20 bg-black/70 text-white hover:bg-black"
           >
-            <div className="mb-2 flex justify-end">
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon"
-                aria-label="Cerrar vista grande"
-                onClick={() => setLightboxUrl(null)}
-              >
-                <X className="size-5" />
-              </Button>
-            </div>
-            <img
-              src={lightboxUrl}
-              alt="Vista previa en grande de la entrega"
-              className="max-h-[78vh] w-auto max-w-full rounded-2xl object-contain"
-            />
-          </div>
+            <X className="size-5" />
+          </button>
+          <img
+            src={fullscreenUrl}
+            alt="Entrega en pantalla completa"
+            onClick={(e) => e.stopPropagation()}
+            className="max-h-screen max-w-screen object-contain"
+          />
         </div>
       )}
     </div>
