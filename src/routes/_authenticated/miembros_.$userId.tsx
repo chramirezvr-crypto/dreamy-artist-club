@@ -554,25 +554,18 @@ function MemberDetailPage() {
               <span className="text-muted-foreground">Amigos</span>
             </div>
 
-            <div className="grid grid-cols-3 gap-1.5 text-[11px] sm:text-xs">
-              <div className="flex min-w-0 items-center justify-center gap-1 rounded-full border bg-secondary/65 px-2 py-1.5">
-                <Users className="size-3.5 shrink-0 text-muted-foreground" />
-                <span className="font-bold">{friendsCount}</span>
-                <span className="truncate text-muted-foreground">Amigos</span>
-              </div>
-
-              <div className="flex min-w-0 items-center justify-center gap-1 rounded-full border bg-secondary/65 px-2 py-1.5">
-                <TotemIcon className="size-3.5 shrink-0" />
-                <span className="font-bold">{profile.totems}</span>
-                <span className="truncate text-muted-foreground">Totems</span>
-              </div>
-
-              <div className="flex min-w-0 items-center justify-center gap-1 rounded-full border bg-secondary/65 px-2 py-1.5">
-                <Heart className="size-3.5 shrink-0 text-rose-400" />
-                <span className="font-bold">{totalReactions}</span>
-                <span className="truncate text-muted-foreground">Reacciones</span>
-              </div>
+            <div className="inline-flex items-center gap-1.5 rounded-full border bg-secondary/65 px-3 py-1.5">
+              <TotemIcon className="size-4" />
+              <span className="font-bold">{profile.totems}</span>
+              <span className="text-muted-foreground">Totems</span>
             </div>
+
+            <div className="inline-flex items-center gap-1.5 rounded-full border bg-secondary/65 px-3 py-1.5">
+              <Heart className="size-3.5 text-rose-400" />
+              <span className="font-bold">{totalReactions}</span>
+              <span className="text-muted-foreground">Reacciones</span>
+            </div>
+          </div>
 
           {/* Botón de solicitud de amistad debajo del conteo de amigos/totems/reacciones */}
           {!isSelf && myId && (
