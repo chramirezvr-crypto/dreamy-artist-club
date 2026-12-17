@@ -12,7 +12,6 @@ type SubscriptionRow = {
   auth: string;
 };
 
-// Inicializa web-push en el servidor de forma segura
 async function getWebPush() {
   const mod = await import("web-push");
   const webpush = mod.default ?? mod;
@@ -36,7 +35,6 @@ async function getWebPush() {
   return webpush;
 }
 
-// Helper reutilizable para enviar a una lista de suscripciones y limpiar endpoints muertos
 async function sendToSubscriptions(
   subscriptions: SubscriptionRow[],
   payload: PushPayload
@@ -76,7 +74,6 @@ async function sendToSubscriptions(
           endpoint: sub.endpoint?.slice(0, 60),
         });
 
-        // Si el navegador dio de baja el endpoint, lo borramos de la tabla
         if (err?.statusCode === 410 || err?.statusCode === 404) {
           await (supabaseAdmin.from as any)("push_subscriptions")
             .delete()
@@ -89,7 +86,6 @@ async function sendToSubscriptions(
   return { success: sent > 0, count: sent, failed };
 }
 
-// 1. Enviar aviso general a TODOS los miembros
 export const sendAnnouncementPushFn = createServerFn({ method: "POST" })
   .validator((data: { title: string; content: string; url?: string }) => data)
   .handler(async ({ data }) => {
@@ -105,24 +101,17 @@ export const sendAnnouncementPushFn = createServerFn({ method: "POST" })
         return { success: false, count: 0, failed: 0 };
       }
 
-      const result = await sendToSubscriptions(
-        (subscriptions ?? []) as SubscriptionRow[],
-        {
-          title: `📢 ${data.title}`,
-          body: data.content,
-          url: data.url || "/retos",
-        }
-      );
-
-      console.log("[push-server] Resumen envío aviso:", result);
-      return result;
+      return await sendToSubscriptions((subscriptions ?? []) as SubscriptionRow[], {
+        title: `📢 ${data.title}`,
+        body: data.content,
+        url: data.url || "/retos",
+      });
     } catch (error) {
       console.error("[push-server] Error al enviar push de aviso:", error);
       return { success: false, count: 0, failed: 0 };
     }
   });
 
-// 2. Enviar notificación ÚNICAMENTE a los ADMINISTRADORES (ej. nueva solicitud de ingreso)
 export const notifyAdminsNewMemberFn = createServerFn({ method: "POST" })
   .validator((data: { username: string; instagram: string; url?: string }) => data)
   .handler(async ({ data }) => {
@@ -156,24 +145,17 @@ export const notifyAdminsNewMemberFn = createServerFn({ method: "POST" })
         return { success: false, count: 0, failed: 0 };
       }
 
-      const result = await sendToSubscriptions(
-        (subscriptions ?? []) as SubscriptionRow[],
-        {
-          title: "👋 Nueva solicitud de ingreso",
-          body: `@${data.username} (${data.instagram}) solicitó unirse. Toca para revisar y aprobar.`,
-          url: data.url || "/retos",
-        }
-      );
-
-      console.log("[push-server] Resumen envío a admins:", result);
-      return result;
+      return await sendToSubscriptions((subscriptions ?? []) as SubscriptionRow[], {
+        title: "👋 Nueva solicitud de ingreso",
+        body: `@${data.username} (${data.instagram}) solicitó unirse. Toca para revisar y aprobar.`,
+        url: data.url || "/retos",
+      });
     } catch (error) {
       console.error("[push-server] Error al notificar a administradores:", error);
       return { success: false, count: 0, failed: 0 };
     }
   });
 
-// 3. Enviar notificación a UN usuario específico (mensajes, likes, amistades, retos)
 export const sendPushToUserFn = createServerFn({ method: "POST" })
   .validator(
     (data: { userId: string; title: string; body: string; url?: string }) => data
@@ -193,17 +175,11 @@ export const sendPushToUserFn = createServerFn({ method: "POST" })
         return { success: false, count: 0, failed: 0 };
       }
 
-      const result = await sendToSubscriptions(
-        (subscriptions ?? []) as SubscriptionRow[],
-        {
-          title: data.title,
-          body: data.body,
-          url: data.url || "/",
-        }
-      );
-
-      console.log("[push-server] Resumen envío a usuario:", result);
-      return result;
+      return await sendToSubscriptions((subscriptions ?? []) as SubscriptionRow[], {
+        title: data.title,
+        body: data.body,
+        url: data.url || "/",
+      });
     } catch (error) {
       console.error("[push-server] Error al enviar push a usuario:", error);
       return { success: false, count: 0, failed: 0 };
