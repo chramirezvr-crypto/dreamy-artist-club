@@ -1,10 +1,13 @@
 import { useState } from "react";
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { useQuery } from "@tanstack/react-query";
-import { HelpCircle, MoreVertical } from "lucide-react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Check, HelpCircle, MoreVertical, UserPlus, X } from "lucide-react";
+import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
+import { useMe } from "@/lib/session";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Totems, UserAvatar } from "@/components/dreamy/brand";
 
 export const Route = createFileRoute("/_authenticated/miembros")({
@@ -22,8 +25,13 @@ export const Route = createFileRoute("/_authenticated/miembros")({
 });
 
 function MembersPage() {
+  const { data: me } = useMe();
+  const qc = useQueryClient();
+  const myId = me?.profile.id;
+
   const [menuOpen, setMenuOpen] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
+  const [friendRequestsOpen, setFriendRequestsOpen] = useState(false);
 
   const { data: members, isLoading, isError } = useQuery({
     queryKey: ["community-members"],
@@ -48,11 +56,71 @@ function MembersPage() {
     },
   });
 
+  const { data: incomingFriendRequests = [], refetch: refetchFriendRequests } = useQuery({
+    queryKey: ["incoming-friend-requests", myId],
+    enabled: Boolean(myId),
+    refetchInterval: 30000,
+    queryFn: async () => {
+      const { data, error } = await supabase
+        .from("friendships")
+        .select(
+          "id, user_id, created_at, profiles!friendships_user_id_fkey(id, username, display_name, avatar_url)",
+        )
+        .eq("friend_id", myId!)
+        .eq("status", "pending")
+        .order("created_at", { ascending: false });
+      if (error) return [];
+      return data ?? [];
+    },
+  });
+
+  const respondFriendRequest = useMutation({
+    mutationFn: async ({
+      requestId,
+      nextStatus,
+    }: {
+      requestId: string;
+      nextStatus: "accepted" | "rejected";
+    }) => {
+      const { error } = await supabase
+        .from("friendships")
+        .update({ status: nextStatus, updated_at: new Date().toISOString() })
+        .eq("id", requestId);
+      if (error) throw error;
+    },
+    onSuccess: (_, vars) => {
+      toast.success(vars.nextStatus === "accepted" ? "¡Solicitud aceptada!" : "Solicitud rechazada");
+      refetchFriendRequests();
+      if (myId) {
+        qc.invalidateQueries({ queryKey: ["profile-friends-count", myId] });
+      }
+      qc.invalidateQueries({ queryKey: ["notif-friend-requests", myId] });
+    },
+    onError: () => toast.error("No se pudo actualizar la solicitud."),
+  });
+
   return (
     <div className="space-y-6">
       <div>
         <div className="relative flex items-center justify-between gap-2">
-          <h1 className="text-lg font-semibold sm:text-3xl sm:font-bold">Miembros</h1>
+          <div className="flex items-center gap-2.5">
+            <h1 className="text-lg font-semibold sm:text-3xl sm:font-bold">Miembros</h1>
+
+            <button
+              type="button"
+              onClick={() => setFriendRequestsOpen(true)}
+              className="relative inline-flex items-center gap-1.5 rounded-full border bg-card/80 px-3 py-1 text-xs font-semibold text-foreground transition-colors hover:bg-secondary active:scale-95"
+            >
+              <UserPlus className="size-3.5 text-primary" />
+              Solicitudes
+              {incomingFriendRequests.length > 0 && (
+                <span className="relative flex size-2.5">
+                  <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-amber-400 opacity-85" />
+                  <span className="relative inline-flex size-2.5 rounded-full bg-amber-400 shadow-[0_0_8px_rgba(251,191,36,0.9)]" />
+                </span>
+              )}
+            </button>
+          </div>
 
           <div className="relative">
             <Button
@@ -154,6 +222,82 @@ function MembersPage() {
           ))}
         </div>
       )}
+
+      {/* Ventana de Solicitudes de amistad con estilo del Tablero de Avisos */}
+      <Dialog open={friendRequestsOpen} onOpenChange={setFriendRequestsOpen}>
+        <DialogContent className="max-h-[82vh] max-w-md overflow-y-auto rounded-3xl border bg-card/95 p-5 backdrop-blur">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2 text-lg font-bold">
+              <UserPlus className="size-5 text-primary" />
+              Solicitudes de amistad
+            </DialogTitle>
+          </DialogHeader>
+
+          {incomingFriendRequests.length === 0 ? (
+            <p className="py-8 text-center text-sm text-muted-foreground">
+              No tienes solicitudes de amistad pendientes.
+            </p>
+          ) : (
+            <div className="space-y-2.5">
+              {incomingFriendRequests.map((req: Record<string, unknown>) => {
+                const sender = req.profiles as {
+                  username?: string | null;
+                  display_name?: string | null;
+                  avatar_url?: string | null;
+                } | null;
+                const name = sender?.display_name?.trim() || sender?.username || "Miembro";
+                return (
+                  <div
+                    key={String(req.id)}
+                    className="flex items-center justify-between gap-3 rounded-2xl border bg-secondary/45 p-3"
+                  >
+                    <div className="flex min-w-0 items-center gap-3">
+                      <UserAvatar url={sender?.avatar_url} name={name} className="size-10 shrink-0" />
+                      <div className="min-w-0">
+                        <p className="truncate text-sm font-semibold">{name}</p>
+                        {sender?.username && (
+                          <p className="truncate text-xs text-muted-foreground">@{sender.username}</p>
+                        )}
+                      </div>
+                    </div>
+                    <div className="flex shrink-0 gap-1.5">
+                      <Button
+                        type="button"
+                        size="sm"
+                        disabled={respondFriendRequest.isPending}
+                        onClick={() =>
+                          respondFriendRequest.mutate({
+                            requestId: String(req.id),
+                            nextStatus: "accepted",
+                          })
+                        }
+                        className="h-8 rounded-full bg-dream px-3"
+                      >
+                        <Check className="size-3.5" />
+                      </Button>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        disabled={respondFriendRequest.isPending}
+                        onClick={() =>
+                          respondFriendRequest.mutate({
+                            requestId: String(req.id),
+                            nextStatus: "rejected",
+                          })
+                        }
+                        className="h-8 rounded-full px-3"
+                      >
+                        <X className="size-3.5" />
+                      </Button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }
