@@ -1,13 +1,30 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { useQuery } from "@tanstack/react-query";
-import { useState } from "react";
-import { ArrowLeft, Globe, Instagram } from "lucide-react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMemo, useState } from "react";
+import {
+  ArrowLeft,
+  Bookmark,
+  Check,
+  Clock,
+  Globe,
+  Heart,
+  History,
+  Image as ImageIcon,
+  Instagram,
+  Trophy,
+  UserCheck,
+  UserPlus,
+  Users,
+  X,
+} from "lucide-react";
+import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
+import { useMe } from "@/lib/session";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { TotemIcon, UserAvatar } from "@/components/dreamy/brand";
-import { STATUS_LABEL, type ParticipationStatus } from "@/lib/dreamy";
+import { STATUS_LABEL, formatDate, type ParticipationStatus } from "@/lib/dreamy";
 import { cn } from "@/lib/utils";
 
 export const Route = createFileRoute("/_authenticated/miembros_/$userId")({
@@ -23,6 +40,24 @@ export const Route = createFileRoute("/_authenticated/miembros_/$userId")({
   }),
   component: MemberDetailPage,
 });
+
+type ProfileTab = "posts" | "liked" | "saved" | "challenges" | "totems";
+
+type PostSquareItem = {
+  id: string;
+  title?: string | null;
+  caption?: string | null;
+  image_url?: string | null;
+  media_url?: string | null;
+  likes_count?: number | null;
+};
+
+type TotemLogItem = {
+  id: string;
+  amount: number;
+  reason?: string | null;
+  created_at: string;
+};
 
 function makeGlyph({ text }: { text: string }) {
   return function G({ className }: { className?: string }) {
@@ -48,26 +83,41 @@ function socialHref(key: string, value: string) {
 
 function MemberDetailPage() {
   const { userId } = Route.useParams();
+  const { data: me } = useMe();
+  const qc = useQueryClient();
+  const myId = me?.profile.id;
+
   const [previewOpen, setPreviewOpen] = useState(false);
+  const [activeTab, setActiveTab] = useState<ProfileTab>("posts");
 
   const { data, isLoading, isError } = useQuery({
     queryKey: ["member-detail", userId],
     queryFn: async () => {
-      const [{ data: profile, error: pErr }, { data: roles }, { data: tagRows }, { data: participations }] =
-        await Promise.all([
-          supabase
-            .from("profiles")
-            .select("id, username, display_name, avatar_url, bio, socials, instagram_handle, totems, is_banned")
-            .eq("id", userId)
-            .single(),
-          supabase.from("user_roles").select("user_id").eq("user_id", userId).eq("role", "admin"),
-          supabase.from("profile_tags").select("tags(id, name)").eq("user_id", userId),
-          supabase
-            .from("participations")
-            .select("id, status, activities(title)")
-            .eq("user_id", userId)
-            .order("created_at", { ascending: false }),
-        ]);
+      const [
+        { data: profile, error: pErr },
+        { data: roles },
+        { data: tagRows },
+        { data: participations },
+        { data: totemLogs },
+      ] = await Promise.all([
+        supabase
+          .from("profiles")
+          .select("*")
+          .eq("id", userId)
+          .single(),
+        supabase.from("user_roles").select("user_id").eq("user_id", userId).eq("role", "admin"),
+        supabase.from("profile_tags").select("tags(id, name)").eq("user_id", userId),
+        supabase
+          .from("participations")
+          .select("id, status, activities(title)")
+          .eq("user_id", userId)
+          .order("created_at", { ascending: false }),
+        supabase
+          .from("totem_logs")
+          .select("id, amount, reason, created_at")
+          .eq("user_id", userId)
+          .order("created_at", { ascending: false }),
+      ]);
 
       if (pErr || !profile || profile.is_banned) {
         throw pErr ?? new Error("Perfil no disponible");
@@ -91,13 +141,170 @@ function MemberDetailPage() {
       });
 
       return {
-        profile,
+        profile: profile as Record<string, unknown> & {
+          id: string;
+          username: string;
+          display_name?: string | null;
+          avatar_url?: string | null;
+          banner_url?: string | null;
+          bio?: string | null;
+          socials?: Record<string, string> | null;
+          instagram_handle?: string | null;
+          totems: number;
+          is_banned?: boolean;
+        },
         isAdmin: (roles?.length ?? 0) > 0,
         tags,
         participations: normalizedParticipations,
+        totemLogs: (totemLogs ?? []) as TotemLogItem[],
       };
     },
   });
+
+  const { data: uploadedPosts = [] } = useQuery({
+    queryKey: ["member-uploaded-posts", userId],
+    queryFn: async () => {
+      const { data, error } = await supabase
+        .from("moore_posts")
+        .select("*")
+        .eq("user_id", userId)
+        .order("created_at", { ascending: false });
+      if (error) return [] as PostSquareItem[];
+      return (data ?? []) as PostSquareItem[];
+    },
+  });
+
+  const { data: likedPosts = [] } = useQuery({
+    queryKey: ["member-liked-posts", userId],
+    queryFn: async () => {
+      const { data: likes, error: likeErr } = await supabase
+        .from("moore_likes")
+        .select("post_id")
+        .eq("user_id", userId);
+      if (likeErr || !likes?.length) return [] as PostSquareItem[];
+      const ids = likes.map((l) => l.post_id).filter(Boolean);
+      const { data: posts, error: postErr } = await supabase
+        .from("moore_posts")
+        .select("*")
+        .in("id", ids)
+        .order("created_at", { ascending: false });
+      if (postErr) return [] as PostSquareItem[];
+      return (posts ?? []) as PostSquareItem[];
+    },
+  });
+
+  const { data: savedPosts = [] } = useQuery({
+    queryKey: ["member-saved-posts", userId],
+    queryFn: async () => {
+      const { data: saved, error: saveErr } = await supabase
+        .from("moore_saved_posts")
+        .select("post_id")
+        .eq("user_id", userId);
+      if (saveErr || !saved?.length) return [] as PostSquareItem[];
+      const ids = saved.map((s) => s.post_id).filter(Boolean);
+      const { data: posts, error: postErr } = await supabase
+        .from("moore_posts")
+        .select("*")
+        .in("id", ids)
+        .order("created_at", { ascending: false });
+      if (postErr) return [] as PostSquareItem[];
+      return (posts ?? []) as PostSquareItem[];
+    },
+  });
+
+  const { data: friendsCount = 0 } = useQuery({
+    queryKey: ["member-friends-count", userId],
+    queryFn: async () => {
+      const { count, error } = await supabase
+        .from("friendships")
+        .select("id", { count: "exact", head: true })
+        .or(`user_id.eq.${userId},friend_id.eq.${userId}`)
+        .eq("status", "accepted");
+      if (error) return 0;
+      return count ?? 0;
+    },
+  });
+
+  const { data: friendshipRelation, refetch: refetchFriendship } = useQuery({
+    queryKey: ["friendship-relation", myId, userId],
+    enabled: Boolean(myId && myId !== userId),
+    queryFn: async () => {
+      const { data: rows, error } = await supabase
+        .from("friendships")
+        .select("id, user_id, friend_id, status")
+        .or(
+          `and(user_id.eq.${myId},friend_id.eq.${userId}),and(user_id.eq.${userId},friend_id.eq.${myId})`,
+        )
+        .limit(1);
+      if (error || !rows?.length) return null;
+      return rows[0] as {
+        id: string;
+        user_id: string;
+        friend_id: string;
+        status: "pending" | "accepted" | "rejected";
+      };
+    },
+  });
+
+  const sendFriendRequest = useMutation({
+    mutationFn: async () => {
+      if (!myId || myId === userId) throw new Error("No puedes enviarte solicitud a ti mismo.");
+      const { error } = await supabase.from("friendships").insert({
+        user_id: myId,
+        friend_id: userId,
+        status: "pending",
+      });
+      if (error) throw error;
+    },
+    onSuccess: () => {
+      toast.success("Solicitud de amistad enviada");
+      refetchFriendship();
+      qc.invalidateQueries({ queryKey: ["member-friends-count", userId] });
+    },
+    onError: (err: unknown) => {
+      toast.error(err instanceof Error ? err.message : "No se pudo enviar la solicitud.");
+    },
+  });
+
+  const respondFriendRequest = useMutation({
+    mutationFn: async (nextStatus: "accepted" | "rejected") => {
+      if (!friendshipRelation) return;
+      const { error } = await supabase
+        .from("friendships")
+        .update({ status: nextStatus, updated_at: new Date().toISOString() })
+        .eq("id", friendshipRelation.id);
+      if (error) throw error;
+    },
+    onSuccess: (_, nextStatus) => {
+      toast.success(nextStatus === "accepted" ? "¡Ahora son amigos!" : "Solicitud rechazada");
+      refetchFriendship();
+      qc.invalidateQueries({ queryKey: ["member-friends-count", userId] });
+      if (myId) qc.invalidateQueries({ queryKey: ["profile-friends-count", myId] });
+    },
+    onError: () => toast.error("No se pudo actualizar la solicitud."),
+  });
+
+  const removeFriendship = useMutation({
+    mutationFn: async () => {
+      if (!friendshipRelation) return;
+      const { error } = await supabase
+        .from("friendships")
+        .delete()
+        .eq("id", friendshipRelation.id);
+      if (error) throw error;
+    },
+    onSuccess: () => {
+      toast.success("Amistad eliminada");
+      refetchFriendship();
+      qc.invalidateQueries({ queryKey: ["member-friends-count", userId] });
+      if (myId) qc.invalidateQueries({ queryKey: ["profile-friends-count", myId] });
+    },
+    onError: () => toast.error("No se pudo eliminar la amistad."),
+  });
+
+  const totalReactions = useMemo(() => {
+    return uploadedPosts.reduce((acc, p) => acc + (Number(p.likes_count) || 0), 0);
+  }, [uploadedPosts]);
 
   if (isLoading) {
     return <p className="text-muted-foreground">Cargando perfil…</p>;
@@ -116,57 +323,173 @@ function MemberDetailPage() {
     );
   }
 
-  const { profile, isAdmin, tags, participations } = data;
+  const { profile, isAdmin, tags, participations, totemLogs } = data;
   const savedSocials = (profile.socials as Record<string, string> | null) ?? {};
   const activeSocials = SOCIALS.filter((s) => savedSocials[s.key]?.trim());
+  const squareItems =
+    activeTab === "posts" ? uploadedPosts : activeTab === "liked" ? likedPosts : savedPosts;
+  const isSelf = Boolean(myId && myId === userId);
+  const incomingPending =
+    friendshipRelation?.status === "pending" && friendshipRelation.friend_id === myId;
+  const outgoingPending =
+    friendshipRelation?.status === "pending" && friendshipRelation.user_id === myId;
+  const areFriends = friendshipRelation?.status === "accepted";
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-4">
       <div>
-        <Button asChild variant="ghost" size="sm" className="-ml-2 rounded-full text-muted-foreground hover:text-foreground">
+        <Button
+          asChild
+          variant="ghost"
+          size="sm"
+          className="-ml-2 rounded-full text-muted-foreground hover:text-foreground"
+        >
           <Link to="/miembros">
             <ArrowLeft className="mr-1.5 size-4" /> Volver a Miembros
           </Link>
         </Button>
       </div>
 
-      <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)]">
-        <section className="rounded-3xl border bg-card/70 p-6 backdrop-blur">
-          <div className="flex items-center gap-4">
+      {/* Tarjeta principal con banner difuminado fundido */}
+      <section className="relative overflow-hidden rounded-3xl border bg-card/70 backdrop-blur">
+        <div className="relative h-36 w-full overflow-hidden bg-gradient-to-br from-primary/35 via-secondary/70 to-card sm:h-44">
+          {profile.banner_url && (
+            <img
+              src={profile.banner_url}
+              alt={`Banner de @${profile.username}`}
+              className="h-full w-full scale-105 object-cover blur-[1.5px]"
+            />
+          )}
+          <div className="pointer-events-none absolute inset-0 bg-gradient-to-b from-black/15 via-card/55 to-card" />
+        </div>
+
+        <div className="relative z-10 -mt-10 space-y-4 px-5 pb-6">
+          <div className="flex items-end justify-between gap-3">
             <button
               type="button"
               onClick={() => setPreviewOpen(true)}
               aria-label="Ver foto de perfil en grande"
               className="shrink-0 rounded-full transition-transform active:scale-95"
             >
-              <UserAvatar url={profile.avatar_url} name={profile.username} className="size-20 text-3xl" />
+              <UserAvatar
+                url={profile.avatar_url}
+                name={profile.username}
+                className="size-20 border-4 border-card text-3xl shadow-md"
+              />
             </button>
 
-            <div className="min-w-0">
-              <h1 className="truncate text-2xl font-bold">{profile.display_name || `@${profile.username}`}</h1>
-              {profile.display_name && <p className="truncate text-sm text-muted-foreground">@{profile.username}</p>}
-              <div className="mt-1 flex flex-wrap items-center gap-2">
-                <Badge variant="secondary">{isAdmin ? "Admin" : "Miembro"}</Badge>
-                {profile.instagram_handle && (
-                  <a
-                    href={`https://instagram.com/${profile.instagram_handle}`}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="text-xs text-primary underline-offset-2 hover:underline"
-                  >
-                    @{profile.instagram_handle}
-                  </a>
-                )}
-              </div>
+            <Badge variant="secondary">{isAdmin ? "Admin" : "Miembro"}</Badge>
+          </div>
+
+          <div>
+            <h1 className="truncate text-2xl font-bold">
+              {profile.display_name || `@${profile.username}`}
+            </h1>
+            {profile.display_name && (
+              <p className="truncate text-sm text-muted-foreground">@{profile.username}</p>
+            )}
+            {profile.instagram_handle && (
+              <a
+                href={`https://instagram.com/${profile.instagram_handle.replace(/^@/, "")}`}
+                target="_blank"
+                rel="noreferrer"
+                className="mt-0.5 inline-block text-xs text-primary underline-offset-2 hover:underline"
+              >
+                @{profile.instagram_handle.replace(/^@/, "")}
+              </a>
+            )}
+          </div>
+
+          {/* Contadores en orden: Amigos, Totems, Reacciones */}
+          <div className="flex flex-wrap items-center gap-2 text-xs sm:text-sm">
+            <div className="inline-flex items-center gap-1.5 rounded-full border bg-secondary/65 px-3 py-1.5">
+              <Users className="size-3.5 text-muted-foreground" />
+              <span className="font-bold">{friendsCount}</span>
+              <span className="text-muted-foreground">Amigos</span>
+            </div>
+
+            <div className="inline-flex items-center gap-1.5 rounded-full border bg-secondary/65 px-3 py-1.5">
+              <TotemIcon className="size-4" />
+              <span className="font-bold">{profile.totems}</span>
+              <span className="text-muted-foreground">Totems</span>
+            </div>
+
+            <div className="inline-flex items-center gap-1.5 rounded-full border bg-secondary/65 px-3 py-1.5">
+              <Heart className="size-3.5 text-rose-400" />
+              <span className="font-bold">{totalReactions}</span>
+              <span className="text-muted-foreground">Reacciones</span>
             </div>
           </div>
 
-          {profile.bio && (
-            <p className="mt-4 whitespace-pre-line text-sm text-muted-foreground">{profile.bio}</p>
+          {/* Botón de solicitud de amistad debajo del conteo de amigos/totems/reacciones */}
+          {!isSelf && myId && (
+            <div className="flex flex-wrap items-center gap-2 pt-0.5">
+              {areFriends ? (
+                <Button
+                  type="button"
+                  variant="secondary"
+                  disabled={removeFriendship.isPending}
+                  onClick={() => removeFriendship.mutate()}
+                  className="rounded-full"
+                >
+                  <UserCheck className="mr-1.5 size-4 text-emerald-400" />
+                  Amigos
+                </Button>
+              ) : incomingPending ? (
+                <>
+                  <Button
+                    type="button"
+                    disabled={respondFriendRequest.isPending}
+                    onClick={() => respondFriendRequest.mutate("accepted")}
+                    className="rounded-full bg-dream"
+                  >
+                    <Check className="mr-1.5 size-4" />
+                    Aceptar solicitud
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    disabled={respondFriendRequest.isPending}
+                    onClick={() => respondFriendRequest.mutate("rejected")}
+                    className="rounded-full"
+                  >
+                    <X className="mr-1.5 size-4" />
+                    Rechazar
+                  </Button>
+                </>
+              ) : outgoingPending ? (
+                <Button
+                  type="button"
+                  variant="outline"
+                  disabled={removeFriendship.isPending}
+                  onClick={() => removeFriendship.mutate()}
+                  className="rounded-full"
+                >
+                  <Clock className="mr-1.5 size-4" />
+                  Solicitud enviada
+                </Button>
+              ) : (
+                <Button
+                  type="button"
+                  disabled={sendFriendRequest.isPending}
+                  onClick={() => sendFriendRequest.mutate()}
+                  className="rounded-full bg-dream"
+                >
+                  <UserPlus className="mr-1.5 size-4" />
+                  {sendFriendRequest.isPending ? "Enviando…" : "Enviar solicitud de amistad"}
+                </Button>
+              )}
+            </div>
           )}
 
+          {/* Descripción debajo */}
+          {profile.bio && (
+            <p className="whitespace-pre-line text-sm text-muted-foreground">{profile.bio}</p>
+          )}
+
+          {/* Redes sociales */}
           {activeSocials.length > 0 && (
-            <div className="mt-4 flex flex-wrap gap-2">
+            <div className="flex flex-wrap gap-2">
               {activeSocials.map((s) => (
                 <a
                   key={s.key}
@@ -181,46 +504,204 @@ function MemberDetailPage() {
             </div>
           )}
 
-          {tags.length > 0 && (
-            <div className="mt-5">
-              <p className="text-sm font-medium">Tags</p>
-              <div className="mt-2 flex flex-wrap gap-2">
+          {/* Título Tags y solo los activados */}
+          <div className="space-y-2 pt-1">
+            <p className="text-sm font-medium">Tags</p>
+            {tags.length > 0 ? (
+              <div className="flex flex-wrap gap-2">
                 {tags.map((t) => (
                   <span
                     key={t.id}
-                    className="rounded-full border bg-secondary/50 px-3 py-1 text-xs text-muted-foreground"
+                    className="rounded-full border border-transparent bg-dream px-3 py-1 text-xs text-primary-foreground"
                   >
                     #{t.name}
                   </span>
                 ))}
               </div>
-            </div>
-          )}
-
-          <div className="mt-6 rounded-2xl bg-dream p-5 text-primary-foreground shadow-glow">
-            <p className="text-sm font-medium opacity-80">Dreamy totems</p>
-            <p className="font-display text-5xl font-bold">
-              <TotemIcon /> {profile.totems}
-            </p>
+            ) : (
+              <p className="text-xs text-muted-foreground">Sin tags activados.</p>
+            )}
           </div>
-        </section>
+        </div>
+      </section>
 
-        <section className="rounded-3xl border bg-card/70 p-6 backdrop-blur">
-          <h2 className="text-xl font-semibold">Retos</h2>
-          {participations.length > 0 ? (
-            <ul className="mt-4 divide-y">
-              {participations.map((p) => (
-                <li key={p.id} className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 py-3">
-                  <p className="truncate text-sm">{p.title}</p>
-                  <Badge variant="secondary">{STATUS_LABEL[p.status]}</Badge>
-                </li>
-              ))}
-            </ul>
-          ) : (
-            <p className="mt-3 text-sm text-muted-foreground">Aún no participa en ningún reto.</p>
-          )}
-        </section>
-      </div>
+      {/* Burbuja de contenido con 5 íconos */}
+      <section className="space-y-4 rounded-3xl border bg-card/70 p-4 backdrop-blur sm:p-6">
+        <div
+          className="grid grid-cols-5 gap-1 rounded-2xl bg-secondary/60 p-1.5"
+          data-no-swipe="true"
+        >
+          <button
+            type="button"
+            aria-label="Publicaciones subidas"
+            onClick={() => setActiveTab("posts")}
+            className={cn(
+              "flex items-center justify-center rounded-xl py-2 transition-colors",
+              activeTab === "posts"
+                ? "bg-background text-primary shadow-sm"
+                : "text-muted-foreground hover:text-foreground",
+            )}
+          >
+            <ImageIcon className="size-4" />
+          </button>
+
+          <button
+            type="button"
+            aria-label="Publicaciones con me gusta"
+            onClick={() => setActiveTab("liked")}
+            className={cn(
+              "flex items-center justify-center rounded-xl py-2 transition-colors",
+              activeTab === "liked"
+                ? "bg-background text-primary shadow-sm"
+                : "text-muted-foreground hover:text-foreground",
+            )}
+          >
+            <Heart className="size-4" />
+          </button>
+
+          <button
+            type="button"
+            aria-label="Publicaciones guardadas"
+            onClick={() => setActiveTab("saved")}
+            className={cn(
+              "flex items-center justify-center rounded-xl py-2 transition-colors",
+              activeTab === "saved"
+                ? "bg-background text-primary shadow-sm"
+                : "text-muted-foreground hover:text-foreground",
+            )}
+          >
+            <Bookmark className="size-4" />
+          </button>
+
+          <button
+            type="button"
+            aria-label="Retos"
+            onClick={() => setActiveTab("challenges")}
+            className={cn(
+              "flex items-center justify-center rounded-xl py-2 transition-colors",
+              activeTab === "challenges"
+                ? "bg-background text-primary shadow-sm"
+                : "text-muted-foreground hover:text-foreground",
+            )}
+          >
+            <Trophy className="size-4" />
+          </button>
+
+          <button
+            type="button"
+            aria-label="Historial de totems"
+            onClick={() => setActiveTab("totems")}
+            className={cn(
+              "flex items-center justify-center rounded-xl py-2 transition-colors",
+              activeTab === "totems"
+                ? "bg-background text-primary shadow-sm"
+                : "text-muted-foreground hover:text-foreground",
+            )}
+          >
+            <History className="size-4" />
+          </button>
+        </div>
+
+        {(activeTab === "posts" || activeTab === "liked" || activeTab === "saved") && (
+          <div>
+            {squareItems.length > 0 ? (
+              <div className="grid grid-cols-3 gap-1.5">
+                {squareItems.map((item) => {
+                  const src = item.image_url || item.media_url;
+                  return (
+                    <div
+                      key={item.id}
+                      className="aspect-square overflow-hidden rounded-xl bg-secondary/50"
+                    >
+                      {src ? (
+                        <img
+                          src={src}
+                          alt={item.title || item.caption || "Publicación"}
+                          loading="lazy"
+                          className="h-full w-full object-cover"
+                        />
+                      ) : (
+                        <div className="flex h-full w-full items-center justify-center p-2 text-center text-xs text-muted-foreground">
+                          {item.title || item.caption || "Publicación"}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            ) : (
+              <p className="py-6 text-center text-sm text-muted-foreground">
+                {activeTab === "posts"
+                  ? "Aún no ha subido publicaciones."
+                  : activeTab === "liked"
+                    ? "Aún no ha dado like a publicaciones."
+                    : "Aún no tiene publicaciones guardadas."}
+              </p>
+            )}
+          </div>
+        )}
+
+        {activeTab === "challenges" && (
+          <div>
+            <h2 className="text-lg font-semibold">Retos</h2>
+            {participations.length > 0 ? (
+              <ul className="mt-3 divide-y">
+                {participations.map((p) => (
+                  <li
+                    key={p.id}
+                    className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 py-3"
+                  >
+                    <p className="truncate text-sm">{p.title}</p>
+                    <Badge variant="secondary">{STATUS_LABEL[p.status]}</Badge>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="mt-3 text-sm text-muted-foreground">
+                Aún no participa en ningún reto.
+              </p>
+            )}
+          </div>
+        )}
+
+        {activeTab === "totems" && (
+          <div>
+            <h2 className="text-lg font-semibold">Historial de totems</h2>
+            {totemLogs.length > 0 ? (
+              <ul className="mt-3 divide-y">
+                {totemLogs.map((l) => (
+                  <li
+                    key={l.id}
+                    className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 py-3"
+                  >
+                    <div className="min-w-0">
+                      <p className="truncate text-sm font-medium">
+                        {l.reason || "Movimiento de totems"}
+                      </p>
+                      <p className="text-xs text-muted-foreground">
+                        {formatDate(l.created_at)}
+                      </p>
+                    </div>
+                    <span
+                      className={cn(
+                        "font-semibold",
+                        l.amount > 0 ? "text-accent" : "text-destructive",
+                      )}
+                    >
+                      {l.amount > 0 ? "+" : ""}
+                      {l.amount}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="mt-3 text-sm text-muted-foreground">
+                Aún no tiene movimientos registrados.
+              </p>
+            )}
+          </div>
+        )}
+      </section>
 
       <Dialog open={previewOpen} onOpenChange={setPreviewOpen}>
         <DialogContent className="max-w-sm border bg-card/95 p-4 backdrop-blur">
