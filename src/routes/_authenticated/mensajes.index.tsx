@@ -1,12 +1,16 @@
-import { useState } from "react";
-import { createFileRoute, useNavigate } from "@tanstack/react-router";
+import { useEffect, useRef, useState } from "react";
+import { createFileRoute } from "@tanstack/react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
+  ArrowLeft,
   Bell,
   MessageCirclePlus,
   Plus,
+  RotateCcw,
+  Send,
   Settings,
   SlidersHorizontal,
+  Trash2,
   Users,
   X,
 } from "lucide-react";
@@ -47,6 +51,24 @@ type LastMessageSummary = {
   created_at: string;
 };
 
+type MessageStatus = "sent" | "delivered" | "read" | "failed";
+
+type ChatMessageRow = {
+  id: string;
+  conversation_id: string;
+  sender_id: string;
+  body?: string | null;
+  image_url?: string | null;
+  is_hd_original: boolean;
+  status: MessageStatus;
+  created_at: string;
+  profiles?: {
+    username?: string | null;
+    display_name?: string | null;
+    avatar_url?: string | null;
+  } | null;
+};
+
 export const Route = createFileRoute("/_authenticated/mensajes/")({
   head: () => ({
     meta: [
@@ -63,6 +85,26 @@ function cleanMemberName(m?: { display_name?: string | null; username?: string |
   return (m?.username ?? "Miembro").replace(/^@+/, "");
 }
 
+function formatMessageTime(iso: string) {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return "";
+  return date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false });
+}
+
+function getStatusDotClass(status: MessageStatus) {
+  switch (status) {
+    case "failed":
+      return "bg-red-500";
+    case "read":
+      return "bg-emerald-400";
+    case "delivered":
+      return "bg-amber-300";
+    case "sent":
+    default:
+      return "bg-zinc-400";
+  }
+}
+
 function formatSupabaseError(err: unknown, fallback: string): string {
   if (err && typeof err === "object") {
     const e = err as { message?: string; code?: string; details?: string; hint?: string };
@@ -76,10 +118,10 @@ function formatSupabaseError(err: unknown, fallback: string): string {
 function MessagesListPage() {
   const { data: me } = useMe();
   const qc = useQueryClient();
-  const navigate = useNavigate();
   const isAdmin = Boolean(me?.isAdmin);
   const myId = me?.profile.id;
 
+  const [activeConvId, setActiveConvId] = useState<string | null>(null);
   const [fabOpen, setFabOpen] = useState(false);
   const [newChatOpen, setNewChatOpen] = useState(false);
   const [newGroupOpen, setNewGroupOpen] = useState(false);
@@ -90,6 +132,27 @@ function MessagesListPage() {
   const [groupOnlyAdmins, setGroupOnlyAdmins] = useState(false);
   const [selectedGroupMemberIds, setSelectedGroupMemberIds] = useState<string[]>([]);
   const [retentionLimit, setRetentionLimit] = useState<number>(80);
+
+  // Estado interno del cuadro de diálogo de chat
+  const [msgText, setMsgText] = useState("");
+  const [msgFile, setMsgFile] = useState<File | null>(null);
+  const [msgPreview, setMsgPreview] = useState<string | null>(null);
+  const [sendHd, setSendHd] = useState(false);
+  const [chatMenuOpen, setChatMenuOpen] = useState(false);
+
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const messagesEndRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!msgFile) {
+      setMsgPreview(null);
+      setSendHd(false);
+      return;
+    }
+    const url = URL.createObjectURL(msgFile);
+    setMsgPreview(url);
+    return () => URL.revokeObjectURL(url);
+  }, [msgFile]);
 
   const { data: members = [] } = useQuery({
     queryKey: ["chat-members-list"],
@@ -143,11 +206,32 @@ function MessagesListPage() {
     },
   });
 
+  const {
+    data: roomMessages = [],
+    isLoading: loadingRoomMessages,
+    refetch: refetchRoomMessages,
+  } = useQuery({
+    queryKey: ["messages", activeConvId],
+    enabled: Boolean(activeConvId),
+    queryFn: async () => {
+      const { data, error } = await supabase
+        .from("messages")
+        .select("*, profiles(username, display_name, avatar_url)")
+        .eq("conversation_id", activeConvId!)
+        .order("created_at", { ascending: true });
+      if (error) throw error;
+      return (data ?? []) as ChatMessageRow[];
+    },
+  });
+
+  useEffect(() => {
+    messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
+  }, [roomMessages.length, msgPreview, activeConvId]);
+
   const openDirectChat = useMutation({
     mutationFn: async (targetUserId: string) => {
       if (!myId) throw new Error("Sesión no disponible");
 
-      // 1. Consulta en tiempo real en qué conversaciones participo yo
       const { data: myRows, error: myErr } = await supabase
         .from("conversation_members")
         .select("conversation_id")
@@ -157,7 +241,6 @@ function MessagesListPage() {
       const myConvIds = (myRows ?? []).map((r) => r.conversation_id);
 
       if (myConvIds.length > 0) {
-        // 2. Revisa si en alguna de esas conversaciones también está el otro usuario
         const { data: sharedRows, error: shErr } = await supabase
           .from("conversation_members")
           .select("conversation_id")
@@ -168,7 +251,6 @@ function MessagesListPage() {
         const sharedConvIds = (sharedRows ?? []).map((r) => r.conversation_id);
 
         if (sharedConvIds.length > 0) {
-          // 3. Verifica que sea de tipo 'direct' (no un grupo)
           const { data: existingDirect } = await supabase
             .from("conversations")
             .select("id")
@@ -183,7 +265,6 @@ function MessagesListPage() {
         }
       }
 
-      // 4. Solo si no existe en BD, crea la conversación directa
       const { data: created, error: convErr } = await supabase
         .from("conversations")
         .insert({
@@ -209,7 +290,7 @@ function MessagesListPage() {
       setNewChatOpen(false);
       qc.invalidateQueries({ queryKey: ["conversations", myId] });
       qc.invalidateQueries({ queryKey: ["all-direct-member-pairs"] });
-      navigate({ to: "/mensajes/$conversationId", params: { conversationId: convId } });
+      setActiveConvId(convId);
     },
     onError: (err: unknown) => {
       console.error("[openDirectChat]", err);
@@ -258,7 +339,7 @@ function MessagesListPage() {
       setNewGroupOpen(false);
       qc.invalidateQueries({ queryKey: ["conversations", myId] });
       qc.invalidateQueries({ queryKey: ["all-direct-member-pairs"] });
-      navigate({ to: "/mensajes/$conversationId", params: { conversationId: convId } });
+      setActiveConvId(convId);
     },
     onError: (err: unknown) => {
       console.error("[createGroup]", err);
@@ -289,9 +370,66 @@ function MessagesListPage() {
     },
   });
 
+  const sendRoomMessage = useMutation({
+    mutationFn: async () => {
+      if (!activeConvId || !myId) throw new Error("Sesión o chat no disponible.");
+      const cleanBody = msgText.trim();
+      if (!cleanBody && !msgFile) return;
+
+      let uploadedUrl: string | null = null;
+      if (msgFile) {
+        const ext = (msgFile.name.split(".").pop() || "jpg").toLowerCase().replace(/[^a-z0-9]/g, "");
+        const path = `${myId}/${activeConvId}/${Date.now()}-${sendHd ? "hd" : "img"}.${ext || "jpg"}`;
+        const { error: upErr } = await supabase.storage
+          .from("chat-media")
+          .upload(path, msgFile, { contentType: msgFile.type || "image/jpeg", upsert: false });
+        if (upErr) throw upErr;
+        const { data: pub } = supabase.storage.from("chat-media").getPublicUrl(path);
+        uploadedUrl = pub.publicUrl;
+      }
+
+      const { error: insErr } = await supabase.from("messages").insert({
+        conversation_id: activeConvId,
+        sender_id: myId,
+        body: cleanBody || null,
+        image_url: uploadedUrl,
+        is_hd_original: sendHd,
+        status: "sent",
+      });
+      if (insErr) throw insErr;
+    },
+    onSuccess: () => {
+      setMsgText("");
+      setMsgFile(null);
+      setSendHd(false);
+      qc.invalidateQueries({ queryKey: ["messages", activeConvId] });
+      qc.invalidateQueries({ queryKey: ["latest-messages-preview"] });
+    },
+    onError: () => {
+      toast.error("No se pudo enviar el mensaje.");
+    },
+  });
+
+  const deleteRoomMessage = useMutation({
+    mutationFn: async (msg: ChatMessageRow) => {
+      if (msg.sender_id !== myId && !isAdmin) {
+        throw new Error("Solo puedes eliminar tus propios mensajes.");
+      }
+      const { error } = await supabase.from("messages").delete().eq("id", msg.id);
+      if (error) throw error;
+    },
+    onSuccess: () => {
+      toast.success("Mensaje eliminado");
+      qc.invalidateQueries({ queryKey: ["messages", activeConvId] });
+      qc.invalidateQueries({ queryKey: ["latest-messages-preview"] });
+    },
+    onError: (err: unknown) => {
+      toast.error(err instanceof Error ? err.message : "No se pudo eliminar.");
+    },
+  });
+
   const noticesConv = conversations.find((c) => c.type === "notices");
 
-  // Evita mostrar múltiples filas duplicadas del mismo chat directo con la misma persona
   const otherConvs = (() => {
     const seenDirectPartners = new Set<string>();
     const result: ConversationRow[] = [];
@@ -318,7 +456,8 @@ function MessagesListPage() {
     return latestMessages.find((m) => m.conversation_id === convId);
   }
 
-  function getConvTitleAndAvatar(conv: ConversationRow) {
+  function getConvTitleAndAvatar(conv?: ConversationRow) {
+    if (!conv) return { title: "Chat", avatarUrl: null as string | null };
     if (conv.type === "notices") {
       return {
         title: conv.title || "Avisos",
@@ -358,6 +497,15 @@ function MessagesListPage() {
     );
   }
 
+  const activeConv = conversations.find((c) => c.id === activeConvId);
+  const activeConvMeta = getConvTitleAndAvatar(activeConv);
+  const canSendActiveConv = (() => {
+    if (!activeConv || !myId) return false;
+    if (activeConv.type === "notices") return isAdmin;
+    if (activeConv.type === "group" && activeConv.only_admins_can_send) return isAdmin;
+    return true;
+  })();
+
   return (
     <div className="relative min-h-[70vh] space-y-5 pb-20">
       {/* Carrusel superior de miembros/contactos */}
@@ -391,12 +539,7 @@ function MessagesListPage() {
             return (
               <button
                 type="button"
-                onClick={() =>
-                  navigate({
-                    to: "/mensajes/$conversationId",
-                    params: { conversationId: noticesConv.id },
-                  })
-                }
+                onClick={() => setActiveConvId(noticesConv.id)}
                 className="flex w-full items-center gap-3.5 rounded-2xl px-2 py-3 text-left transition-colors hover:bg-secondary/40 active:scale-[0.99]"
               >
                 <div className="grid size-12 shrink-0 place-items-center rounded-full bg-primary/15 text-primary">
@@ -431,12 +574,7 @@ function MessagesListPage() {
               <button
                 key={conv.id}
                 type="button"
-                onClick={() =>
-                  navigate({
-                    to: "/mensajes/$conversationId",
-                    params: { conversationId: conv.id },
-                  })
-                }
+                onClick={() => setActiveConvId(conv.id)}
                 className="flex w-full items-center gap-3.5 rounded-2xl px-2 py-3 text-left transition-colors hover:bg-secondary/40 active:scale-[0.99]"
               >
                 <UserAvatar url={meta.avatarUrl} name={meta.title} className="size-12 shrink-0" />
@@ -455,6 +593,252 @@ function MessagesListPage() {
           )}
         </div>
       )}
+
+      {/* Cuadro de diálogo a pantalla completa para abrir cualquier chat sin salto brusco */}
+      <Dialog
+        open={Boolean(activeConvId)}
+        onOpenChange={(open) => {
+          if (!open) {
+            setActiveConvId(null);
+            setChatMenuOpen(false);
+          }
+        }}
+      >
+        <DialogContent className="flex h-[100dvh] w-[100vw] max-w-none flex-col overflow-hidden rounded-none border-0 bg-background p-0 text-foreground shadow-none [&>button]:hidden">
+          <DialogTitle className="sr-only">{activeConvMeta.title}</DialogTitle>
+
+          <header className="flex shrink-0 items-center justify-between gap-2 border-b bg-card/85 px-2 py-2.5 backdrop-blur">
+            <div className="flex min-w-0 items-center gap-2">
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon"
+                aria-label="Regresar a mensajes"
+                onClick={() => {
+                  setActiveConvId(null);
+                  setChatMenuOpen(false);
+                }}
+              >
+                <ArrowLeft className="size-5" />
+              </Button>
+
+              <UserAvatar
+                url={activeConvMeta.avatarUrl}
+                name={activeConvMeta.title}
+                className="size-9 shrink-0"
+              />
+
+              <h2 className="truncate text-sm font-bold text-foreground sm:text-base">
+                {activeConvMeta.title}
+              </h2>
+            </div>
+
+            <div className="relative">
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon"
+                aria-label="Actualizar chat"
+                onClick={() => {
+                  setChatMenuOpen(false);
+                  refetchRoomMessages();
+                  toast.success("Chat actualizado");
+                }}
+              >
+                <RotateCcw className="size-4" />
+              </Button>
+            </div>
+          </header>
+
+          <div className="flex-1 space-y-2 overflow-y-auto px-3 py-3">
+            {loadingRoomMessages ? (
+              <p className="py-10 text-center text-sm text-muted-foreground">Cargando mensajes…</p>
+            ) : roomMessages.length === 0 ? (
+              <p className="py-10 text-center text-sm text-muted-foreground">
+                Aún no hay mensajes en este chat.
+              </p>
+            ) : (
+              roomMessages.map((msg) => {
+                const mine = msg.sender_id === myId;
+                const allowDelete = mine || isAdmin;
+                const senderName = cleanMemberName(msg.profiles);
+                const timeLabel = formatMessageTime(msg.created_at);
+
+                return (
+                  <div
+                    key={msg.id}
+                    className={cn(
+                      "group flex items-center gap-1.5",
+                      mine ? "justify-end" : "justify-start",
+                    )}
+                  >
+                    {allowDelete && mine && (
+                      <button
+                        type="button"
+                        aria-label="Eliminar mensaje"
+                        onClick={() => deleteRoomMessage.mutate(msg)}
+                        className="rounded-full p-1.5 text-muted-foreground/75 transition-colors hover:bg-destructive/10 hover:text-destructive"
+                      >
+                        <Trash2 className="size-3.5" />
+                      </button>
+                    )}
+
+                    <div
+                      className={cn(
+                        "relative max-w-[82%] px-3.5 py-2 text-sm shadow-sm",
+                        mine
+                          ? "rounded-2xl rounded-tr-sm border border-emerald-700/40 bg-emerald-900/75 text-zinc-50"
+                          : "rounded-2xl rounded-tl-sm border border-border/70 bg-card text-foreground",
+                      )}
+                    >
+                      {!mine && activeConv?.type !== "direct" && (
+                        <p className="mb-0.5 text-[11px] font-semibold text-primary">{senderName}</p>
+                      )}
+
+                      {msg.image_url && (
+                        <div className="mb-1.5 overflow-hidden rounded-xl">
+                          <img
+                            src={msg.image_url}
+                            alt={msg.body || "Imagen en chat"}
+                            loading="lazy"
+                            className="max-h-72 w-full object-cover"
+                          />
+                          {msg.is_hd_original && (
+                            <span className="mt-1 inline-block rounded-full bg-black/60 px-2 py-0.5 text-[10px] font-bold text-amber-300">
+                              HD sin compresión
+                            </span>
+                          )}
+                        </div>
+                      )}
+
+                      <div className="flex flex-wrap items-end justify-end gap-x-2 gap-y-0.5">
+                        {msg.body && (
+                          <span className="mr-auto whitespace-pre-line break-words leading-snug">
+                            {msg.body}
+                          </span>
+                        )}
+
+                        <span className="ml-auto inline-flex shrink-0 items-center gap-1 text-[10px] opacity-75">
+                          {timeLabel && <span>{timeLabel}</span>}
+                          <span
+                            className={cn(
+                              "inline-block size-2 rounded-full",
+                              getStatusDotClass(msg.status),
+                            )}
+                          />
+                        </span>
+                      </div>
+                    </div>
+
+                    {allowDelete && !mine && (
+                      <button
+                        type="button"
+                        aria-label="Eliminar mensaje de miembro"
+                        onClick={() => deleteRoomMessage.mutate(msg)}
+                        className="rounded-full p-1.5 text-muted-foreground/75 transition-colors hover:bg-destructive/10 hover:text-destructive"
+                      >
+                        <Trash2 className="size-3.5" />
+                      </button>
+                    )}
+                  </div>
+                );
+              })
+            )}
+            <div ref={messagesEndRef} />
+          </div>
+
+          {msgPreview && msgFile && (
+            <div className="mx-3 mb-2 shrink-0 space-y-2 rounded-3xl border bg-card/90 p-3 shadow-lg backdrop-blur">
+              <div className="flex items-center justify-between gap-2">
+                <span className="truncate text-xs text-muted-foreground">{msgFile.name}</span>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setSendHd((prev) => !prev)}
+                    className={cn(
+                      "rounded-full border px-2.5 py-1 text-[11px] font-bold transition-all",
+                      sendHd
+                        ? "border-amber-300 bg-amber-400/20 text-amber-200"
+                        : "bg-secondary/70 text-muted-foreground",
+                    )}
+                  >
+                    HD
+                  </button>
+                  <button
+                    type="button"
+                    aria-label="Quitar imagen"
+                    onClick={() => setMsgFile(null)}
+                    className="grid size-7 place-items-center rounded-full bg-secondary"
+                  >
+                    <X className="size-4" />
+                  </button>
+                </div>
+              </div>
+              <img
+                src={msgPreview}
+                alt="Vista previa"
+                className="mx-auto max-h-44 rounded-2xl object-contain"
+              />
+            </div>
+          )}
+
+          <div className="shrink-0 border-t bg-background/95 px-3 py-2.5 backdrop-blur">
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept="image/*"
+              className="hidden"
+              onChange={(e) => {
+                const f = e.target.files?.[0] ?? null;
+                if (f) setMsgFile(f);
+                e.target.value = "";
+              }}
+            />
+
+            {canSendActiveConv ? (
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  sendRoomMessage.mutate();
+                }}
+                className="flex items-center gap-2"
+              >
+                <div className="flex flex-1 items-center gap-2 rounded-full border bg-secondary/75 px-2 py-1.5">
+                  <button
+                    type="button"
+                    aria-label="Adjuntar imagen"
+                    onClick={() => fileInputRef.current?.click()}
+                    className="grid size-8 shrink-0 place-items-center rounded-full bg-foreground text-background transition-transform active:scale-95"
+                  >
+                    <Plus className="size-4" />
+                  </button>
+
+                  <input
+                    type="text"
+                    value={msgText}
+                    onChange={(e) => setMsgText(e.target.value)}
+                    placeholder="Mensaje"
+                    className="min-w-0 flex-1 bg-transparent px-1 text-sm text-foreground placeholder:text-muted-foreground focus:outline-none"
+                  />
+                </div>
+
+                <button
+                  type="submit"
+                  disabled={sendRoomMessage.isPending || (!msgText.trim() && !msgFile)}
+                  aria-label="Enviar mensaje"
+                  className="grid size-11 shrink-0 place-items-center rounded-full bg-emerald-600 text-white transition-transform hover:bg-emerald-500 active:scale-95 disabled:opacity-40"
+                >
+                  <Send className="size-4" />
+                </button>
+              </form>
+            ) : (
+              <div className="rounded-full border bg-secondary/50 px-4 py-2.5 text-center text-xs text-muted-foreground">
+                Solo los administradores pueden enviar mensajes aquí.
+              </div>
+            )}
+          </div>
+        </DialogContent>
+      </Dialog>
 
       {/* Botón flotante (+) con burbujas: Nuevo chat, y solo admins: Nuevo grupo y Ajustes */}
       <div
