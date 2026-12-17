@@ -2,6 +2,7 @@ import { createFileRoute } from "@tanstack/react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import {
+  CheckCircle2,
   ChevronDown,
   Download,
   FileCheck2,
@@ -13,6 +14,7 @@ import {
   Trash2,
   Users,
   X,
+  XCircle,
 } from "lucide-react";
 import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
@@ -106,7 +108,9 @@ function AdminPage() {
 
       {helpOpen && (
         <div className="mt-3 flex items-start justify-between gap-3 rounded-2xl border bg-card/60 px-4 py-3 text-sm text-muted-foreground">
-          <p>Gestiona retos, participaciones, miembros, baneos e identidad de la comunidad.</p>
+          <p>
+            Gestiona retos, participaciones, solicitudes, miembros, baneos e identidad de la comunidad.
+          </p>
           <button
             type="button"
             onClick={() => setHelpOpen(false)}
@@ -122,6 +126,9 @@ function AdminPage() {
           <TabsTrigger value="activities" className="shrink-0 whitespace-nowrap">
             Retos
           </TabsTrigger>
+          <TabsTrigger value="requests" className="shrink-0 whitespace-nowrap">
+            Solicitudes
+          </TabsTrigger>
           <TabsTrigger value="members" className="shrink-0 whitespace-nowrap">
             Miembros
           </TabsTrigger>
@@ -134,6 +141,9 @@ function AdminPage() {
         </TabsList>
         <TabsContent value="activities">
           <ActivitiesAdmin />
+        </TabsContent>
+        <TabsContent value="requests">
+          <RequestsAdmin />
         </TabsContent>
         <TabsContent value="members">
           <MembersAdmin myId={me.profile.id} banned={false} />
@@ -150,6 +160,170 @@ function AdminPage() {
 }
 
 const card = "rounded-2xl border bg-card/70 p-4 backdrop-blur";
+
+type RequestRow = {
+  id: string;
+  username: string;
+  display_name?: string | null;
+  avatar_url?: string | null;
+  instagram_handle?: string | null;
+  membership_status?: string | null;
+};
+
+function RequestsAdmin() {
+  const qc = useQueryClient();
+  const [subTab, setSubTab] = useState<"approved" | "rejected">("approved");
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+
+  const { data: rows = [], isLoading } = useQuery({
+    queryKey: ["admin-requests", subTab],
+    queryFn: async () => {
+      const { data, error } = await supabase
+        .from("profiles")
+        .select("id, username, display_name, avatar_url, instagram_handle, membership_status")
+        .eq("membership_status", subTab)
+        .order("username", { ascending: true });
+      if (error) throw error;
+      return (data ?? []) as RequestRow[];
+    },
+  });
+
+  const purgeUser = useMutation({
+    mutationFn: async (targetUserId: string) => {
+      const { error: fnErr } = await supabase.functions.invoke("delete-user-completely", {
+        body: { targetUserId },
+      });
+      if (fnErr) {
+        const { error: rpcErr } = await supabase.rpc("admin_purge_user_data", {
+          target_user_id: targetUserId,
+        });
+        if (rpcErr) throw rpcErr;
+      }
+    },
+    onSuccess: () => {
+      toast.success("Cuenta y datos eliminados por completo. Ya puede volver a registrarse.");
+      setConfirmDeleteId(null);
+      qc.invalidateQueries();
+    },
+    onError: (e) => toast.error(errMsg(e)),
+  });
+
+  return (
+    <div className="space-y-4">
+      <div className="flex flex-nowrap items-center gap-2 overflow-x-auto pb-1 no-scrollbar">
+        <button
+          type="button"
+          onClick={() => {
+            setSubTab("approved");
+            setConfirmDeleteId(null);
+          }}
+          className={cn(
+            "inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border px-4 py-1.5 text-xs font-semibold transition-colors",
+            subTab === "approved"
+              ? "border-primary bg-primary text-primary-foreground"
+              : "bg-secondary/40 text-muted-foreground hover:text-foreground",
+          )}
+        >
+          <CheckCircle2 className="size-3.5" />
+          Aceptadas
+        </button>
+
+        <button
+          type="button"
+          onClick={() => {
+            setSubTab("rejected");
+            setConfirmDeleteId(null);
+          }}
+          className={cn(
+            "inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border px-4 py-1.5 text-xs font-semibold transition-colors",
+            subTab === "rejected"
+              ? "border-primary bg-primary text-primary-foreground"
+              : "bg-secondary/40 text-muted-foreground hover:text-foreground",
+          )}
+        >
+          <XCircle className="size-3.5" />
+          Rechazadas
+        </button>
+      </div>
+
+      <p className="text-xs text-muted-foreground">
+        Si un usuario eliminó su cuenta durante la espera o no puede entrar, elimina aquí su cuenta y sus registros para que pueda ingresar sus datos de nuevo.
+      </p>
+
+      {isLoading ? (
+        <p className="text-sm text-muted-foreground">Cargando solicitudes…</p>
+      ) : rows.length === 0 ? (
+        <p className="rounded-2xl border p-8 text-center text-sm text-muted-foreground">
+          No hay solicitudes {subTab === "approved" ? "aceptadas" : "rechazadas"}.
+        </p>
+      ) : (
+        <div className="space-y-3">
+          {rows.map((u) => {
+            const label = u.display_name?.trim() || u.username;
+            const confirming = confirmDeleteId === u.id;
+
+            return (
+              <div
+                key={u.id}
+                className={`${card} flex flex-wrap items-center justify-between gap-3`}
+              >
+                <div className="flex min-w-0 items-center gap-3">
+                  <UserAvatar url={u.avatar_url} name={label} className="shrink-0" />
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <p className="truncate font-semibold">{label}</p>
+                      <Badge variant="secondary">
+                        {subTab === "approved" ? "Aceptada" : "Rechazada"}
+                      </Badge>
+                    </div>
+                    <p className="truncate text-xs text-muted-foreground">
+                      @{u.username}
+                      {u.instagram_handle ? ` · IG: @${u.instagram_handle}` : ""}
+                    </p>
+                  </div>
+                </div>
+
+                {!confirming ? (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="destructive"
+                    onClick={() => setConfirmDeleteId(u.id)}
+                    className="rounded-full"
+                  >
+                    <Trash2 className="mr-1.5 size-3.5" />
+                    Eliminar cuenta
+                  </Button>
+                ) : (
+                  <div className="flex items-center gap-2">
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="ghost"
+                      onClick={() => setConfirmDeleteId(null)}
+                    >
+                      Cancelar
+                    </Button>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="destructive"
+                      disabled={purgeUser.isPending}
+                      onClick={() => purgeUser.mutate(u.id)}
+                      className="rounded-full"
+                    >
+                      {purgeUser.isPending ? "Eliminando…" : "Confirmar borrado"}
+                    </Button>
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}
 
 function toLocalInput(iso: string) {
   const d = new Date(iso);
@@ -188,7 +362,6 @@ function ActivitiesAdmin() {
 
   return (
     <div className="space-y-4">
-      {/* Barra horizontal deslizable: + Nuevo (color principal) + Activos / Caducados / Participaciones */}
       <div className="flex w-full flex-nowrap items-center gap-2 overflow-x-auto pb-1 no-scrollbar">
         <Button
           type="button"
@@ -534,7 +707,6 @@ function ParticipationsAdmin() {
         Marcar como “Completo” suma la recompensa del reto automáticamente (una sola vez).
       </p>
 
-      {/* Ventana flotante estilo Avisos para revisar la entrega */}
       {selectedItem && (
         <div
           role="dialog"
@@ -546,7 +718,6 @@ function ParticipationsAdmin() {
             onClick={(e) => e.stopPropagation()}
             className="w-full max-w-md overflow-hidden rounded-3xl border bg-card shadow-2xl"
           >
-            {/* Pestaña superior: @usuario + nombre del reto + X */}
             <div className="flex items-start justify-between gap-3 border-b bg-card/90 px-4 py-3.5">
               <div className="min-w-0">
                 <div className="flex flex-wrap items-center gap-2">
@@ -578,7 +749,6 @@ function ParticipationsAdmin() {
               </Button>
             </div>
 
-            {/* Centro: previsualización de imagen con Agrandar y Descargar superpuestos */}
             <div className="relative bg-background/60 p-3">
               {selectedItem.submission_url ? (
                 <div className="relative overflow-hidden rounded-2xl border bg-black/40">
@@ -620,7 +790,6 @@ function ParticipationsAdmin() {
               )}
             </div>
 
-            {/* Pestaña inferior ampliada: Fecha/hora + cápsulas de estado */}
             <div className="space-y-3 border-t bg-secondary/30 px-4 py-4">
               <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
                 <span>
@@ -659,7 +828,6 @@ function ParticipationsAdmin() {
         </div>
       )}
 
-      {/* Bloques divididos por actividad */}
       <div className="space-y-3">
         {groupedActivities.map(({ activity, confirmedItems, submittedItems }) => {
           const isExpanded = expandedActivityId === activity.id;
@@ -668,7 +836,6 @@ function ParticipationsAdmin() {
 
           return (
             <div key={activity.id} className="rounded-3xl border bg-card/70 p-4 backdrop-blur">
-              {/* Rectángulo/burbuja con el nombre de la actividad */}
               <div className="rounded-2xl border bg-secondary/50 px-4 py-3">
                 <div className="flex items-center justify-between gap-2">
                   <p className="truncate text-base font-bold sm:text-lg">{activity.title}</p>
@@ -681,7 +848,6 @@ function ParticipationsAdmin() {
                 </p>
               </div>
 
-              {/* Fila con ícono de Miembros + Confirmados y Entregados en la misma fila + flecha */}
               <div className="mt-3 flex items-center justify-between gap-2 px-1">
                 <div className="flex min-w-0 flex-nowrap items-center gap-2 overflow-x-auto no-scrollbar">
                   <span
@@ -751,7 +917,6 @@ function ParticipationsAdmin() {
                 </button>
               </div>
 
-              {/* Lista plegable de miembros */}
               {isExpanded && (
                 <div className="mt-3 space-y-2 border-t pt-3">
                   {membersToShow.length === 0 ? (
@@ -820,7 +985,6 @@ function ParticipationsAdmin() {
         })}
       </div>
 
-      {/* Vista a pantalla completa al tocar Agrandar */}
       {fullscreenUrl && (
         <div
           role="dialog"
