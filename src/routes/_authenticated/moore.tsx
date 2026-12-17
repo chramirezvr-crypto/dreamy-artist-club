@@ -545,6 +545,20 @@ function MoorePage() {
     );
   }, [viewerPost, posts, allFeedPosts]);
 
+  const viewerPostLikes = activeViewerPost
+    ? likes.filter((l) => l.post_id === activeViewerPost.id)
+    : [];
+  const viewerLikedByMe = Boolean(
+    myId && activeViewerPost && viewerPostLikes.some((l) => l.user_id === myId),
+  );
+  const viewerSavedByMe = activeViewerPost ? savedPostIds.includes(activeViewerPost.id) : false;
+  const viewerIsOwner = Boolean(myId && activeViewerPost && activeViewerPost.user_id === myId);
+  const viewerAuthorLabel = activeViewerPost
+    ? getAuthorDisplayName(activeViewerPost.profiles)
+    : "Artista";
+  const viewerPostText = activeViewerPost ? getPostText(activeViewerPost) : "";
+  const viewerBoardLabel = activeViewerPost?.moore_boards?.name;
+
   return (
     <div className="space-y-5">
       {/* Barra superior: (+) Subir, (Feed/Refrescar), cápsulas de Tableros y (+ Tablero solo admin) */}
@@ -681,174 +695,162 @@ function MoorePage() {
         </div>
       )}
 
-      {/* Burbuja grande tipo Tablero de Avisos al abrir una publicación en Moore */}
-      {activeViewerPost && (() => {
-        const postLikes = likes.filter((l) => l.post_id === activeViewerPost.id);
-        const likedByMe = Boolean(myId && postLikes.some((l) => l.user_id === myId));
-        const savedByMe = savedPostIds.includes(activeViewerPost.id);
-        const isOwner = Boolean(myId && activeViewerPost.user_id === myId);
-        const authorLabel = getAuthorDisplayName(activeViewerPost.profiles);
-        const postText = getPostText(activeViewerPost);
-        const boardLabel = activeViewerPost.moore_boards?.name;
+      {/* Cuadro de diálogo tipo Tablero de Avisos al abrir una publicación en Moore */}
+      <Dialog open={Boolean(activeViewerPost)} onOpenChange={(o) => !o && setViewerPost(null)}>
+        <DialogContent className="flex h-[90dvh] w-[95vw] max-w-2xl flex-col overflow-hidden rounded-3xl border bg-card/95 p-0 text-foreground shadow-2xl backdrop-blur">
+          <DialogTitle className="sr-only">
+            {activeViewerPost?.title || "Detalle de publicación"}
+          </DialogTitle>
 
-        return (
-          <div
-            className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-2 backdrop-blur-sm sm:p-4"
-            onClick={() => setViewerPost(null)}
-          >
-            <div
-              className="flex h-[93dvh] w-full max-w-2xl flex-col overflow-hidden rounded-3xl border bg-card/95 text-foreground shadow-2xl"
-              onClick={(e) => e.stopPropagation()}
-            >
-              <div className="flex-1 space-y-4 overflow-y-auto p-3 sm:p-5">
-                {/* Imagen con regresar arriba-izquierda y lápiz arriba-derecha si es el autor */}
-                <div className="relative overflow-hidden rounded-2xl border bg-black/30">
-                  <img
-                    src={activeViewerPost.image_url}
-                    alt={activeViewerPost.title || postText || authorLabel}
-                    className="max-h-[62dvh] w-full object-contain"
-                  />
+          {activeViewerPost && (
+            <div className="flex-1 space-y-4 overflow-y-auto p-3 sm:p-5">
+              {/* Imagen con regresar arriba-izquierda y lápiz arriba-derecha si es el autor */}
+              <div className="relative overflow-hidden rounded-2xl border bg-black/30">
+                <img
+                  src={activeViewerPost.image_url}
+                  alt={activeViewerPost.title || viewerPostText || viewerAuthorLabel}
+                  className="max-h-[60dvh] w-full object-contain"
+                />
 
+                <button
+                  type="button"
+                  aria-label="Regresar"
+                  onClick={() => setViewerPost(null)}
+                  className="absolute left-3 top-3 z-10 grid size-10 place-items-center rounded-full bg-background/85 text-foreground shadow-md backdrop-blur transition-transform active:scale-95"
+                >
+                  <ChevronLeft className="size-5" />
+                </button>
+
+                {viewerIsOwner && (
                   <button
                     type="button"
-                    aria-label="Regresar"
-                    onClick={() => setViewerPost(null)}
-                    className="absolute left-3 top-3 z-10 grid size-10 place-items-center rounded-full bg-background/85 text-foreground shadow-md backdrop-blur transition-transform active:scale-95"
+                    aria-label="Editar publicación"
+                    onClick={openEditForCurrentViewer}
+                    className="absolute right-3 top-3 z-10 grid size-10 place-items-center rounded-full bg-background/85 text-foreground shadow-md backdrop-blur transition-transform active:scale-95"
                   >
-                    <ChevronLeft className="size-5" />
+                    <Pencil className="size-4" />
                   </button>
+                )}
+              </div>
 
-                  {isOwner && (
-                    <button
-                      type="button"
-                      aria-label="Editar publicación"
-                      onClick={openEditForCurrentViewer}
-                      className="absolute right-3 top-3 z-10 grid size-10 place-items-center rounded-full bg-background/85 text-foreground shadow-md backdrop-blur transition-transform active:scale-95"
-                    >
-                      <Pencil className="size-4" />
-                    </button>
-                  )}
-                </div>
-
-                {/* Botones debajo de la imagen: Me gusta, Descargar y Guardar */}
-                <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border bg-secondary/45 px-3.5 py-2.5">
-                  <div className="flex items-center gap-2">
-                    <button
-                      type="button"
-                      disabled={toggleLike.isPending}
-                      onClick={() => toggleLike.mutate(activeViewerPost.id)}
-                      className={cn(
-                        "inline-flex items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-xs font-semibold transition-colors",
-                        likedByMe
-                          ? "border-rose-500/40 bg-rose-500/15 text-rose-400"
-                          : "bg-background/70 text-foreground hover:bg-background",
-                      )}
-                    >
-                      <Heart className={cn("size-4", likedByMe && "fill-current")} />
-                      <span>Me gusta</span>
-                      <span className="font-bold">{postLikes.length}</span>
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => handleDownloadPostImage(activeViewerPost)}
-                      className="inline-flex items-center gap-1.5 rounded-full border bg-background/70 px-3.5 py-1.5 text-xs font-semibold text-foreground transition-colors hover:bg-background"
-                    >
-                      <Download className="size-4" />
-                      Descargar
-                    </button>
-                  </div>
-
+              {/* Botones debajo de la imagen: Me gusta, Descargar y Guardar */}
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border bg-secondary/45 px-3.5 py-2.5">
+                <div className="flex items-center gap-2">
                   <button
                     type="button"
-                    disabled={toggleSavePost.isPending}
-                    onClick={() => toggleSavePost.mutate(activeViewerPost.id)}
+                    disabled={toggleLike.isPending}
+                    onClick={() => toggleLike.mutate(activeViewerPost.id)}
                     className={cn(
-                      "inline-flex items-center gap-1.5 rounded-full px-4 py-1.5 text-xs font-bold transition-colors",
-                      savedByMe
-                        ? "bg-primary text-primary-foreground"
-                        : "bg-dream text-primary-foreground shadow-sm",
+                      "inline-flex items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-xs font-semibold transition-colors",
+                      viewerLikedByMe
+                        ? "border-rose-500/40 bg-rose-500/15 text-rose-400"
+                        : "bg-background/70 text-foreground hover:bg-background",
                     )}
                   >
-                    <Bookmark className={cn("size-4", savedByMe && "fill-current")} />
-                    {savedByMe ? "Guardado" : "Guardar"}
+                    <Heart className={cn("size-4", viewerLikedByMe && "fill-current")} />
+                    <span>Me gusta</span>
+                    <span className="font-bold">{viewerPostLikes.length}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => handleDownloadPostImage(activeViewerPost)}
+                    className="inline-flex items-center gap-1.5 rounded-full border bg-background/70 px-3.5 py-1.5 text-xs font-semibold text-foreground transition-colors hover:bg-background"
+                  >
+                    <Download className="size-4" />
+                    Descargar
                   </button>
                 </div>
 
-                {/* Autor, título y descripción con #tags y @menciones */}
-                <div className="space-y-2 rounded-2xl border bg-secondary/35 p-4">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="truncate text-sm font-semibold">{authorLabel}</span>
-                    {boardLabel && (
-                      <span className="shrink-0 rounded-full bg-secondary px-2.5 py-0.5 text-[11px] font-medium text-muted-foreground">
-                        {boardLabel}
-                      </span>
-                    )}
+                <button
+                  type="button"
+                  disabled={toggleSavePost.isPending}
+                  onClick={() => toggleSavePost.mutate(activeViewerPost.id)}
+                  className={cn(
+                    "inline-flex items-center gap-1.5 rounded-full px-4 py-1.5 text-xs font-bold transition-colors",
+                    viewerSavedByMe
+                      ? "bg-primary text-primary-foreground"
+                      : "bg-dream text-primary-foreground shadow-sm",
+                  )}
+                >
+                  <Bookmark className={cn("size-4", viewerSavedByMe && "fill-current")} />
+                  {viewerSavedByMe ? "Guardado" : "Guardar"}
+                </button>
+              </div>
+
+              {/* Autor, título y descripción con #tags y @menciones */}
+              <div className="space-y-2 rounded-2xl border bg-secondary/35 p-4">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="truncate text-sm font-semibold">{viewerAuthorLabel}</span>
+                  {viewerBoardLabel && (
+                    <span className="shrink-0 rounded-full bg-secondary px-2.5 py-0.5 text-[11px] font-medium text-muted-foreground">
+                      {viewerBoardLabel}
+                    </span>
+                  )}
+                </div>
+
+                {activeViewerPost.title && (
+                  <h2 className="text-lg font-bold leading-snug text-foreground">
+                    {activeViewerPost.title}
+                  </h2>
+                )}
+
+                {viewerPostText && (
+                  <p className="text-sm leading-relaxed text-foreground/90">
+                    <RichHashtagMentionText
+                      text={viewerPostText}
+                      onTagClick={(tag) => {
+                        setSearchFilter(`#${tag}`);
+                        setViewerPost(null);
+                      }}
+                      onMentionClick={(handle) => {
+                        setSearchFilter(`@${handle}`);
+                        setViewerPost(null);
+                      }}
+                    />
+                  </p>
+                )}
+              </div>
+
+              {/* Sugerencias relacionadas (al menos 10 si hay disponibles) */}
+              <div className="space-y-2.5 pt-1">
+                <h3 className="text-sm font-bold text-foreground">
+                  Más para explorar {viewerBoardLabel ? `en ${viewerBoardLabel}` : ""}
+                </h3>
+
+                {relatedPosts.length === 0 ? (
+                  <p className="py-4 text-center text-xs text-muted-foreground">
+                    No hay más publicaciones sugeridas por ahora.
+                  </p>
+                ) : (
+                  <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3">
+                    {relatedPosts.map((rel) => (
+                      <button
+                        key={rel.id}
+                        type="button"
+                        onClick={() => openPostInViewer(rel)}
+                        className="group relative aspect-[3/4] overflow-hidden rounded-2xl border bg-secondary/50 text-left transition-transform active:scale-95"
+                      >
+                        <img
+                          src={rel.image_url}
+                          alt={rel.title || getPostText(rel) || "Sugerencia"}
+                          loading="lazy"
+                          className="h-full w-full object-cover transition-transform duration-200 group-hover:scale-105"
+                        />
+                        <div className="pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/75 via-black/30 to-transparent p-2">
+                          <p className="truncate text-[11px] font-semibold text-white">
+                            {rel.title || getAuthorDisplayName(rel.profiles)}
+                          </p>
+                        </div>
+                      </button>
+                    ))}
                   </div>
-
-                  {activeViewerPost.title && (
-                    <h2 className="text-lg font-bold leading-snug text-foreground">
-                      {activeViewerPost.title}
-                    </h2>
-                  )}
-
-                  {postText && (
-                    <p className="text-sm leading-relaxed text-foreground/90">
-                      <RichHashtagMentionText
-                        text={postText}
-                        onTagClick={(tag) => {
-                          setSearchFilter(`#${tag}`);
-                          setViewerPost(null);
-                        }}
-                        onMentionClick={(handle) => {
-                          setSearchFilter(`@${handle}`);
-                          setViewerPost(null);
-                        }}
-                      />
-                    </p>
-                  )}
-                </div>
-
-                {/* Sugerencias relacionadas (al menos 10 si hay disponibles) */}
-                <div className="space-y-2.5 pt-1">
-                  <h3 className="text-sm font-bold text-foreground">
-                    Más para explorar {boardLabel ? `en ${boardLabel}` : ""}
-                  </h3>
-
-                  {relatedPosts.length === 0 ? (
-                    <p className="py-4 text-center text-xs text-muted-foreground">
-                      No hay más publicaciones sugeridas por ahora.
-                    </p>
-                  ) : (
-                    <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3">
-                      {relatedPosts.map((rel) => (
-                        <button
-                          key={rel.id}
-                          type="button"
-                          onClick={() => openPostInViewer(rel)}
-                          className="group relative aspect-[3/4] overflow-hidden rounded-2xl border bg-secondary/50 text-left transition-transform active:scale-95"
-                        >
-                          <img
-                            src={rel.image_url}
-                            alt={rel.title || getPostText(rel) || "Sugerencia"}
-                            loading="lazy"
-                            className="h-full w-full object-cover transition-transform duration-200 group-hover:scale-105"
-                          />
-                          <div className="pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/75 via-black/30 to-transparent p-2">
-                            <p className="truncate text-[11px] font-semibold text-white">
-                              {rel.title || getAuthorDisplayName(rel.profiles)}
-                            </p>
-                          </div>
-                        </button>
-                      ))}
-                    </div>
-                  )}
-                </div>
+                )}
               </div>
             </div>
-          </div>
-        );
-      })()}
+          )}
+        </DialogContent>
+      </Dialog>
 
       {/* Modal para subir imagen comprimida a Moore con Título y Descripción (# y @) */}
       <Dialog open={uploadOpen} onOpenChange={(o) => !o && setUploadOpen(false)}>
