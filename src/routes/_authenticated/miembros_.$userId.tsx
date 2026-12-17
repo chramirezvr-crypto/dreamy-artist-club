@@ -233,8 +233,7 @@ function MemberDetailPage() {
   });
 
   const { data: allMooreLikes = [] } = useQuery({
-    queryKey: ["member-all-moore-likes"],
-    enabled: Boolean(myId || selectedPost),
+    queryKey: ["member-all-moore-likes", userId],
     queryFn: async () => {
       const { data, error } = await supabase.from("moore_likes").select("post_id, user_id");
       if (error) return [] as Array<{ post_id: string; user_id: string }>;
@@ -365,7 +364,7 @@ function MemberDetailPage() {
       }
     },
     onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ["member-all-moore-likes"] });
+      qc.invalidateQueries({ queryKey: ["member-all-moore-likes", userId] });
       qc.invalidateQueries({ queryKey: ["member-liked-posts", userId] });
       qc.invalidateQueries({ queryKey: ["moore-likes"] });
     },
@@ -420,8 +419,12 @@ function MemberDetailPage() {
   }
 
   const totalReactions = useMemo(() => {
-    return uploadedPosts.reduce((acc, p) => acc + (Number(p.likes_count) || 0), 0);
-  }, [uploadedPosts]);
+    if (!uploadedPosts.length) return 0;
+    const postIds = new Set(uploadedPosts.map((p) => p.id));
+    const fromTable = allMooreLikes.filter((l) => postIds.has(l.post_id)).length;
+    const fromCol = uploadedPosts.reduce((acc, p) => acc + (Number(p.likes_count) || 0), 0);
+    return Math.max(fromTable, fromCol);
+  }, [uploadedPosts, allMooreLikes]);
 
   const relatedSuggestions = useMemo(() => {
     if (!selectedPost) return [] as PostSquareItem[];
@@ -546,7 +549,7 @@ function MemberDetailPage() {
             )}
           </div>
 
-          {/* Contadores en orden: Amigos, Totems, Reacciones */}
+          {/* Contadores en orden: Amigos, Totems, Me gusta */}
           <div className="grid grid-cols-3 gap-1.5 text-[11px] sm:text-xs">
             <div className="flex min-w-0 items-center justify-center gap-1 rounded-full border bg-secondary/65 px-2 py-1.5">
               <Users className="size-3.5 shrink-0 text-muted-foreground" />
@@ -563,12 +566,11 @@ function MemberDetailPage() {
             <div className="flex min-w-0 items-center justify-center gap-1 rounded-full border bg-secondary/65 px-2 py-1.5">
               <Heart className="size-3.5 shrink-0 text-rose-400" />
               <span className="font-bold">{totalReactions}</span>
-              <span className="truncate text-muted-foreground">Reacciones</span>
+              <span className="truncate text-muted-foreground">Me gusta</span>
             </div>
           </div>
 
-
-          {/* Botón de solicitud de amistad debajo del conteo de amigos/totems/reacciones */}
+          {/* Botón de solicitud de amistad debajo del conteo de amigos/totems/me gusta */}
           {!isSelf && myId && (
             <div className="flex flex-wrap items-center gap-2 pt-0.5">
               {areFriends ? (
