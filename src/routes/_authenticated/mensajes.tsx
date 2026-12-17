@@ -63,6 +63,16 @@ function cleanMemberName(m?: { display_name?: string | null; username?: string |
   return (m?.username ?? "Miembro").replace(/^@+/, "");
 }
 
+function formatSupabaseError(err: unknown, fallback: string): string {
+  if (err && typeof err === "object") {
+    const e = err as { message?: string; code?: string; details?: string; hint?: string };
+    const parts = [e.code, e.message, e.details, e.hint].filter(Boolean);
+    if (parts.length > 0) return parts.join(" · ");
+  }
+  if (err instanceof Error && err.message) return err.message;
+  return fallback;
+}
+
 function MessagesListPage() {
   const { data: me } = useMe();
   const qc = useQueryClient();
@@ -104,22 +114,6 @@ function MessagesListPage() {
         .order("updated_at", { ascending: false });
       if (error) throw error;
       return (data ?? []) as ConversationRow[];
-    },
-  });
-
-  const { data: myMemberships = [] } = useQuery({
-    queryKey: ["my-conversation-memberships", myId],
-    enabled: Boolean(myId),
-    queryFn: async () => {
-      const { data, error } = await supabase
-        .from("conversation_members")
-        .select("conversation_id, user_id")
-        .in(
-          "user_id",
-          myId ? [myId] : [],
-        );
-      if (error) throw error;
-      return data ?? [];
     },
   });
 
@@ -173,7 +167,9 @@ function MessagesListPage() {
         })
         .select("id")
         .single();
-      if (convErr || !created) throw convErr ?? new Error("No se pudo crear el chat");
+      if (convErr || !created) {
+        throw convErr ?? new Error("No se pudo crear el registro de conversación.");
+      }
 
       const { error: memErr } = await supabase.from("conversation_members").insert([
         { conversation_id: created.id, user_id: myId, role: "member" },
@@ -189,7 +185,10 @@ function MessagesListPage() {
       qc.invalidateQueries({ queryKey: ["all-direct-member-pairs"] });
       navigate({ to: "/mensajes/$conversationId", params: { conversationId: convId } });
     },
-    onError: () => toast.error("No se pudo abrir el chat directo."),
+    onError: (err: unknown) => {
+      console.error("[openDirectChat]", err);
+      toast.error(formatSupabaseError(err, "No se pudo abrir el chat directo."));
+    },
   });
 
   const createGroup = useMutation({
@@ -209,7 +208,9 @@ function MessagesListPage() {
         })
         .select("id")
         .single();
-      if (convErr || !created) throw convErr ?? new Error("No se pudo crear el grupo.");
+      if (convErr || !created) {
+        throw convErr ?? new Error("No se pudo crear el registro del grupo.");
+      }
 
       const uniqueIds = Array.from(new Set([myId, ...selectedGroupMemberIds]));
       const rows = uniqueIds.map((uid) => ({
@@ -230,10 +231,12 @@ function MessagesListPage() {
       setSelectedGroupMemberIds([]);
       setNewGroupOpen(false);
       qc.invalidateQueries({ queryKey: ["conversations", myId] });
+      qc.invalidateQueries({ queryKey: ["all-direct-member-pairs"] });
       navigate({ to: "/mensajes/$conversationId", params: { conversationId: convId } });
     },
     onError: (err: unknown) => {
-      toast.error(err instanceof Error ? err.message : "No se pudo crear el grupo.");
+      console.error("[createGroup]", err);
+      toast.error(formatSupabaseError(err, "No se pudo crear el grupo."));
     },
   });
 
@@ -255,7 +258,8 @@ function MessagesListPage() {
       qc.invalidateQueries({ queryKey: ["conversations", myId] });
     },
     onError: (err: unknown) => {
-      toast.error(err instanceof Error ? err.message : "No se pudo guardar.");
+      console.error("[saveRetentionSettings]", err);
+      toast.error(formatSupabaseError(err, "No se pudo guardar el límite."));
     },
   });
 
@@ -271,14 +275,12 @@ function MessagesListPage() {
       return {
         title: conv.title || "Avisos",
         avatarUrl: conv.avatar_url ?? null,
-        isNotices: true,
       };
     }
     if (conv.type === "group") {
       return {
         title: conv.title || "Grupo",
         avatarUrl: conv.avatar_url ?? null,
-        isNotices: false,
       };
     }
     const pairIds = allMemberPairs
@@ -289,7 +291,6 @@ function MessagesListPage() {
     return {
       title: cleanMemberName(otherMember),
       avatarUrl: otherMember?.avatar_url ?? null,
-      isNotices: false,
     };
   }
 
@@ -308,10 +309,6 @@ function MessagesListPage() {
       prev.includes(uid) ? prev.filter((x) => x !== uid) : [...prev, uid],
     );
   }
-
-  const hasJoinedNotices = noticesConv
-    ? myMemberships.some((m) => m.conversation_id === noticesConv.id)
-    : false;
 
   return (
     <div className="relative min-h-[70vh] space-y-5 pb-20">
@@ -412,7 +409,10 @@ function MessagesListPage() {
       )}
 
       {/* Botón flotante (+) con burbujas: Nuevo chat, y solo admins: Nuevo grupo y Ajustes */}
-      <div className="fixed bottom-24 right-4 z-30 flex flex-col items-end gap-2.5 sm:bottom-8" data-no-swipe="true">
+      <div
+        className="fixed bottom-24 right-4 z-30 flex flex-col items-end gap-2.5 sm:bottom-8"
+        data-no-swipe="true"
+      >
         {fabOpen && (
           <div className="flex flex-col items-end gap-2">
             <button
@@ -604,7 +604,6 @@ function MessagesListPage() {
               />
               <p className="text-xs text-muted-foreground">
                 Aplica a chats directos y grupos. El chat de Avisos nunca borra mensajes por este límite.
-                {hasJoinedNotices ? "" : ""}
               </p>
             </div>
 
