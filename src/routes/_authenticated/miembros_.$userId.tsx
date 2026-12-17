@@ -5,7 +5,9 @@ import {
   ArrowLeft,
   Bookmark,
   Check,
+  ChevronLeft,
   Clock,
+  Download,
   Globe,
   Heart,
   History,
@@ -45,8 +47,11 @@ type ProfileTab = "posts" | "liked" | "saved" | "challenges" | "totems";
 
 type PostSquareItem = {
   id: string;
+  user_id?: string;
+  board_id?: string | null;
   title?: string | null;
   caption?: string | null;
+  description?: string | null;
   image_url?: string | null;
   media_url?: string | null;
   likes_count?: number | null;
@@ -89,6 +94,7 @@ function MemberDetailPage() {
 
   const [previewOpen, setPreviewOpen] = useState(false);
   const [activeTab, setActiveTab] = useState<ProfileTab>("posts");
+  const [selectedPost, setSelectedPost] = useState<PostSquareItem | null>(null);
 
   const { data, isLoading, isError } = useQuery({
     queryKey: ["member-detail", userId],
@@ -212,6 +218,43 @@ function MemberDetailPage() {
     },
   });
 
+  const { data: allMooreFeed = [] } = useQuery({
+    queryKey: ["member-moore-suggestions"],
+    enabled: Boolean(selectedPost),
+    queryFn: async () => {
+      const { data, error } = await supabase
+        .from("moore_posts")
+        .select("*")
+        .order("created_at", { ascending: false })
+        .limit(40);
+      if (error) return [] as PostSquareItem[];
+      return (data ?? []) as PostSquareItem[];
+    },
+  });
+
+  const { data: allMooreLikes = [] } = useQuery({
+    queryKey: ["member-all-moore-likes"],
+    enabled: Boolean(myId || selectedPost),
+    queryFn: async () => {
+      const { data, error } = await supabase.from("moore_likes").select("post_id, user_id");
+      if (error) return [] as Array<{ post_id: string; user_id: string }>;
+      return (data ?? []) as Array<{ post_id: string; user_id: string }>;
+    },
+  });
+
+  const { data: mySavedIds = [] } = useQuery({
+    queryKey: ["member-viewer-saved-ids", myId],
+    enabled: Boolean(myId),
+    queryFn: async () => {
+      const { data, error } = await supabase
+        .from("moore_saved_posts")
+        .select("post_id")
+        .eq("user_id", myId!);
+      if (error) return [] as string[];
+      return (data ?? []).map((r) => String(r.post_id));
+    },
+  });
+
   const { data: friendsCount = 0 } = useQuery({
     queryKey: ["member-friends-count", userId],
     queryFn: async () => {
@@ -302,9 +345,97 @@ function MemberDetailPage() {
     onError: () => toast.error("No se pudo eliminar la amistad."),
   });
 
+  const togglePostLike = useMutation({
+    mutationFn: async (postId: string) => {
+      if (!myId) return;
+      const exists = allMooreLikes.some((l) => l.post_id === postId && l.user_id === myId);
+      if (exists) {
+        const { error } = await supabase
+          .from("moore_likes")
+          .delete()
+          .eq("post_id", postId)
+          .eq("user_id", myId);
+        if (error) throw error;
+      } else {
+        const { error } = await supabase.from("moore_likes").insert({
+          post_id: postId,
+          user_id: myId,
+        });
+        if (error) throw error;
+      }
+    },
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["member-all-moore-likes"] });
+      qc.invalidateQueries({ queryKey: ["member-liked-posts", userId] });
+      qc.invalidateQueries({ queryKey: ["moore-likes"] });
+    },
+    onError: () => toast.error("No se pudo actualizar el me gusta"),
+  });
+
+  const togglePostSave = useMutation({
+    mutationFn: async (postId: string) => {
+      if (!myId) return false;
+      const exists = mySavedIds.includes(postId);
+      if (exists) {
+        const { error } = await supabase
+          .from("moore_saved_posts")
+          .delete()
+          .eq("post_id", postId)
+          .eq("user_id", myId);
+        if (error) throw error;
+        return false;
+      } else {
+        const { error } = await supabase.from("moore_saved_posts").insert({
+          post_id: postId,
+          user_id: myId,
+        });
+        if (error) throw error;
+        return true;
+      }
+    },
+    onSuccess: (nowSaved) => {
+      toast.success(nowSaved ? "Guardada en tu perfil" : "Quitada de guardados");
+      qc.invalidateQueries({ queryKey: ["member-viewer-saved-ids", myId] });
+      if (myId) qc.invalidateQueries({ queryKey: ["profile-saved-posts", myId] });
+    },
+    onError: () => toast.error("No se pudo guardar"),
+  });
+
+  async function downloadImage(url: string, name: string) {
+    try {
+      const res = await fetch(url);
+      const blob = await res.blob();
+      const objUrl = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = objUrl;
+      a.download = `${name.toLowerCase().replace(/\s+/g, "-") || "obra"}.jpg`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(objUrl);
+      toast.success("Imagen descargada");
+    } catch {
+      window.open(url, "_blank", "noopener,noreferrer");
+    }
+  }
+
   const totalReactions = useMemo(() => {
     return uploadedPosts.reduce((acc, p) => acc + (Number(p.likes_count) || 0), 0);
   }, [uploadedPosts]);
+
+  const relatedSuggestions = useMemo(() => {
+    if (!selectedPost) return [] as PostSquareItem[];
+    const pool = allMooreFeed.length > 0 ? allMooreFeed : uploadedPosts;
+    const others = pool.filter((p) => p.id !== selectedPost.id);
+    const sameBoard = selectedPost.board_id
+      ? others.filter((p) => p.board_id === selectedPost.board_id)
+      : [];
+    const rest = others.filter(
+      (p) => !selectedPost.board_id || p.board_id !== selectedPost.board_id,
+    );
+    const ordered = [...sameBoard, ...rest];
+    return ordered.slice(0, Math.max(10, Math.min(18, ordered.length)));
+  }, [selectedPost, allMooreFeed, uploadedPosts]);
 
   if (isLoading) {
     return <p className="text-muted-foreground">Cargando perfil…</p>;
@@ -334,6 +465,21 @@ function MemberDetailPage() {
   const outgoingPending =
     friendshipRelation?.status === "pending" && friendshipRelation.user_id === myId;
   const areFriends = friendshipRelation?.status === "accepted";
+
+  const selectedPostSrc = selectedPost?.image_url || selectedPost?.media_url || "";
+  const selectedPostLikesCount = selectedPost
+    ? Math.max(
+        allMooreLikes.filter((l) => l.post_id === selectedPost.id).length,
+        Number(selectedPost.likes_count) || 0,
+      )
+    : 0;
+  const selectedLikedByMe = Boolean(
+    selectedPost &&
+      myId &&
+      allMooreLikes.some((l) => l.post_id === selectedPost.id && l.user_id === myId),
+  );
+  const selectedSavedByMe = Boolean(selectedPost && mySavedIds.includes(selectedPost.id));
+  const selectedDescText = (selectedPost?.description ?? selectedPost?.caption ?? "").trim();
 
   return (
     <div className="space-y-4">
@@ -609,9 +755,11 @@ function MemberDetailPage() {
                 {squareItems.map((item) => {
                   const src = item.image_url || item.media_url;
                   return (
-                    <div
+                    <button
                       key={item.id}
-                      className="aspect-square overflow-hidden rounded-xl bg-secondary/50"
+                      type="button"
+                      onClick={() => setSelectedPost(item)}
+                      className="aspect-square overflow-hidden rounded-xl bg-secondary/50 text-left transition-transform active:scale-95"
                     >
                       {src ? (
                         <img
@@ -625,7 +773,7 @@ function MemberDetailPage() {
                           {item.title || item.caption || "Publicación"}
                         </div>
                       )}
-                    </div>
+                    </button>
                   );
                 })}
               </div>
@@ -702,6 +850,138 @@ function MemberDetailPage() {
           </div>
         )}
       </section>
+
+      {/* Cuadro de diálogo estilo Moore al oprimir una publicación (sin X por defecto) */}
+      <Dialog open={Boolean(selectedPost)} onOpenChange={(open) => !open && setSelectedPost(null)}>
+        <DialogContent className="flex h-[93dvh] w-full max-w-2xl flex-col overflow-hidden rounded-3xl border bg-card/95 p-0 text-foreground shadow-2xl [&>button]:hidden">
+          <DialogTitle className="sr-only">
+            {selectedPost?.title || selectedDescText || "Publicación"}
+          </DialogTitle>
+
+          <div className="flex-1 space-y-4 overflow-y-auto p-3 sm:p-5">
+            <div className="relative overflow-hidden rounded-2xl border bg-black/30">
+              {selectedPostSrc ? (
+                <img
+                  src={selectedPostSrc}
+                  alt={selectedPost?.title || selectedDescText || "Publicación"}
+                  className="max-h-[62dvh] w-full object-contain"
+                />
+              ) : (
+                <div className="flex min-h-52 items-center justify-center p-6 text-sm text-muted-foreground">
+                  Sin imagen
+                </div>
+              )}
+
+              <button
+                type="button"
+                aria-label="Regresar"
+                onClick={() => setSelectedPost(null)}
+                className="absolute left-3 top-3 z-10 grid size-10 place-items-center rounded-full bg-background/85 text-foreground shadow-md backdrop-blur transition-transform active:scale-95"
+              >
+                <ChevronLeft className="size-5" />
+              </button>
+            </div>
+
+            {selectedPost && (
+              <>
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border bg-secondary/45 px-3.5 py-2.5">
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => togglePostLike.mutate(selectedPost.id)}
+                      className={cn(
+                        "inline-flex items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-xs font-semibold transition-colors",
+                        selectedLikedByMe
+                          ? "border-rose-500/40 bg-rose-500/15 text-rose-400"
+                          : "bg-background/70 text-foreground hover:bg-background",
+                      )}
+                    >
+                      <Heart className={cn("size-4", selectedLikedByMe && "fill-current")} />
+                      <span>Me gusta</span>
+                      <span className="font-bold">{selectedPostLikesCount}</span>
+                    </button>
+
+                    {selectedPostSrc && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          downloadImage(
+                            selectedPostSrc,
+                            selectedPost.title || "publicacion-moore",
+                          )
+                        }
+                        className="inline-flex items-center gap-1.5 rounded-full border bg-background/70 px-3.5 py-1.5 text-xs font-semibold text-foreground transition-colors hover:bg-background"
+                      >
+                        <Download className="size-4" />
+                        Descargar
+                      </button>
+                    )}
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => togglePostSave.mutate(selectedPost.id)}
+                    className={cn(
+                      "inline-flex items-center gap-1.5 rounded-full px-4 py-1.5 text-xs font-bold transition-colors",
+                      selectedSavedByMe
+                        ? "bg-primary text-primary-foreground"
+                        : "bg-dream text-primary-foreground shadow-sm",
+                    )}
+                  >
+                    <Bookmark className={cn("size-4", selectedSavedByMe && "fill-current")} />
+                    {selectedSavedByMe ? "Guardado" : "Guardar"}
+                  </button>
+                </div>
+
+                {(selectedPost.title || selectedDescText) && (
+                  <div className="space-y-1.5 rounded-2xl border bg-secondary/35 p-4">
+                    {selectedPost.title && (
+                      <h2 className="text-lg font-bold">{selectedPost.title}</h2>
+                    )}
+                    {selectedDescText && (
+                      <p className="whitespace-pre-line text-sm text-foreground/90">
+                        {selectedDescText}
+                      </p>
+                    )}
+                  </div>
+                )}
+
+                {relatedSuggestions.length > 0 && (
+                  <div className="space-y-2.5 pt-1">
+                    <h3 className="text-sm font-bold">Más para explorar</h3>
+                    <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3">
+                      {relatedSuggestions.map((rel) => {
+                        const relSrc = rel.image_url || rel.media_url || "";
+                        return (
+                          <button
+                            key={rel.id}
+                            type="button"
+                            onClick={() => setSelectedPost(rel)}
+                            className="group relative aspect-[3/4] overflow-hidden rounded-2xl border bg-secondary/50 text-left transition-transform active:scale-95"
+                          >
+                            {relSrc ? (
+                              <img
+                                src={relSrc}
+                                alt={rel.title || "Sugerencia"}
+                                loading="lazy"
+                                className="h-full w-full object-cover transition-transform duration-200 group-hover:scale-105"
+                              />
+                            ) : (
+                              <div className="flex h-full w-full items-center justify-center p-2 text-center text-xs text-muted-foreground">
+                                {rel.title || "Publicación"}
+                              </div>
+                            )}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+              </>
+            )}
+          </div>
+        </DialogContent>
+      </Dialog>
 
       <Dialog open={previewOpen} onOpenChange={setPreviewOpen}>
         <DialogContent className="max-w-sm border bg-card/95 p-4 backdrop-blur">
