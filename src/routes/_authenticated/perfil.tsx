@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useRef, useState } from "react";
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   Bookmark,
   Camera,
@@ -11,6 +11,7 @@ import {
   History,
   Image as ImageIcon,
   Instagram,
+  LogOut,
   Pencil,
   Plus,
   Settings,
@@ -20,251 +21,193 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
-import { UserAvatar } from "@/components/dreamy/brand";
+import { TotemIcon, UserAvatar } from "@/components/dreamy/brand";
+import { AvatarLightbox } from "@/components/dreamy/avatar-lightbox";
+import { useTags } from "@/lib/branding";
 import { useMe } from "@/lib/session";
-import { ARTIST_TAGS, cleanInstagram, INSTAGRAM_RULE } from "@/lib/dreamy";
-import {
-  getStoredNavStyle,
-  NAV_STYLE_CHANGE_EVENT,
-  NAV_STYLE_STORAGE_KEY,
-  type NavStyle,
-} from "@/lib/nav-style";
+import { STATUS_LABEL, formatDate } from "@/lib/dreamy";
 import { cn } from "@/lib/utils";
 
-type ContentTab = "posts" | "liked" | "saved" | "challenges" | "totems";
+type ProfileTab = "posts" | "liked" | "saved" | "challenges" | "totems";
 
-type MoorePostItem = {
+type PostSquareItem = {
   id: string;
   title?: string | null;
   caption?: string | null;
   image_url?: string | null;
   media_url?: string | null;
   likes_count?: number | null;
-  created_at: string;
-};
-
-type ChallengeHistoryItem = {
-  id: string;
-  title?: string | null;
-  status?: string | null;
-  created_at: string;
-};
-
-type TotemHistoryItem = {
-  id: string;
-  amount?: number | null;
-  reason?: string | null;
-  created_at: string;
 };
 
 export const Route = createFileRoute("/_authenticated/perfil")({
   head: () => ({
     meta: [
-      { title: "Perfil — Dreamy & Artist" },
-      { name: "description", content: "Tu perfil de artista, estadísticas, publicaciones y totems." },
+      { title: "Mi perfil — Dreamy & Artist" },
+      { name: "description", content: "Tu perfil, tus Dreamy totems y su historial." },
+      { property: "og:title", content: "Mi perfil — Dreamy & Artist" },
+      { property: "og:description", content: "Tu perfil, tus Dreamy totems y su historial." },
+      { property: "og:type", content: "website" },
+      { name: "twitter:card", content: "summary" },
     ],
   }),
   component: ProfilePage,
 });
 
-function cleanHandle(v?: string | null) {
-  return (v ?? "").trim().replace(/^@+/, "");
-}
-
 function ProfilePage() {
   const { data: me } = useMe();
   const qc = useQueryClient();
-  const profile = me?.profile;
-  const myId = profile?.id;
-  const isAdmin = Boolean(me?.isAdmin);
+  const navigate = useNavigate();
+  const { data: allTags } = useTags();
 
-  const [activeTab, setActiveTab] = useState<ContentTab>("posts");
-  const [editorOpen, setEditorOpen] = useState(false);
-  const [settingsOpen, setSettingsOpen] = useState(false);
-
-  const [displayName, setDisplayName] = useState("");
   const [bio, setBio] = useState("");
-  const [instagram, setInstagram] = useState("");
-  const [tiktok, setTiktok] = useState("");
-  const [portfolio, setPortfolio] = useState("");
-  const [selectedTags, setSelectedTags] = useState<string[]>([]);
-
-  const [uploadingAvatar, setUploadingAvatar] = useState(false);
+  const [displayName, setDisplayName] = useState("");
+  const [socials, setSocials] = useState<Record<string, string>>({});
+  const [uploading, setUploading] = useState(false);
   const [uploadingBanner, setUploadingBanner] = useState(false);
-  const [navStyle, setNavStyle] = useState<NavStyle>(() => getStoredNavStyle());
+  const [signingOut, setSigningOut] = useState(false);
+  const [previewOpen, setPreviewOpen] = useState(false);
+  const [editorOpen, setEditorOpen] = useState(false);
+  const [activeTab, setActiveTab] = useState<ProfileTab>("posts");
 
-  const avatarInputRef = useRef<HTMLInputElement>(null);
-  const bannerInputRef = useRef<HTMLInputElement>(null);
-
-  useEffect(() => {
-    const syncStyle = () => setNavStyle(getStoredNavStyle());
-    const onCustomEvent = (e: Event) => {
-      const detail = (e as CustomEvent<NavStyle>).detail;
-      if (detail === "box" || detail === "bubble") setNavStyle(detail);
-      else syncStyle();
-    };
-    const onStorage = (e: StorageEvent) => {
-      if (e.key === NAV_STYLE_STORAGE_KEY) syncStyle();
-    };
-    window.addEventListener(NAV_STYLE_CHANGE_EVENT, onCustomEvent);
-    window.addEventListener("storage", onStorage);
-    return () => {
-      window.removeEventListener(NAV_STYLE_CHANGE_EVENT, onCustomEvent);
-      window.removeEventListener("storage", onStorage);
-    };
-  }, []);
+  const fileRef = useRef<HTMLInputElement>(null);
+  const bannerRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
-    if (!profile) return;
-    const p = profile as Record<string, unknown>;
-    setDisplayName(String(p.display_name ?? p.username ?? ""));
-    setBio(String(p.bio ?? ""));
-    setInstagram(cleanHandle(String(p.instagram_handle ?? "")));
-    setTiktok(cleanHandle(String(p.tiktok_handle ?? "")));
-    setPortfolio(String(p.portfolio_url ?? ""));
-    const rawTags = Array.isArray(p.tags) ? (p.tags as string[]) : [];
-    setSelectedTags(rawTags);
-  }, [profile]);
+    if (me) {
+      setBio(me.profile.bio ?? "");
+      setDisplayName(me.profile.display_name ?? "");
+      setSocials((me.profile.socials as Record<string, string> | null) ?? {});
+    }
+  }, [me]);
 
-  // Publicaciones propias en Moore
+  const uid = me?.profile.id;
+
+  const { data: logs } = useQuery({
+    queryKey: ["logs", uid],
+    enabled: !!uid,
+    queryFn: async () => {
+      const { data } = await supabase
+        .from("totem_logs")
+        .select("*")
+        .eq("user_id", uid!)
+        .order("created_at", { ascending: false });
+      return data ?? [];
+    },
+  });
+
+  const { data: mine } = useQuery({
+    queryKey: ["my-parts", uid],
+    enabled: !!uid,
+    queryFn: async () => {
+      const { data } = await supabase
+        .from("participations")
+        .select("id, status, activities(title, deadline)")
+        .eq("user_id", uid!)
+        .order("created_at", { ascending: false });
+      return data ?? [];
+    },
+  });
+
+  const { data: myTagIds } = useQuery({
+    queryKey: ["my-tags", uid],
+    enabled: !!uid,
+    queryFn: async () => {
+      const { data } = await supabase
+        .from("profile_tags")
+        .select("tag_id")
+        .eq("user_id", uid!);
+      return new Set((data ?? []).map((r) => r.tag_id));
+    },
+  });
+
   const { data: uploadedPosts = [] } = useQuery({
-    queryKey: ["profile-uploaded-posts", myId],
-    enabled: Boolean(myId),
+    queryKey: ["profile-uploaded-posts", uid],
+    enabled: !!uid,
     queryFn: async () => {
       const { data, error } = await supabase
         .from("moore_posts")
         .select("*")
-        .eq("user_id", myId!)
+        .eq("user_id", uid!)
         .order("created_at", { ascending: false });
-      if (error) return [] as MoorePostItem[];
-      return (data ?? []) as MoorePostItem[];
+      if (error) return [] as PostSquareItem[];
+      return (data ?? []) as PostSquareItem[];
     },
   });
 
-  // Publicaciones a las que el usuario dio like en Moore
   const { data: likedPosts = [] } = useQuery({
-    queryKey: ["profile-liked-posts", myId],
-    enabled: Boolean(myId),
+    queryKey: ["profile-liked-posts", uid],
+    enabled: !!uid,
     queryFn: async () => {
       const { data: likes, error: likeErr } = await supabase
         .from("moore_likes")
         .select("post_id")
-        .eq("user_id", myId!);
-      if (likeErr || !likes?.length) return [] as MoorePostItem[];
+        .eq("user_id", uid!);
+      if (likeErr || !likes?.length) return [] as PostSquareItem[];
       const ids = likes.map((l) => l.post_id).filter(Boolean);
       const { data: posts, error: postErr } = await supabase
         .from("moore_posts")
         .select("*")
         .in("id", ids)
         .order("created_at", { ascending: false });
-      if (postErr) return [] as MoorePostItem[];
-      return (posts ?? []) as MoorePostItem[];
+      if (postErr) return [] as PostSquareItem[];
+      return (posts ?? []) as PostSquareItem[];
     },
   });
 
-  // Publicaciones guardadas (si existe la tabla moore_bookmarks / saved_posts)
   const { data: savedPosts = [] } = useQuery({
-    queryKey: ["profile-saved-posts", myId],
-    enabled: Boolean(myId),
+    queryKey: ["profile-saved-posts", uid],
+    enabled: !!uid,
     queryFn: async () => {
       const { data: saved, error: saveErr } = await supabase
         .from("moore_saved_posts")
         .select("post_id")
-        .eq("user_id", myId!);
-      if (saveErr || !saved?.length) return [] as MoorePostItem[];
+        .eq("user_id", uid!);
+      if (saveErr || !saved?.length) return [] as PostSquareItem[];
       const ids = saved.map((s) => s.post_id).filter(Boolean);
       const { data: posts, error: postErr } = await supabase
         .from("moore_posts")
         .select("*")
         .in("id", ids)
         .order("created_at", { ascending: false });
-      if (postErr) return [] as MoorePostItem[];
-      return (posts ?? []) as MoorePostItem[];
+      if (postErr) return [] as PostSquareItem[];
+      return (posts ?? []) as PostSquareItem[];
     },
   });
 
-  // Mis retos
-  const { data: myChallenges = [] } = useQuery({
-    queryKey: ["profile-challenges", myId],
-    enabled: Boolean(myId),
-    queryFn: async () => {
-      const { data, error } = await supabase
-        .from("challenge_submissions")
-        .select("id, status, created_at, challenges(title)")
-        .eq("user_id", myId!)
-        .order("created_at", { ascending: false });
-      if (error) return [] as ChallengeHistoryItem[];
-      return ((data ?? []) as Array<Record<string, unknown>>).map((row) => {
-        const ch = row.challenges as { title?: string | null } | null;
-        return {
-          id: String(row.id),
-          title: ch?.title ?? "Reto de la comunidad",
-          status: String(row.status ?? "Enviado"),
-          created_at: String(row.created_at ?? ""),
-        };
-      });
-    },
-  });
-
-  // Historial de Dreamy totems
-  const { data: totemHistory = [] } = useQuery({
-    queryKey: ["profile-totem-history", myId],
-    enabled: Boolean(myId),
-    queryFn: async () => {
-      const { data, error } = await supabase
-        .from("totem_transactions")
-        .select("*")
-        .eq("user_id", myId!)
-        .order("created_at", { ascending: false });
-      if (error) return [] as TotemHistoryItem[];
-      return (data ?? []) as TotemHistoryItem[];
-    },
-  });
-
-  // Contador de amigos (si existe tabla friendships)
   const { data: friendsCount = 0 } = useQuery({
-    queryKey: ["profile-friends-count", myId],
-    enabled: Boolean(myId),
+    queryKey: ["profile-friends-count", uid],
+    enabled: !!uid,
     queryFn: async () => {
       const { count, error } = await supabase
         .from("friendships")
         .select("id", { count: "exact", head: true })
-        .or(`user_id.eq.${myId},friend_id.eq.${myId}`)
+        .or(`user_id.eq.${uid},friend_id.eq.${uid}`)
         .eq("status", "accepted");
       if (error) return 0;
       return count ?? 0;
     },
   });
 
-  // Total de reacciones (corazones recibidos en las publicaciones del usuario)
   const totalReactions = useMemo(() => {
-    return uploadedPosts.reduce((acc, item) => acc + (Number(item.likes_count) || 0), 0);
+    return uploadedPosts.reduce((acc, p) => acc + (Number(p.likes_count) || 0), 0);
   }, [uploadedPosts]);
 
-  const saveProfileDetails = useMutation({
+  const save = useMutation({
     mutationFn: async () => {
-      if (!myId) throw new Error("Sesión no disponible.");
-      const cleanedIg = cleanInstagram(instagram);
-      if (cleanedIg && !INSTAGRAM_RULE.test(cleanedIg)) {
-        throw new Error("El usuario de Instagram no tiene un formato válido.");
-      }
-
       const { error } = await supabase
         .from("profiles")
         .update({
-          display_name: displayName.trim() || null,
           bio: bio.trim() || null,
-          instagram_handle: cleanedIg || null,
-          tiktok_handle: cleanHandle(tiktok) || null,
-          portfolio_url: portfolio.trim() || null,
-          tags: selectedTags,
+          display_name: displayName.trim() || null,
+          socials: cleanSocials(socials),
         })
-        .eq("id", myId);
+        .eq("id", uid!);
       if (error) throw error;
     },
     onSuccess: () => {
@@ -272,131 +215,139 @@ function ProfilePage() {
       setEditorOpen(false);
       qc.invalidateQueries({ queryKey: ["me"] });
     },
-    onError: (err: unknown) => {
-      toast.error(err instanceof Error ? err.message : "No se pudo guardar el perfil.");
-    },
+    onError: () => toast.error("No se pudo guardar"),
   });
 
-  async function handleAvatarUpload(file: File) {
-    if (!myId) return;
-    if (!file.type.startsWith("image/")) {
-      toast.error("Selecciona una imagen válida.");
-      return;
-    }
-    setUploadingAvatar(true);
+  const toggleTag = useMutation({
+    mutationFn: async (tagId: string) => {
+      if (!uid) return;
+      const { error } = myTagIds?.has(tagId)
+        ? await supabase.from("profile_tags").delete().eq("user_id", uid).eq("tag_id", tagId)
+        : await supabase.from("profile_tags").insert({ user_id: uid, tag_id: tagId });
+      if (error) throw error;
+    },
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["my-tags", uid] }),
+    onError: () => toast.error("No se pudo actualizar tus tags"),
+  });
+
+  async function handleSignOut() {
+    setSigningOut(true);
     try {
-      const ext = (file.name.split(".").pop() || "jpg").toLowerCase().replace(/[^a-z0-9]/g, "");
-      const path = `avatars/${myId}/avatar-${Date.now()}.${ext || "jpg"}`;
-      const { error: upErr } = await supabase.storage
-        .from("chat-media")
-        .upload(path, file, { upsert: true, contentType: file.type });
-      if (upErr) throw upErr;
-
-      const { data: pub } = supabase.storage.from("chat-media").getPublicUrl(path);
-      const { error: updErr } = await supabase
-        .from("profiles")
-        .update({ avatar_url: pub.publicUrl })
-        .eq("id", myId);
-      if (updErr) throw updErr;
-
-      toast.success("Foto de perfil actualizada");
-      qc.invalidateQueries({ queryKey: ["me"] });
+      await qc.cancelQueries();
+      qc.clear();
+      await supabase.auth.signOut();
+      navigate({ to: "/auth", replace: true });
     } catch {
-      toast.error("No se pudo actualizar la foto de perfil.");
-    } finally {
-      setUploadingAvatar(false);
-      if (avatarInputRef.current) avatarInputRef.current.value = "";
+      setSigningOut(false);
+      toast.error("No se pudo cerrar sesión");
     }
   }
 
-  async function handleBannerUpload(file: File) {
-    if (!myId) return;
+  async function uploadAvatar(file: File) {
     if (!file.type.startsWith("image/")) {
-      toast.error("Selecciona una imagen válida para el banner.");
+      toast.error("Elige una imagen");
+      return;
+    }
+    if (file.size > 5 * 1024 * 1024) {
+      toast.error("La imagen debe pesar menos de 5 MB");
+      return;
+    }
+    setUploading(true);
+    try {
+      const ext = file.name.split(".").pop() || "jpg";
+      const path = `${uid}/avatar-${Date.now()}.${ext}`;
+      const { error } = await supabase.storage
+        .from("avatars")
+        .upload(path, file, { upsert: true, contentType: file.type });
+      if (error) throw error;
+      const { data, error: e2 } = await supabase.storage
+        .from("avatars")
+        .createSignedUrl(path, 60 * 60 * 24 * 365 * 10);
+      if (e2 || !data) throw e2;
+      const { error: e3 } = await supabase
+        .from("profiles")
+        .update({ avatar_url: data.signedUrl })
+        .eq("id", uid!);
+      if (e3) throw e3;
+      toast.success("Foto actualizada");
+      qc.invalidateQueries({ queryKey: ["me"] });
+    } catch {
+      toast.error("No se pudo subir la foto");
+    } finally {
+      setUploading(false);
+      if (fileRef.current) fileRef.current.value = "";
+    }
+  }
+
+  async function uploadBanner(file: File) {
+    if (!file.type.startsWith("image/")) {
+      toast.error("Elige una imagen para el banner");
+      return;
+    }
+    if (file.size > 8 * 1024 * 1024) {
+      toast.error("La imagen debe pesar menos de 8 MB");
       return;
     }
     setUploadingBanner(true);
     try {
-      const ext = (file.name.split(".").pop() || "jpg").toLowerCase().replace(/[^a-z0-9]/g, "");
-      const path = `banners/${myId}/banner-${Date.now()}.${ext || "jpg"}`;
-      const { error: upErr } = await supabase.storage
-        .from("chat-media")
+      const ext = file.name.split(".").pop() || "jpg";
+      const path = `${uid}/banner-${Date.now()}.${ext}`;
+      const { error } = await supabase.storage
+        .from("avatars")
         .upload(path, file, { upsert: true, contentType: file.type });
-      if (upErr) throw upErr;
-
-      const { data: pub } = supabase.storage.from("chat-media").getPublicUrl(path);
-      const { error: updErr } = await supabase
+      if (error) throw error;
+      const { data, error: e2 } = await supabase.storage
+        .from("avatars")
+        .createSignedUrl(path, 60 * 60 * 24 * 365 * 10);
+      if (e2 || !data) throw e2;
+      const { error: e3 } = await supabase
         .from("profiles")
-        .update({ banner_url: pub.publicUrl })
-        .eq("id", myId);
-      if (updErr) throw updErr;
-
+        .update({ banner_url: data.signedUrl })
+        .eq("id", uid!);
+      if (e3) throw e3;
       toast.success("Banner actualizado");
       qc.invalidateQueries({ queryKey: ["me"] });
     } catch {
-      toast.error("No se pudo actualizar el banner.");
+      toast.error("No se pudo subir el banner");
     } finally {
       setUploadingBanner(false);
-      if (bannerInputRef.current) bannerInputRef.current.value = "";
+      if (bannerRef.current) bannerRef.current.value = "";
     }
   }
 
-  function applyNavPreference(next: NavStyle) {
-    setNavStyle(next);
-    localStorage.setItem(NAV_STYLE_STORAGE_KEY, next);
-    window.dispatchEvent(new CustomEvent<NavStyle>(NAV_STYLE_CHANGE_EVENT, { detail: next }));
-    toast.success("Estilo de barra actualizado");
-  }
+  if (!me) return <p className="text-muted-foreground">Cargando…</p>;
 
-  function toggleTag(tag: string) {
-    setSelectedTags((prev) =>
-      prev.includes(tag) ? prev.filter((t) => t !== tag) : [...prev, tag],
-    );
-  }
-
-  const pRecord = (profile ?? {}) as Record<string, unknown>;
-  const shownName =
-    String(pRecord.display_name ?? "").trim() || String(pRecord.username ?? "Artista");
-  const shownUsername = cleanHandle(String(pRecord.username ?? ""));
-  const shownBio = String(pRecord.bio ?? "").trim();
-  const shownAvatar = (pRecord.avatar_url as string | null | undefined) ?? null;
-  const shownBanner = (pRecord.banner_url as string | null | undefined) ?? null;
-  const shownIg = cleanHandle(String(pRecord.instagram_handle ?? ""));
-  const shownTt = cleanHandle(String(pRecord.tiktok_handle ?? ""));
-  const shownPortfolio = String(pRecord.portfolio_url ?? "").trim();
-  const activeTags = Array.isArray(pRecord.tags) ? (pRecord.tags as string[]) : [];
-  const totemsValue = Number(pRecord.totems ?? 0);
-
-  const currentSquarePosts =
+  const savedSocials = (me.profile.socials as Record<string, string> | null) ?? {};
+  const bannerUrl = (me.profile as Record<string, unknown>).banner_url as string | null | undefined;
+  const enabledTags = (allTags ?? []).filter((t) => myTagIds?.has(t.id));
+  const squareItems =
     activeTab === "posts" ? uploadedPosts : activeTab === "liked" ? likedPosts : savedPosts;
 
   return (
-    <div className="space-y-4 pb-8">
-      {/* Tarjeta principal del perfil con banner difuminado que se funde con el contenedor */}
-      <section className="relative overflow-hidden rounded-3xl border bg-card/85 shadow-sm">
-        {/* Banner tipo TikTok con difuminado inferior fundido hacia el fondo de la tarjeta */}
-        <div className="relative h-36 w-full overflow-hidden bg-gradient-to-br from-primary/35 via-secondary to-card sm:h-44">
-          {shownBanner && (
+    <div className="space-y-4">
+      {/* Tarjeta principal con banner difuminado fundido */}
+      <section className="relative overflow-hidden rounded-3xl border bg-card/70 backdrop-blur">
+        <div className="relative h-36 w-full overflow-hidden bg-gradient-to-br from-primary/35 via-secondary/70 to-card sm:h-44">
+          {bannerUrl && (
             <img
-              src={shownBanner}
+              src={bannerUrl}
               alt="Banner de perfil"
               className="h-full w-full scale-105 object-cover blur-[1.5px]"
             />
           )}
-          <div className="pointer-events-none absolute inset-0 bg-gradient-to-b from-black/15 via-card/45 to-card" />
+          <div className="pointer-events-none absolute inset-0 bg-gradient-to-b from-black/15 via-card/55 to-card" />
 
-          {/* Cambiar banner sutil */}
           <input
-            ref={bannerInputRef}
+            ref={bannerRef}
             type="file"
             accept="image/*"
             className="hidden"
-            onChange={(e) => e.target.files?.[0] && handleBannerUpload(e.target.files[0])}
+            onChange={(e) => e.target.files?.[0] && uploadBanner(e.target.files[0])}
           />
           <button
             type="button"
             disabled={uploadingBanner}
-            onClick={() => bannerInputRef.current?.click()}
+            onClick={() => bannerRef.current?.click()}
             className="absolute left-3 top-3 z-10 inline-flex items-center gap-1.5 rounded-full bg-background/75 px-3 py-1.5 text-xs font-medium text-foreground backdrop-blur transition-transform active:scale-95"
             data-no-swipe="true"
           >
@@ -404,160 +355,148 @@ function ProfilePage() {
             {uploadingBanner ? "Subiendo…" : "Banner"}
           </button>
 
-          {/* Dos botones circulares apilados: Lápiz (Editor de perfil) arriba de Tuerca (Ajustes) */}
+          {/* Dos íconos circulares apilados: Lápiz (Editor de perfil) arriba de Tuerca (Ajustes) */}
           <div className="absolute right-3 top-3 z-10 flex flex-col gap-2" data-no-swipe="true">
             <button
               type="button"
-              aria-label="Editor de perfil"
               onClick={() => setEditorOpen(true)}
-              className="grid size-10 place-items-center rounded-full bg-background/85 text-foreground shadow-md backdrop-blur transition-transform hover:bg-background active:scale-95"
+              aria-label="Editor de perfil"
+              className="grid size-10 place-items-center rounded-full border bg-background/85 text-foreground shadow-sm backdrop-blur transition-colors hover:bg-background"
             >
               <Pencil className="size-4" />
             </button>
             <button
               type="button"
-              aria-label="Ajustes de perfil"
-              onClick={() => setSettingsOpen(true)}
-              className="grid size-10 place-items-center rounded-full bg-background/85 text-foreground shadow-md backdrop-blur transition-transform hover:bg-background active:scale-95"
+              onClick={() => navigate({ to: "/ajustes" })}
+              aria-label="Ajustes de la app"
+              className="grid size-10 place-items-center rounded-full border bg-background/85 text-foreground shadow-sm backdrop-blur transition-colors hover:bg-background"
             >
               <Settings className="size-4" />
             </button>
           </div>
         </div>
 
-        {/* Contenido superior dentro del recuadro del perfil */}
-        <div className="relative z-10 -mt-10 space-y-4 px-5 pb-5">
-          {/* Foto de perfil con acceso rápido de cámara */}
+        <div className="relative z-10 -mt-10 space-y-4 px-5 pb-6">
           <div className="flex items-end justify-between gap-3">
-            <div className="relative inline-block">
-              <UserAvatar
-                url={shownAvatar}
-                name={shownName}
-                className="size-20 border-4 border-card text-xl shadow-md"
-              />
-              <input
-                ref={avatarInputRef}
-                type="file"
-                accept="image/*"
-                className="hidden"
-                onChange={(e) => e.target.files?.[0] && handleAvatarUpload(e.target.files[0])}
-              />
+            <div className="relative shrink-0">
               <button
                 type="button"
-                aria-label="Cambiar foto de perfil"
-                disabled={uploadingAvatar}
-                onClick={() => avatarInputRef.current?.click()}
-                className="absolute bottom-0 right-0 grid size-8 place-items-center rounded-full border bg-card text-foreground shadow transition-transform active:scale-95"
+                onClick={() => setPreviewOpen(true)}
+                aria-label="Ver foto de perfil en grande"
+                className="block rounded-full transition-transform active:scale-95"
               >
-                <Camera className="size-3.5" />
+                <UserAvatar
+                  url={me.profile.avatar_url}
+                  name={me.profile.username}
+                  className="size-20 border-4 border-card text-3xl shadow-md"
+                />
+              </button>
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  fileRef.current?.click();
+                }}
+                disabled={uploading}
+                aria-label="Cambiar foto de perfil"
+                className="absolute -bottom-1 -right-1 grid size-8 place-items-center rounded-full bg-dream text-primary-foreground shadow-glow"
+              >
+                <Camera className="size-4" />
               </button>
             </div>
+            <input
+              ref={fileRef}
+              type="file"
+              accept="image/*"
+              className="hidden"
+              onChange={(e) => e.target.files?.[0] && uploadAvatar(e.target.files[0])}
+            />
 
-            <span className="rounded-full bg-secondary px-3 py-1 text-xs font-semibold text-foreground">
-              {isAdmin ? "Admin" : "Miembro"}
-            </span>
+            <Badge variant="secondary">{me.isAdmin ? "Admin" : "Miembro"}</Badge>
           </div>
 
-          {/* Nombre y @usuario */}
+          {uploading && <p className="text-xs text-muted-foreground">Subiendo foto…</p>}
+
           <div>
-            <h1 className="text-xl font-bold leading-tight text-foreground">{shownName}</h1>
-            {shownUsername && (
-              <p className="text-sm text-muted-foreground">@{shownUsername}</p>
+            <h1 className="truncate text-2xl font-bold">
+              {me.profile.display_name || `@${me.profile.username}`}
+            </h1>
+            {me.profile.display_name && (
+              <p className="truncate text-sm text-muted-foreground">@{me.profile.username}</p>
             )}
           </div>
 
           {/* Contadores: Amigos, Dreamy totems (en burbuja compacta) y Reacciones */}
-          <div className="flex flex-wrap items-center gap-2.5 text-sm">
-            <div className="inline-flex items-center gap-1.5 rounded-full bg-secondary/75 px-3 py-1.5">
+          <div className="flex flex-wrap items-center gap-2 text-xs sm:text-sm">
+            <div className="inline-flex items-center gap-1.5 rounded-full border bg-secondary/65 px-3 py-1.5">
               <Users className="size-3.5 text-muted-foreground" />
               <span className="font-bold">{friendsCount}</span>
-              <span className="text-xs text-muted-foreground">Amigos</span>
+              <span className="text-muted-foreground">Amigos</span>
             </div>
 
-            <div className="inline-flex items-center gap-1.5 rounded-full bg-secondary/75 px-3 py-1.5">
-              <Coins className="size-3.5 text-amber-400" />
-              <span className="font-bold">{totemsValue}</span>
-              <span className="text-xs text-muted-foreground">Totems</span>
+            <div
+              className="inline-flex items-center gap-1.5 rounded-full border bg-secondary/65 px-3 py-1.5"
+              data-testid="totem-balance"
+            >
+              <TotemIcon className="size-4" />
+              <span className="font-bold">{me.profile.totems}</span>
+              <span className="text-muted-foreground">Totems</span>
             </div>
 
-            <div className="inline-flex items-center gap-1.5 rounded-full bg-secondary/75 px-3 py-1.5">
+            <div className="inline-flex items-center gap-1.5 rounded-full border bg-secondary/65 px-3 py-1.5">
               <Heart className="size-3.5 text-rose-400" />
               <span className="font-bold">{totalReactions}</span>
-              <span className="text-xs text-muted-foreground">Reacciones</span>
+              <span className="text-muted-foreground">Reacciones</span>
             </div>
           </div>
 
           {/* Descripción debajo de los contadores */}
-          {shownBio && (
-            <p className="whitespace-pre-line rounded-2xl bg-secondary/45 px-3.5 py-2.5 text-sm leading-relaxed text-foreground/95">
-              {shownBio}
-            </p>
+          {me.profile.bio && (
+            <p className="whitespace-pre-line text-sm text-muted-foreground">{me.profile.bio}</p>
           )}
 
-          {/* Redes sociales en su formato habitual */}
-          {(shownIg || shownTt || shownPortfolio) && (
+          {/* Redes sociales en su formato actual */}
+          {SOCIALS.some((x) => savedSocials[x.key]) && (
             <div className="flex flex-wrap gap-2">
-              {shownIg && (
+              {SOCIALS.filter((x) => savedSocials[x.key]).map((x) => (
                 <a
-                  href={`https://instagram.com/${shownIg}`}
+                  key={x.key}
+                  href={socialHref(x.key, savedSocials[x.key] ?? "")}
                   target="_blank"
                   rel="noreferrer"
-                  className="inline-flex items-center gap-1.5 rounded-full border bg-secondary/60 px-3 py-1.5 text-xs font-medium text-foreground transition-colors hover:bg-secondary"
+                  className="inline-flex items-center gap-1.5 rounded-full border bg-secondary/60 px-3 py-1 text-xs transition-colors hover:bg-secondary"
                 >
-                  <Instagram className="size-3.5" />
-                  Instagram
+                  <x.icon className="size-3.5" /> {x.label}
                 </a>
-              )}
-              {shownTt && (
-                <a
-                  href={`https://tiktok.com/@${shownTt}`}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="inline-flex items-center gap-1.5 rounded-full border bg-secondary/60 px-3 py-1.5 text-xs font-medium text-foreground transition-colors hover:bg-secondary"
-                >
-                  <span className="font-bold">TT</span>
-                  TikTok
-                </a>
-              )}
-              {shownPortfolio && (
-                <a
-                  href={shownPortfolio.startsWith("http") ? shownPortfolio : `https://${shownPortfolio}`}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="inline-flex items-center gap-1.5 rounded-full border bg-secondary/60 px-3 py-1.5 text-xs font-medium text-foreground transition-colors hover:bg-secondary"
-                >
-                  <Globe className="size-3.5" />
-                  Portafolio
-                </a>
-              )}
+              ))}
             </div>
           )}
 
-          {/* Título Tags y solo los tags ya activados */}
+          {/* Título Tags y solo los tags activados */}
           <div className="space-y-2 pt-1">
-            <h2 className="text-sm font-bold text-foreground">Tags</h2>
-            {activeTags.length > 0 ? (
+            <p className="text-sm font-medium">Tags</p>
+            {enabledTags.length > 0 ? (
               <div className="flex flex-wrap gap-2">
-                {activeTags.map((tag) => (
+                {enabledTags.map((t) => (
                   <span
-                    key={tag}
-                    className="rounded-full bg-secondary px-3 py-1 text-xs font-medium text-foreground"
+                    key={t.id}
+                    className="rounded-full border border-transparent bg-dream px-3 py-1 text-xs text-primary-foreground"
                   >
-                    {tag.startsWith("#") ? tag : `#${tag}`}
+                    #{t.name}
                   </span>
                 ))}
               </div>
             ) : (
-              <p className="text-xs text-muted-foreground">Sin tags activados aún.</p>
+              <p className="text-xs text-muted-foreground">No tienes tags activados todavía.</p>
             )}
           </div>
         </div>
       </section>
 
-      {/* Burbuja de contenido con 5 íconos: Subidas, Likes, Guardadas, Mis retos, Historial Totems */}
-      <section className="space-y-3 rounded-3xl border bg-card/85 p-4 shadow-sm">
+      {/* Burbuja de contenido con 5 íconos */}
+      <section className="space-y-4 rounded-3xl border bg-card/70 p-4 backdrop-blur sm:p-6">
         <div
-          className="grid grid-cols-5 gap-1 rounded-2xl bg-secondary/65 p-1.5"
+          className="grid grid-cols-5 gap-1 rounded-2xl bg-secondary/60 p-1.5"
           data-no-swipe="true"
         >
           <button
@@ -565,7 +504,7 @@ function ProfilePage() {
             aria-label="Publicaciones subidas"
             onClick={() => setActiveTab("posts")}
             className={cn(
-              "flex flex-col items-center justify-center rounded-xl py-2 transition-colors",
+              "flex items-center justify-center rounded-xl py-2 transition-colors",
               activeTab === "posts"
                 ? "bg-background text-primary shadow-sm"
                 : "text-muted-foreground hover:text-foreground",
@@ -576,10 +515,10 @@ function ProfilePage() {
 
           <button
             type="button"
-            aria-label="Publicaciones que me gustan"
+            aria-label="Publicaciones con me gusta"
             onClick={() => setActiveTab("liked")}
             className={cn(
-              "flex flex-col items-center justify-center rounded-xl py-2 transition-colors",
+              "flex items-center justify-center rounded-xl py-2 transition-colors",
               activeTab === "liked"
                 ? "bg-background text-primary shadow-sm"
                 : "text-muted-foreground hover:text-foreground",
@@ -593,7 +532,7 @@ function ProfilePage() {
             aria-label="Publicaciones guardadas"
             onClick={() => setActiveTab("saved")}
             className={cn(
-              "flex flex-col items-center justify-center rounded-xl py-2 transition-colors",
+              "flex items-center justify-center rounded-xl py-2 transition-colors",
               activeTab === "saved"
                 ? "bg-background text-primary shadow-sm"
                 : "text-muted-foreground hover:text-foreground",
@@ -607,7 +546,7 @@ function ProfilePage() {
             aria-label="Mis retos"
             onClick={() => setActiveTab("challenges")}
             className={cn(
-              "flex flex-col items-center justify-center rounded-xl py-2 transition-colors",
+              "flex items-center justify-center rounded-xl py-2 transition-colors",
               activeTab === "challenges"
                 ? "bg-background text-primary shadow-sm"
                 : "text-muted-foreground hover:text-foreground",
@@ -621,7 +560,7 @@ function ProfilePage() {
             aria-label="Historial de Dreamy totems"
             onClick={() => setActiveTab("totems")}
             className={cn(
-              "flex flex-col items-center justify-center rounded-xl py-2 transition-colors",
+              "flex items-center justify-center rounded-xl py-2 transition-colors",
               activeTab === "totems"
                 ? "bg-background text-primary shadow-sm"
                 : "text-muted-foreground hover:text-foreground",
@@ -631,104 +570,122 @@ function ProfilePage() {
           </button>
         </div>
 
-        {/* Primeros 3 íconos: cuadrícula cuadrada igual a Moore */}
+        {/* Primeros 3 íconos: cuadrícula cuadrada igual al Moore */}
         {(activeTab === "posts" || activeTab === "liked" || activeTab === "saved") && (
           <div>
-            {currentSquarePosts.length === 0 ? (
-              <p className="py-8 text-center text-sm text-muted-foreground">
-                {activeTab === "posts"
-                  ? "Aún no has subido publicaciones en Moore."
-                  : activeTab === "liked"
-                    ? "Aún no has dado like a publicaciones."
-                    : "Aún no tienes publicaciones guardadas."}
-              </p>
-            ) : (
+            {squareItems.length ? (
               <div className="grid grid-cols-3 gap-1.5">
-                {currentSquarePosts.map((post) => {
-                  const imgSrc = post.image_url || post.media_url;
+                {squareItems.map((item) => {
+                  const src = item.image_url || item.media_url;
                   return (
                     <div
-                      key={post.id}
+                      key={item.id}
                       className="aspect-square overflow-hidden rounded-xl bg-secondary/50"
                     >
-                      {imgSrc ? (
+                      {src ? (
                         <img
-                          src={imgSrc}
-                          alt={post.title || post.caption || "Publicación"}
+                          src={src}
+                          alt={item.title || item.caption || "Publicación"}
                           loading="lazy"
                           className="h-full w-full object-cover"
                         />
                       ) : (
                         <div className="flex h-full w-full items-center justify-center p-2 text-center text-xs text-muted-foreground">
-                          {post.title || post.caption || "Publicación"}
+                          {item.title || item.caption || "Publicación"}
                         </div>
                       )}
                     </div>
                   );
                 })}
               </div>
+            ) : (
+              <p className="py-6 text-center text-sm text-muted-foreground">
+                {activeTab === "posts"
+                  ? "Aún no has subido publicaciones."
+                  : activeTab === "liked"
+                    ? "Aún no has dado like a publicaciones."
+                    : "Aún no tienes publicaciones guardadas."}
+              </p>
             )}
           </div>
         )}
 
         {/* 4to ícono: Mis retos en lista vertical */}
         {activeTab === "challenges" && (
-          <div className="space-y-2">
-            {myChallenges.length === 0 ? (
-              <p className="py-8 text-center text-sm text-muted-foreground">
-                Aún no tienes participaciones en retos.
-              </p>
+          <div>
+            <h2 className="text-lg font-semibold">Mis retos</h2>
+            {mine?.length ? (
+              <ul className="mt-3 divide-y">
+                {mine.map((p) => (
+                  <li
+                    key={p.id}
+                    className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 py-3"
+                  >
+                    <p className="truncate text-sm">{p.activities?.title}</p>
+                    <Badge variant="secondary">{STATUS_LABEL[p.status]}</Badge>
+                  </li>
+                ))}
+              </ul>
             ) : (
-              myChallenges.map((item) => (
-                <div
-                  key={item.id}
-                  className="flex items-center justify-between gap-3 rounded-2xl bg-secondary/45 px-3.5 py-2.5 text-sm"
-                >
-                  <span className="truncate font-medium">{item.title || "Reto"}</span>
-                  <span className="shrink-0 rounded-full bg-secondary px-2.5 py-0.5 text-xs text-muted-foreground">
-                    {item.status || "Registrado"}
-                  </span>
-                </div>
-              ))
+              <p className="mt-3 text-sm text-muted-foreground">
+                Todavía no participas en ningún reto.
+              </p>
             )}
           </div>
         )}
 
-        {/* 5to ícono: Historial de Dreamy totems en lista vertical */}
+        {/* 5to ícono: Historial de totems en lista vertical */}
         {activeTab === "totems" && (
-          <div className="space-y-2">
-            {totemHistory.length === 0 ? (
-              <p className="py-8 text-center text-sm text-muted-foreground">
-                Aún no hay movimientos registrados en tu historial de totems.
-              </p>
-            ) : (
-              totemHistory.map((tx) => {
-                const amount = Number(tx.amount ?? 0);
-                return (
-                  <div
-                    key={tx.id}
-                    className="flex items-center justify-between gap-3 rounded-2xl bg-secondary/45 px-3.5 py-2.5 text-sm"
+          <div>
+            <h2 className="text-lg font-semibold">Historial de totems</h2>
+            {logs?.length ? (
+              <ul className="mt-3 divide-y">
+                {logs.map((l) => (
+                  <li
+                    key={l.id}
+                    className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 py-3"
                   >
-                    <span className="truncate text-foreground">
-                      {tx.reason || "Movimiento de Dreamy totems"}
-                    </span>
+                    <div className="min-w-0">
+                      <p className="truncate text-sm font-medium">{l.reason}</p>
+                      <p className="text-xs text-muted-foreground">
+                        {formatDate(l.created_at)}
+                      </p>
+                    </div>
                     <span
                       className={cn(
-                        "shrink-0 font-bold",
-                        amount >= 0 ? "text-emerald-400" : "text-rose-400",
+                        "font-semibold",
+                        l.amount > 0 ? "text-accent" : "text-destructive",
                       )}
                     >
-                      {amount >= 0 ? `+${amount}` : amount}
+                      {l.amount > 0 ? "+" : ""}
+                      {l.amount}
                     </span>
-                  </div>
-                );
-              })
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="mt-3 text-sm text-muted-foreground">
+                Aún no tienes movimientos.
+              </p>
             )}
           </div>
         )}
+
+        <div className="pt-2">
+          <Button
+            type="button"
+            variant="outline"
+            disabled={signingOut}
+            onClick={handleSignOut}
+            className="w-full justify-center gap-2 rounded-full"
+          >
+            <LogOut className="size-4" />
+            {signingOut ? "Cerrando sesión…" : "Cerrar sesión"}
+          </Button>
+        </div>
       </section>
 
-      {/* Vista / Modal: Editor de perfil (nombres, descripción, redes sociales y tags) */}
+      {/* Modal: Editor de perfil */}
       <Dialog open={editorOpen} onOpenChange={(o) => !o && setEditorOpen(false)}>
         <DialogContent className="max-h-[88vh] overflow-y-auto">
           <DialogHeader>
@@ -741,89 +698,84 @@ function ProfilePage() {
             className="space-y-4"
             onSubmit={(e) => {
               e.preventDefault();
-              saveProfileDetails.mutate();
+              save.mutate();
             }}
           >
             <div className="space-y-2">
-              <Label htmlFor="edit-display-name">Nombre de artista</Label>
+              <Label htmlFor="display_name">Nombre de artista</Label>
               <Input
-                id="edit-display-name"
+                id="display_name"
                 value={displayName}
                 onChange={(e) => setDisplayName(e.target.value)}
-                placeholder="Tu nombre visible"
                 maxLength={50}
+                placeholder="Ej. Alix | Ilustradora"
               />
             </div>
 
             <div className="space-y-2">
-              <Label htmlFor="edit-bio">Descripción</Label>
+              <Label htmlFor="bio">Bio</Label>
               <Textarea
-                id="edit-bio"
+                id="bio"
                 value={bio}
                 onChange={(e) => setBio(e.target.value)}
-                placeholder="Cuéntale a la comunidad sobre ti…"
-                rows={3}
-                maxLength={240}
+                maxLength={280}
+                placeholder="Cuéntanos qué te inspira…"
               />
             </div>
 
-            <div className="grid gap-3 sm:grid-cols-2">
-              <div className="space-y-2">
-                <Label htmlFor="edit-ig">Instagram</Label>
-                <Input
-                  id="edit-ig"
-                  value={instagram}
-                  onChange={(e) => setInstagram(e.target.value)}
-                  placeholder="@usuario"
-                  autoCapitalize="none"
-                />
-              </div>
-              <div className="space-y-2">
-                <Label htmlFor="edit-tt">TikTok</Label>
-                <Input
-                  id="edit-tt"
-                  value={tiktok}
-                  onChange={(e) => setTiktok(e.target.value)}
-                  placeholder="@usuario"
-                  autoCapitalize="none"
-                />
-              </div>
+            <div className="space-y-3">
+              <p className="text-sm font-medium">Redes sociales</p>
+              {SOCIALS.map((x) => (
+                <div
+                  key={x.key}
+                  className="grid grid-cols-[auto_minmax(0,1fr)] items-center gap-2"
+                >
+                  <Label
+                    htmlFor={`s-${x.key}`}
+                    className="flex w-28 items-center gap-1.5 text-xs text-muted-foreground"
+                  >
+                    <x.icon className="size-4 shrink-0" /> {x.label}
+                  </Label>
+                  <Input
+                    id={`s-${x.key}`}
+                    value={socials[x.key] ?? ""}
+                    onChange={(e) => setSocials({ ...socials, [x.key]: e.target.value })}
+                    placeholder={x.placeholder}
+                    maxLength={200}
+                  />
+                </div>
+              ))}
             </div>
 
-            <div className="space-y-2">
-              <Label htmlFor="edit-portfolio">Portafolio o enlace</Label>
-              <Input
-                id="edit-portfolio"
-                value={portfolio}
-                onChange={(e) => setPortfolio(e.target.value)}
-                placeholder="https://..."
-              />
-            </div>
-
-            <div className="space-y-2">
-              <Label>Mis tags</Label>
-              <div className="flex flex-wrap gap-2">
-                {ARTIST_TAGS.map((tag) => {
-                  const active = selectedTags.includes(tag);
-                  return (
-                    <button
-                      key={tag}
-                      type="button"
-                      onClick={() => toggleTag(tag)}
-                      className={cn(
-                        "inline-flex items-center gap-1 rounded-full border px-3 py-1 text-xs font-medium transition-colors",
-                        active
-                          ? "border-primary bg-primary/20 text-primary"
-                          : "bg-secondary/60 text-muted-foreground hover:text-foreground",
-                      )}
-                    >
-                      {active ? <Check className="size-3" /> : <Plus className="size-3" />}
-                      {tag}
-                    </button>
-                  );
-                })}
+            {allTags?.length ? (
+              <div className="space-y-2">
+                <p className="text-sm font-medium">Mis tags</p>
+                <p className="text-xs text-muted-foreground">Toca los que te representan.</p>
+                <div className="flex flex-wrap gap-2">
+                  {allTags.map((t) => {
+                    const on = myTagIds?.has(t.id);
+                    return (
+                      <button
+                        key={t.id}
+                        type="button"
+                        aria-pressed={on}
+                        disabled={toggleTag.isPending}
+                        onClick={() => toggleTag.mutate(t.id)}
+                        className={cn(
+                          "inline-flex items-center gap-1 rounded-full border px-3 py-1 text-xs transition-colors",
+                          on
+                            ? "border-transparent bg-dream text-primary-foreground"
+                            : "bg-secondary/50 text-muted-foreground hover:text-foreground",
+                        )}
+                      >
+                        {on ? <Check className="size-3" /> : <Plus className="size-3" />}
+                        #{t.name}
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
-            </div>
+            ) : null}
 
             <div className="flex items-center justify-end gap-2 pt-2">
               <Button
@@ -834,60 +786,88 @@ function ProfilePage() {
               >
                 <X className="mr-1 size-4" /> Cancelar
               </Button>
-              <Button
-                type="submit"
-                disabled={saveProfileDetails.isPending}
-                className="rounded-full bg-dream"
-              >
-                {saveProfileDetails.isPending ? "Guardando…" : "Guardar cambios"}
+              <Button type="submit" disabled={save.isPending} className="rounded-full bg-dream">
+                {save.isPending ? "Guardando…" : "Guardar perfil"}
               </Button>
             </div>
           </form>
         </DialogContent>
       </Dialog>
 
-      {/* Modal: Ajustes de perfil */}
-      <Dialog open={settingsOpen} onOpenChange={(o) => !o && setSettingsOpen(false)}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle className="flex items-center gap-2">
-              <Settings className="size-4" /> Ajustes de perfil
-            </DialogTitle>
-          </DialogHeader>
-
-          <div className="space-y-4">
-            <div className="space-y-2">
-              <Label>Estilo de navegación inferior</Label>
-              <div className="grid grid-cols-2 gap-2">
-                <button
-                  type="button"
-                  onClick={() => applyNavPreference("bubble")}
-                  className={cn(
-                    "rounded-2xl border px-3 py-2.5 text-sm font-medium transition-colors",
-                    navStyle === "bubble"
-                      ? "border-primary bg-primary/15 text-primary"
-                      : "bg-secondary/50 text-foreground",
-                  )}
-                >
-                  Burbuja
-                </button>
-                <button
-                  type="button"
-                  onClick={() => applyNavPreference("box")}
-                  className={cn(
-                    "rounded-2xl border px-3 py-2.5 text-sm font-medium transition-colors",
-                    navStyle === "box"
-                      ? "border-primary bg-primary/15 text-primary"
-                      : "bg-secondary/50 text-foreground",
-                  )}
-                >
-                  Barra fija
-                </button>
-              </div>
-            </div>
-          </div>
-        </DialogContent>
-      </Dialog>
+      <AvatarLightbox
+        open={previewOpen}
+        onOpenChange={setPreviewOpen}
+        url={me.profile.avatar_url}
+        name={me.profile.username}
+      />
     </div>
   );
+}
+
+function makeGlyph({ text }: { text: string }) {
+  return function G({ className }: { className?: string }) {
+    return (
+      <span className={cn("inline-grid place-items-center text-[10px] font-bold", className)}>
+        {text}
+      </span>
+    );
+  };
+}
+
+const SOCIALS = [
+  {
+    key: "instagram",
+    label: "Instagram",
+    icon: Instagram,
+    placeholder: "@usuario",
+    base: "https://instagram.com/",
+  },
+  {
+    key: "tiktok",
+    label: "TikTok",
+    icon: makeGlyph({ text: "TT" }),
+    placeholder: "@usuario",
+    base: "https://tiktok.com/@",
+  },
+  {
+    key: "x",
+    label: "X",
+    icon: makeGlyph({ text: "X" }),
+    placeholder: "@usuario",
+    base: "https://x.com/",
+  },
+  {
+    key: "artstation",
+    label: "ArtStation",
+    icon: makeGlyph({ text: "AS" }),
+    placeholder: "usuario",
+    base: "https://artstation.com/",
+  },
+  {
+    key: "behance",
+    label: "Behance",
+    icon: makeGlyph({ text: "Be" }),
+    placeholder: "usuario",
+    base: "https://behance.net/",
+  },
+  {
+    key: "web",
+    label: "Portafolio",
+    icon: Globe,
+    placeholder: "https://…",
+    base: "https://",
+  },
+];
+
+function socialHref(key: string, value: string) {
+  const v = value.trim();
+  if (/^https?:\/\//i.test(v)) return v;
+  const base = SOCIALS.find((s) => s.key === key)?.base ?? "https://";
+  return base + (key === "web" ? v : v.replace(/^@/, ""));
+}
+
+function cleanSocials(s: Record<string, string>) {
+  const out: Record<string, string> = {};
+  for (const { key } of SOCIALS) if (s[key]?.trim()) out[key] = s[key].trim();
+  return out;
 }
