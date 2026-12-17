@@ -1,5 +1,4 @@
 import { useEffect, useMemo, useState } from "react";
-import { createPortal } from "react-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Bookmark,
@@ -136,16 +135,6 @@ export function MoorePostDetailModal({
     setEditTitle(post.title ?? "");
     setEditDesc(getPostDescription(post));
     setEditBoard(getPostBoard(post));
-  }, [post]);
-
-  // Evita que la página de fondo haga scroll mientras está abierta la burbuja
-  useEffect(() => {
-    if (!post || typeof document === "undefined") return;
-    const prevOverflow = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
-    return () => {
-      document.body.style.overflow = prevOverflow;
-    };
   }, [post]);
 
   const { data: postLikesRows = [] } = useQuery({
@@ -310,192 +299,189 @@ export function MoorePostDetailModal({
     return ordered.slice(0, Math.max(10, Math.min(18, ordered.length)));
   }, [post, allPosts]);
 
-  if (!post) return null;
+  const isOwner = Boolean(post && myId && post.user_id === myId);
+  const imageUrl = post ? getPostImage(post) : "";
+  const description = post ? getPostDescription(post) : "";
+  const boardName = post ? getPostBoard(post) : "";
+  const authorName = post ? getAuthorLabel(post) : "Artista";
 
-  const isOwner = Boolean(myId && post.user_id === myId);
-  const imageUrl = getPostImage(post);
-  const description = getPostDescription(post);
-  const boardName = getPostBoard(post);
-  const authorName = getAuthorLabel(post);
-
-  const portalContent = (
+  return (
     <>
-      <div
-        className="fixed inset-0 z-[70] flex items-center justify-center bg-black/75 p-2 backdrop-blur-sm sm:p-4"
-        onClick={onClose}
-      >
-        {/* Burbuja grande tipo Tablero de Avisos (casi toda la pantalla, sin cambiar de interfaz) */}
-        <div
-          className="relative flex h-[92dvh] w-full max-w-2xl flex-col overflow-hidden rounded-3xl border bg-card/95 text-foreground shadow-2xl"
-          onClick={(e) => e.stopPropagation()}
-        >
-          <div className="flex-1 space-y-4 overflow-y-auto p-3 sm:p-5">
-            {/* Imagen principal con botón de regresar arriba-izquierda y lápiz arriba-derecha si es el autor */}
-            <div className="relative overflow-hidden rounded-2xl border bg-secondary/40">
-              {imageUrl ? (
-                <img
-                  src={imageUrl}
-                  alt={post.title || description || "Publicación de Moore"}
-                  className="max-h-[60dvh] w-full bg-black/30 object-contain"
-                />
-              ) : (
-                <div className="flex min-h-56 items-center justify-center p-6 text-sm text-muted-foreground">
-                  Publicación sin imagen
-                </div>
-              )}
+      <Dialog open={Boolean(post)} onOpenChange={(open) => !open && onClose()}>
+        <DialogContent className="flex h-[92dvh] w-[95vw] max-w-2xl flex-col overflow-hidden rounded-3xl border bg-card/95 p-0 text-foreground shadow-2xl backdrop-blur">
+          <DialogTitle className="sr-only">
+            {post?.title || "Detalle de publicación"}
+          </DialogTitle>
 
-              {/* Regresar (arriba izquierda, dentro de la imagen) */}
-              <button
-                type="button"
-                aria-label="Regresar"
-                onClick={onClose}
-                className="absolute left-3 top-3 z-10 grid size-10 place-items-center rounded-full bg-background/85 text-foreground shadow-md backdrop-blur transition-transform active:scale-95"
-              >
-                <ChevronLeft className="size-5" />
-              </button>
+          {post && (
+            <div className="flex-1 space-y-4 overflow-y-auto p-3 sm:p-5">
+              {/* Imagen principal con botón de regresar arriba-izquierda y lápiz arriba-derecha si es el autor */}
+              <div className="relative overflow-hidden rounded-2xl border bg-secondary/40">
+                {imageUrl ? (
+                  <img
+                    src={imageUrl}
+                    alt={post.title || description || "Publicación de Moore"}
+                    className="max-h-[60dvh] w-full bg-black/30 object-contain"
+                  />
+                ) : (
+                  <div className="flex min-h-56 items-center justify-center p-6 text-sm text-muted-foreground">
+                    Publicación sin imagen
+                  </div>
+                )}
 
-              {/* Lápiz de edición solo para el autor (arriba derecha, dentro de la imagen) */}
-              {isOwner && (
+                {/* Regresar (arriba izquierda, dentro de la imagen) */}
                 <button
                   type="button"
-                  aria-label="Editar publicación"
-                  onClick={() => setEditOpen(true)}
-                  className="absolute right-3 top-3 z-10 grid size-10 place-items-center rounded-full bg-background/85 text-foreground shadow-md backdrop-blur transition-transform active:scale-95"
+                  aria-label="Regresar"
+                  onClick={onClose}
+                  className="absolute left-3 top-3 z-10 grid size-10 place-items-center rounded-full bg-background/85 text-foreground shadow-md backdrop-blur transition-transform active:scale-95"
                 >
-                  <Pencil className="size-4" />
+                  <ChevronLeft className="size-5" />
                 </button>
-              )}
-            </div>
 
-            {/* Botones debajo de la imagen: Me gusta, Descargar y Guardar */}
-            <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border bg-secondary/45 px-3.5 py-2.5">
-              <div className="flex items-center gap-2">
+                {/* Lápiz de edición solo para el autor (arriba derecha, dentro de la imagen) */}
+                {isOwner && (
+                  <button
+                    type="button"
+                    aria-label="Editar publicación"
+                    onClick={() => setEditOpen(true)}
+                    className="absolute right-3 top-3 z-10 grid size-10 place-items-center rounded-full bg-background/85 text-foreground shadow-md backdrop-blur transition-transform active:scale-95"
+                  >
+                    <Pencil className="size-4" />
+                  </button>
+                )}
+              </div>
+
+              {/* Botones debajo de la imagen: Me gusta, Descargar y Guardar */}
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border bg-secondary/45 px-3.5 py-2.5">
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={toggleLike.isPending}
+                    onClick={() => toggleLike.mutate()}
+                    className={cn(
+                      "inline-flex items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-xs font-semibold transition-colors",
+                      isLiked
+                        ? "border-rose-500/40 bg-rose-500/15 text-rose-400"
+                        : "bg-background/70 text-foreground hover:bg-background",
+                    )}
+                  >
+                    <Heart className={cn("size-4", isLiked && "fill-current")} />
+                    <span>Me gusta</span>
+                    <span className="font-bold">{likesCount}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={handleDownloadImage}
+                    className="inline-flex items-center gap-1.5 rounded-full border bg-background/70 px-3.5 py-1.5 text-xs font-semibold text-foreground transition-colors hover:bg-background"
+                  >
+                    <Download className="size-4" />
+                    Descargar
+                  </button>
+                </div>
+
                 <button
                   type="button"
-                  disabled={toggleLike.isPending}
-                  onClick={() => toggleLike.mutate()}
+                  disabled={toggleSave.isPending}
+                  onClick={() => toggleSave.mutate()}
                   className={cn(
-                    "inline-flex items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-xs font-semibold transition-colors",
-                    isLiked
-                      ? "border-rose-500/40 bg-rose-500/15 text-rose-400"
-                      : "bg-background/70 text-foreground hover:bg-background",
+                    "inline-flex items-center gap-1.5 rounded-full px-4 py-1.5 text-xs font-bold transition-colors",
+                    isSaved
+                      ? "bg-primary text-primary-foreground"
+                      : "bg-dream text-primary-foreground shadow-sm",
                   )}
                 >
-                  <Heart className={cn("size-4", isLiked && "fill-current")} />
-                  <span>Me gusta</span>
-                  <span className="font-bold">{likesCount}</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={handleDownloadImage}
-                  className="inline-flex items-center gap-1.5 rounded-full border bg-background/70 px-3.5 py-1.5 text-xs font-semibold text-foreground transition-colors hover:bg-background"
-                >
-                  <Download className="size-4" />
-                  Descargar
+                  <Bookmark className={cn("size-4", isSaved && "fill-current")} />
+                  {isSaved ? "Guardado" : "Guardar"}
                 </button>
               </div>
 
-              <button
-                type="button"
-                disabled={toggleSave.isPending}
-                onClick={() => toggleSave.mutate()}
-                className={cn(
-                  "inline-flex items-center gap-1.5 rounded-full px-4 py-1.5 text-xs font-bold transition-colors",
-                  isSaved
-                    ? "bg-primary text-primary-foreground"
-                    : "bg-dream text-primary-foreground shadow-sm",
-                )}
-              >
-                <Bookmark className={cn("size-4", isSaved && "fill-current")} />
-                {isSaved ? "Guardado" : "Guardar"}
-              </button>
-            </div>
-
-            {/* Autor, título, tablero y descripción con # y @ */}
-            <div className="space-y-2.5 rounded-2xl border bg-secondary/35 p-4">
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex min-w-0 items-center gap-2.5">
-                  <UserAvatar
-                    url={post.profiles?.avatar_url}
-                    name={authorName}
-                    className="size-8 shrink-0"
-                  />
-                  <span className="truncate text-sm font-semibold">{authorName}</span>
+              {/* Autor, título, tablero y descripción con # y @ */}
+              <div className="space-y-2.5 rounded-2xl border bg-secondary/35 p-4">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex min-w-0 items-center gap-2.5">
+                    <UserAvatar
+                      url={post.profiles?.avatar_url}
+                      name={authorName}
+                      className="size-8 shrink-0"
+                    />
+                    <span className="truncate text-sm font-semibold">{authorName}</span>
+                  </div>
+                  {boardName && (
+                    <span className="shrink-0 rounded-full bg-secondary px-2.5 py-0.5 text-[11px] font-medium text-muted-foreground">
+                      {boardName}
+                    </span>
+                  )}
                 </div>
-                {boardName && (
-                  <span className="shrink-0 rounded-full bg-secondary px-2.5 py-0.5 text-[11px] font-medium text-muted-foreground">
-                    {boardName}
-                  </span>
+
+                {post.title && (
+                  <h2 className="text-lg font-bold leading-snug text-foreground">{post.title}</h2>
+                )}
+
+                {description && (
+                  <p className="text-sm leading-relaxed text-foreground/90">
+                    <RichTextWithMentions
+                      text={description}
+                      onSelectHashtag={onSelectHashtag}
+                      onSelectMention={onSelectMention}
+                    />
+                  </p>
                 )}
               </div>
 
-              {post.title && (
-                <h2 className="text-lg font-bold leading-snug text-foreground">{post.title}</h2>
-              )}
+              {/* Sugerencias relacionadas (al menos 10 si existen en el tablero/feed) */}
+              <div className="space-y-2.5 pt-1">
+                <h3 className="text-sm font-bold text-foreground">
+                  Más para explorar {boardName ? `en ${boardName}` : ""}
+                </h3>
 
-              {description && (
-                <p className="text-sm leading-relaxed text-foreground/90">
-                  <RichTextWithMentions
-                    text={description}
-                    onSelectHashtag={onSelectHashtag}
-                    onSelectMention={onSelectMention}
-                  />
-                </p>
-              )}
-            </div>
-
-            {/* Sugerencias relacionadas (al menos 10 si existen en el tablero/feed) */}
-            <div className="space-y-2.5 pt-1">
-              <h3 className="text-sm font-bold text-foreground">
-                Más para explorar {boardName ? `en ${boardName}` : ""}
-              </h3>
-
-              {relatedSuggestions.length === 0 ? (
-                <p className="py-4 text-center text-xs text-muted-foreground">
-                  No hay más publicaciones sugeridas por ahora.
-                </p>
-              ) : (
-                <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3">
-                  {relatedSuggestions.map((item) => {
-                    const thumb = getPostImage(item);
-                    return (
-                      <button
-                        key={item.id}
-                        type="button"
-                        onClick={() => onSelectPost(item)}
-                        className="group relative aspect-[3/4] overflow-hidden rounded-2xl border bg-secondary/50 text-left transition-transform active:scale-95"
-                      >
-                        {thumb ? (
-                          <img
-                            src={thumb}
-                            alt={item.title || "Sugerencia de Moore"}
-                            loading="lazy"
-                            className="h-full w-full object-cover transition-transform duration-200 group-hover:scale-105"
-                          />
-                        ) : (
-                          <div className="flex h-full w-full items-center justify-center p-3 text-center text-xs text-muted-foreground">
-                            {item.title || getPostDescription(item) || "Publicación"}
+                {relatedSuggestions.length === 0 ? (
+                  <p className="py-4 text-center text-xs text-muted-foreground">
+                    No hay más publicaciones sugeridas por ahora.
+                  </p>
+                ) : (
+                  <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3">
+                    {relatedSuggestions.map((item) => {
+                      const thumb = getPostImage(item);
+                      return (
+                        <button
+                          key={item.id}
+                          type="button"
+                          onClick={() => onSelectPost(item)}
+                          className="group relative aspect-[3/4] overflow-hidden rounded-2xl border bg-secondary/50 text-left transition-transform active:scale-95"
+                        >
+                          {thumb ? (
+                            <img
+                              src={thumb}
+                              alt={item.title || "Sugerencia de Moore"}
+                              loading="lazy"
+                              className="h-full w-full object-cover transition-transform duration-200 group-hover:scale-105"
+                            />
+                          ) : (
+                            <div className="flex h-full w-full items-center justify-center p-3 text-center text-xs text-muted-foreground">
+                              {item.title || getPostDescription(item) || "Publicación"}
+                            </div>
+                          )}
+                          <div className="pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/75 via-black/30 to-transparent p-2">
+                            <p className="truncate text-[11px] font-semibold text-white">
+                              {item.title || getAuthorLabel(item)}
+                            </p>
                           </div>
-                        )}
-                        <div className="pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/75 via-black/30 to-transparent p-2">
-                          <p className="truncate text-[11px] font-semibold text-white">
-                            {item.title || getAuthorLabel(item)}
-                          </p>
-                        </div>
-                      </button>
-                    );
-                  })}
-                </div>
-              )}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
             </div>
-          </div>
-        </div>
-      </div>
+          )}
+        </DialogContent>
+      </Dialog>
 
       {/* Modal de edición para el autor */}
       <Dialog open={editOpen} onOpenChange={(o) => !o && setEditOpen(false)}>
-        <DialogContent className="z-[80] rounded-3xl border bg-card/95 backdrop-blur">
+        <DialogContent className="rounded-3xl border bg-card/95 backdrop-blur">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2">
               <Pencil className="size-4" /> Editar publicación
@@ -560,9 +546,6 @@ export function MoorePostDetailModal({
       </Dialog>
     </>
   );
-
-  if (typeof document === "undefined") return null;
-  return createPortal(portalContent, document.body);
 }
 
 export function MooreCreatePostModal({
