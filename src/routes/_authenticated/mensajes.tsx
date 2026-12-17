@@ -1,0 +1,623 @@
+import { useState } from "react";
+import { createFileRoute, useNavigate } from "@tanstack/react-router";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  Bell,
+  MessageCirclePlus,
+  Plus,
+  Settings,
+  SlidersHorizontal,
+  Users,
+  X,
+} from "lucide-react";
+import { toast } from "sonner";
+import { supabase } from "@/integrations/supabase/client";
+import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { UserAvatar } from "@/components/dreamy/brand";
+import { useMe } from "@/lib/session";
+import { cn } from "@/lib/utils";
+
+type ConversationRow = {
+  id: string;
+  type: "notices" | "direct" | "group";
+  title?: string | null;
+  avatar_url?: string | null;
+  only_admins_can_send: boolean;
+  max_messages_keep: number;
+  created_by?: string | null;
+  updated_at: string;
+};
+
+type MemberSummary = {
+  id: string;
+  username: string;
+  display_name?: string | null;
+  avatar_url?: string | null;
+};
+
+type LastMessageSummary = {
+  id: string;
+  conversation_id: string;
+  body?: string | null;
+  image_url?: string | null;
+  is_hd_original: boolean;
+  created_at: string;
+};
+
+export const Route = createFileRoute("/_authenticated/mensajes")({
+  head: () => ({
+    meta: [
+      { title: "Mensajes — Dreamy & Artist" },
+      { name: "description", content: "Mensajes directos, grupos y avisos de la comunidad." },
+    ],
+  }),
+  component: MessagesListPage,
+});
+
+function cleanMemberName(m?: { display_name?: string | null; username?: string | null } | null) {
+  const display = m?.display_name?.trim();
+  if (display) return display.replace(/^@+/, "");
+  return (m?.username ?? "Miembro").replace(/^@+/, "");
+}
+
+function MessagesListPage() {
+  const { data: me } = useMe();
+  const qc = useQueryClient();
+  const navigate = useNavigate();
+  const isAdmin = Boolean(me?.isAdmin);
+  const myId = me?.profile.id;
+
+  const [fabOpen, setFabOpen] = useState(false);
+  const [newChatOpen, setNewChatOpen] = useState(false);
+  const [newGroupOpen, setNewGroupOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+
+  const [contactSearch, setContactSearch] = useState("");
+  const [groupTitle, setGroupTitle] = useState("");
+  const [groupOnlyAdmins, setGroupOnlyAdmins] = useState(false);
+  const [selectedGroupMemberIds, setSelectedGroupMemberIds] = useState<string[]>([]);
+  const [retentionLimit, setRetentionLimit] = useState<number>(80);
+
+  const { data: members = [] } = useQuery({
+    queryKey: ["chat-members-list"],
+    queryFn: async () => {
+      const { data, error } = await supabase
+        .from("profiles")
+        .select("id, username, display_name, avatar_url")
+        .eq("is_banned", false)
+        .order("username", { ascending: true });
+      if (error) throw error;
+      return (data ?? []) as MemberSummary[];
+    },
+  });
+
+  const { data: conversations = [], isLoading } = useQuery({
+    queryKey: ["conversations", myId],
+    enabled: Boolean(myId),
+    queryFn: async () => {
+      const { data, error } = await supabase
+        .from("conversations")
+        .select("*")
+        .order("updated_at", { ascending: false });
+      if (error) throw error;
+      return (data ?? []) as ConversationRow[];
+    },
+  });
+
+  const { data: myMemberships = [] } = useQuery({
+    queryKey: ["my-conversation-memberships", myId],
+    enabled: Boolean(myId),
+    queryFn: async () => {
+      const { data, error } = await supabase
+        .from("conversation_members")
+        .select("conversation_id, user_id")
+        .in(
+          "user_id",
+          myId ? [myId] : [],
+        );
+      if (error) throw error;
+      return data ?? [];
+    },
+  });
+
+  const { data: allMemberPairs = [] } = useQuery({
+    queryKey: ["all-direct-member-pairs"],
+    enabled: Boolean(myId),
+    queryFn: async () => {
+      const { data, error } = await supabase
+        .from("conversation_members")
+        .select("conversation_id, user_id");
+      if (error) throw error;
+      return data ?? [];
+    },
+  });
+
+  const { data: latestMessages = [] } = useQuery({
+    queryKey: ["latest-messages-preview"],
+    enabled: Boolean(myId),
+    queryFn: async () => {
+      const { data, error } = await supabase
+        .from("messages")
+        .select("id, conversation_id, body, image_url, is_hd_original, created_at")
+        .order("created_at", { ascending: false })
+        .limit(200);
+      if (error) throw error;
+      return (data ?? []) as LastMessageSummary[];
+    },
+  });
+
+  const openDirectChat = useMutation({
+    mutationFn: async (targetUserId: string) => {
+      if (!myId) throw new Error("Sesión no disponible");
+
+      // Busca si ya existe un chat directo entre ambos usuarios
+      const directConvs = conversations.filter((c) => c.type === "direct");
+      for (const conv of directConvs) {
+        const usersInConv = allMemberPairs
+          .filter((row) => row.conversation_id === conv.id)
+          .map((row) => row.user_id);
+        if (usersInConv.includes(myId) && usersInConv.includes(targetUserId)) {
+          return conv.id;
+        }
+      }
+
+      const { data: created, error: convErr } = await supabase
+        .from("conversations")
+        .insert({
+          type: "direct",
+          created_by: myId,
+          max_messages_keep: 80,
+        })
+        .select("id")
+        .single();
+      if (convErr || !created) throw convErr ?? new Error("No se pudo crear el chat");
+
+      const { error: memErr } = await supabase.from("conversation_members").insert([
+        { conversation_id: created.id, user_id: myId, role: "member" },
+        { conversation_id: created.id, user_id: targetUserId, role: "member" },
+      ]);
+      if (memErr) throw memErr;
+
+      return created.id;
+    },
+    onSuccess: (convId) => {
+      setNewChatOpen(false);
+      qc.invalidateQueries({ queryKey: ["conversations", myId] });
+      qc.invalidateQueries({ queryKey: ["all-direct-member-pairs"] });
+      navigate({ to: "/mensajes/$conversationId", params: { conversationId: convId } });
+    },
+    onError: () => toast.error("No se pudo abrir el chat directo."),
+  });
+
+  const createGroup = useMutation({
+    mutationFn: async () => {
+      if (!isAdmin || !myId) throw new Error("Solo los administradores pueden crear grupos.");
+      const cleanName = groupTitle.trim();
+      if (!cleanName) throw new Error("Escribe un nombre para el grupo.");
+
+      const { data: created, error: convErr } = await supabase
+        .from("conversations")
+        .insert({
+          type: "group",
+          title: cleanName,
+          only_admins_can_send: groupOnlyAdmins,
+          max_messages_keep: 80,
+          created_by: myId,
+        })
+        .select("id")
+        .single();
+      if (convErr || !created) throw convErr ?? new Error("No se pudo crear el grupo.");
+
+      const uniqueIds = Array.from(new Set([myId, ...selectedGroupMemberIds]));
+      const rows = uniqueIds.map((uid) => ({
+        conversation_id: created.id,
+        user_id: uid,
+        role: uid === myId ? "admin" : "member",
+      }));
+
+      const { error: memErr } = await supabase.from("conversation_members").insert(rows);
+      if (memErr) throw memErr;
+
+      return created.id;
+    },
+    onSuccess: (convId) => {
+      toast.success("Grupo creado");
+      setGroupTitle("");
+      setGroupOnlyAdmins(false);
+      setSelectedGroupMemberIds([]);
+      setNewGroupOpen(false);
+      qc.invalidateQueries({ queryKey: ["conversations", myId] });
+      navigate({ to: "/mensajes/$conversationId", params: { conversationId: convId } });
+    },
+    onError: (err: unknown) => {
+      toast.error(err instanceof Error ? err.message : "No se pudo crear el grupo.");
+    },
+  });
+
+  const saveRetentionSettings = useMutation({
+    mutationFn: async () => {
+      if (!isAdmin) throw new Error("Solo los administradores pueden cambiar estos ajustes.");
+      const safeLimit = Math.min(100, Math.max(1, Number(retentionLimit) || 80));
+
+      const { error } = await supabase
+        .from("conversations")
+        .update({ max_messages_keep: safeLimit })
+        .neq("type", "notices");
+      if (error) throw error;
+      return safeLimit;
+    },
+    onSuccess: (safeLimit) => {
+      toast.success(`Límite actualizado a ${safeLimit} mensajes (máx. 100). Avisos no se borra.`);
+      setSettingsOpen(false);
+      qc.invalidateQueries({ queryKey: ["conversations", myId] });
+    },
+    onError: (err: unknown) => {
+      toast.error(err instanceof Error ? err.message : "No se pudo guardar.");
+    },
+  });
+
+  const noticesConv = conversations.find((c) => c.type === "notices");
+  const otherConvs = conversations.filter((c) => c.type !== "notices");
+
+  function getLastMessageFor(convId: string) {
+    return latestMessages.find((m) => m.conversation_id === convId);
+  }
+
+  function getConvTitleAndAvatar(conv: ConversationRow) {
+    if (conv.type === "notices") {
+      return {
+        title: conv.title || "Avisos",
+        avatarUrl: conv.avatar_url ?? null,
+        isNotices: true,
+      };
+    }
+    if (conv.type === "group") {
+      return {
+        title: conv.title || "Grupo",
+        avatarUrl: conv.avatar_url ?? null,
+        isNotices: false,
+      };
+    }
+    const pairIds = allMemberPairs
+      .filter((p) => p.conversation_id === conv.id)
+      .map((p) => p.user_id);
+    const otherId = pairIds.find((id) => id !== myId);
+    const otherMember = members.find((m) => m.id === otherId);
+    return {
+      title: cleanMemberName(otherMember),
+      avatarUrl: otherMember?.avatar_url ?? null,
+      isNotices: false,
+    };
+  }
+
+  const filteredContacts = members.filter((m) => {
+    if (m.id === myId) return false;
+    const q = contactSearch.trim().toLowerCase();
+    if (!q) return true;
+    return (
+      cleanMemberName(m).toLowerCase().includes(q) ||
+      (m.username ?? "").toLowerCase().includes(q)
+    );
+  });
+
+  function toggleGroupMember(uid: string) {
+    setSelectedGroupMemberIds((prev) =>
+      prev.includes(uid) ? prev.filter((x) => x !== uid) : [...prev, uid],
+    );
+  }
+
+  const hasJoinedNotices = noticesConv
+    ? myMemberships.some((m) => m.conversation_id === noticesConv.id)
+    : false;
+
+  return (
+    <div className="relative min-h-[70vh] space-y-5 pb-20">
+      {/* Carrusel superior de miembros/contactos */}
+      <div className="flex items-start gap-3.5 overflow-x-auto pb-1 no-scrollbar" data-no-swipe="true">
+        {members
+          .filter((m) => m.id !== myId)
+          .slice(0, 18)
+          .map((m) => {
+            const label = cleanMemberName(m);
+            return (
+              <button
+                key={m.id}
+                type="button"
+                onClick={() => openDirectChat.mutate(m.id)}
+                className="flex w-16 shrink-0 flex-col items-center gap-1.5 text-center transition-transform active:scale-95"
+              >
+                <UserAvatar url={m.avatar_url} name={label} className="size-14 text-base" />
+                <span className="w-full truncate text-xs font-medium text-foreground">{label}</span>
+              </button>
+            );
+          })}
+      </div>
+
+      {/* Lista limpia de chats (sin recuadros divisorios, con Avisos fijado arriba) */}
+      {isLoading ? (
+        <p className="py-8 text-sm text-muted-foreground">Cargando chats…</p>
+      ) : (
+        <div className="space-y-1">
+          {noticesConv && (() => {
+            const lastMsg = getLastMessageFor(noticesConv.id);
+            return (
+              <button
+                type="button"
+                onClick={() =>
+                  navigate({
+                    to: "/mensajes/$conversationId",
+                    params: { conversationId: noticesConv.id },
+                  })
+                }
+                className="flex w-full items-center gap-3.5 rounded-2xl px-2 py-3 text-left transition-colors hover:bg-secondary/40 active:scale-[0.99]"
+              >
+                <div className="grid size-12 shrink-0 place-items-center rounded-full bg-primary/15 text-primary">
+                  <Bell className="size-5" />
+                </div>
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center gap-2">
+                    <span className="truncate font-semibold text-foreground">Avisos</span>
+                    <span className="rounded-full bg-secondary px-2 py-0.5 text-[10px] font-medium text-muted-foreground">
+                      Fijado
+                    </span>
+                  </div>
+                  <p className="truncate text-sm text-muted-foreground">
+                    {lastMsg?.body ||
+                      (lastMsg?.image_url ? "Imagen enviada" : "Avisos importantes de la comunidad")}
+                  </p>
+                </div>
+              </button>
+            );
+          })()}
+
+          {otherConvs.map((conv) => {
+            const meta = getConvTitleAndAvatar(conv);
+            const lastMsg = getLastMessageFor(conv.id);
+            const previewText = lastMsg?.image_url
+              ? lastMsg.is_hd_original
+                ? "Foto en HD (sin compresión)"
+                : "Foto"
+              : lastMsg?.body || "Sin mensajes aún";
+
+            return (
+              <button
+                key={conv.id}
+                type="button"
+                onClick={() =>
+                  navigate({
+                    to: "/mensajes/$conversationId",
+                    params: { conversationId: conv.id },
+                  })
+                }
+                className="flex w-full items-center gap-3.5 rounded-2xl px-2 py-3 text-left transition-colors hover:bg-secondary/40 active:scale-[0.99]"
+              >
+                <UserAvatar url={meta.avatarUrl} name={meta.title} className="size-12 shrink-0" />
+                <div className="min-w-0 flex-1">
+                  <p className="truncate font-semibold text-foreground">{meta.title}</p>
+                  <p className="truncate text-sm text-muted-foreground">{previewText}</p>
+                </div>
+              </button>
+            );
+          })}
+
+          {!noticesConv && otherConvs.length === 0 && (
+            <p className="py-10 text-center text-sm text-muted-foreground">
+              Aún no tienes conversaciones. Toca el botón + para iniciar una.
+            </p>
+          )}
+        </div>
+      )}
+
+      {/* Botón flotante (+) con burbujas: Nuevo chat, y solo admins: Nuevo grupo y Ajustes */}
+      <div className="fixed bottom-24 right-4 z-30 flex flex-col items-end gap-2.5 sm:bottom-8" data-no-swipe="true">
+        {fabOpen && (
+          <div className="flex flex-col items-end gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                setFabOpen(false);
+                setNewChatOpen(true);
+              }}
+              className="inline-flex items-center gap-2 rounded-full border bg-card px-4 py-2.5 text-sm font-semibold shadow-lg transition-transform active:scale-95"
+            >
+              <MessageCirclePlus className="size-4 text-primary" />
+              Nuevo chat
+            </button>
+
+            {isAdmin && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setFabOpen(false);
+                    setNewGroupOpen(true);
+                  }}
+                  className="inline-flex items-center gap-2 rounded-full border bg-card px-4 py-2.5 text-sm font-semibold shadow-lg transition-transform active:scale-95"
+                >
+                  <Users className="size-4 text-primary" />
+                  Nuevo grupo
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setFabOpen(false);
+                    const currentLimit =
+                      otherConvs[0]?.max_messages_keep ?? noticesConv?.max_messages_keep ?? 80;
+                    setRetentionLimit(Math.min(100, Math.max(1, currentLimit)));
+                    setSettingsOpen(true);
+                  }}
+                  className="inline-flex items-center gap-2 rounded-full border bg-card px-4 py-2.5 text-sm font-semibold shadow-lg transition-transform active:scale-95"
+                >
+                  <Settings className="size-4 text-primary" />
+                  Ajustes
+                </button>
+              </>
+            )}
+          </div>
+        )}
+
+        <button
+          type="button"
+          aria-label={fabOpen ? "Cerrar menú de mensajería" : "Abrir opciones de mensajería"}
+          onClick={() => setFabOpen((prev) => !prev)}
+          className={cn(
+            "grid size-14 place-items-center rounded-full bg-dream text-primary-foreground shadow-xl transition-transform active:scale-95",
+            fabOpen && "rotate-45",
+          )}
+        >
+          {fabOpen ? <X className="size-6" /> : <Plus className="size-6" />}
+        </button>
+      </div>
+
+      {/* Burbuja / Modal: Nuevo chat con contactos disponibles */}
+      <Dialog open={newChatOpen} onOpenChange={(o) => !o && setNewChatOpen(false)}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Nuevo chat</DialogTitle>
+          </DialogHeader>
+          <div className="space-y-3">
+            <Input
+              value={contactSearch}
+              onChange={(e) => setContactSearch(e.target.value)}
+              placeholder="Buscar contacto…"
+            />
+            <div className="max-h-64 space-y-1 overflow-y-auto">
+              {filteredContacts.map((m) => {
+                const label = cleanMemberName(m);
+                return (
+                  <button
+                    key={m.id}
+                    type="button"
+                    disabled={openDirectChat.isPending}
+                    onClick={() => openDirectChat.mutate(m.id)}
+                    className="flex w-full items-center gap-3 rounded-2xl px-2.5 py-2 text-left transition-colors hover:bg-secondary"
+                  >
+                    <UserAvatar url={m.avatar_url} name={label} className="size-10" />
+                    <span className="truncate text-sm font-medium">{label}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </DialogContent>
+      </Dialog>
+
+      {/* Modal solo para administradores: Nuevo grupo */}
+      <Dialog open={newGroupOpen} onOpenChange={(o) => !o && setNewGroupOpen(false)}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Nuevo grupo</DialogTitle>
+          </DialogHeader>
+          <form
+            className="space-y-4"
+            onSubmit={(e) => {
+              e.preventDefault();
+              createGroup.mutate();
+            }}
+          >
+            <div className="space-y-2">
+              <Label htmlFor="group-title">Nombre del grupo</Label>
+              <Input
+                id="group-title"
+                value={groupTitle}
+                onChange={(e) => setGroupTitle(e.target.value)}
+                placeholder="Ej. Retos del mes o Bocetos"
+                maxLength={60}
+              />
+            </div>
+
+            <label className="flex items-center justify-between gap-3 rounded-2xl border p-3 text-sm">
+              <span>Solo admins pueden enviar mensaje</span>
+              <input
+                type="checkbox"
+                checked={groupOnlyAdmins}
+                onChange={(e) => setGroupOnlyAdmins(e.target.checked)}
+                className="size-4 accent-primary"
+              />
+            </label>
+
+            <div className="space-y-2">
+              <Label>Integrantes</Label>
+              <div className="max-h-44 space-y-1 overflow-y-auto rounded-2xl border p-2">
+                {members
+                  .filter((m) => m.id !== myId)
+                  .map((m) => {
+                    const label = cleanMemberName(m);
+                    const checked = selectedGroupMemberIds.includes(m.id);
+                    return (
+                      <button
+                        key={m.id}
+                        type="button"
+                        onClick={() => toggleGroupMember(m.id)}
+                        className={cn(
+                          "flex w-full items-center justify-between rounded-xl px-2.5 py-1.5 text-left text-sm transition-colors",
+                          checked ? "bg-primary/15 font-medium text-primary" : "hover:bg-secondary",
+                        )}
+                      >
+                        <span className="truncate">{label}</span>
+                        <span className="text-xs">{checked ? "Seleccionado" : "Agregar"}</span>
+                      </button>
+                    );
+                  })}
+              </div>
+            </div>
+
+            <Button type="submit" disabled={createGroup.isPending} className="w-full rounded-full bg-dream">
+              {createGroup.isPending ? "Creando grupo…" : "Crear grupo"}
+            </Button>
+          </form>
+        </DialogContent>
+      </Dialog>
+
+      {/* Modal solo para administradores: Ajustes de retención de mensajes (80 por defecto, máx 100) */}
+      <Dialog open={settingsOpen} onOpenChange={(o) => !o && setSettingsOpen(false)}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
+              <SlidersHorizontal className="size-4" /> Ajustes de mensajería
+            </DialogTitle>
+          </DialogHeader>
+          <form
+            className="space-y-4"
+            onSubmit={(e) => {
+              e.preventDefault();
+              saveRetentionSettings.mutate();
+            }}
+          >
+            <div className="space-y-2">
+              <Label htmlFor="retention-limit">
+                Mensajes a conservar por chat (por defecto 80, máximo 100)
+              </Label>
+              <Input
+                id="retention-limit"
+                type="number"
+                min={1}
+                max={100}
+                value={retentionLimit}
+                onChange={(e) =>
+                  setRetentionLimit(Math.min(100, Math.max(1, Number(e.target.value) || 1)))
+                }
+              />
+              <p className="text-xs text-muted-foreground">
+                Aplica a chats directos y grupos. El chat de Avisos nunca borra mensajes por este límite.
+                {hasJoinedNotices ? "" : ""}
+              </p>
+            </div>
+
+            <Button
+              type="submit"
+              disabled={saveRetentionSettings.isPending}
+              className="w-full rounded-full bg-dream"
+            >
+              Guardar límite
+            </Button>
+          </form>
+        </DialogContent>
+      </Dialog>
+    </div>
+  );
+}
