@@ -697,7 +697,7 @@ function MoorePage() {
 
       {/* Cuadro de diálogo tipo Tablero de Avisos al abrir una publicación en Moore */}
       <Dialog open={Boolean(activeViewerPost)} onOpenChange={(o) => !o && setViewerPost(null)}>
-        <DialogContent className="flex h-[90dvh] w-[95vw] max-w-2xl flex-col overflow-hidden rounded-3xl border bg-card/95 p-0 text-foreground shadow-2xl backdrop-blur">
+        <DialogContent className="flex h-[90dvh] w-[95vw] max-w-2xl flex-col overflow-hidden rounded-3xl border bg-card/95 p-0 text-foreground shadow-2xl backdrop-blur [&>button]:hidden">
           <DialogTitle className="sr-only">
             {activeViewerPost?.title || "Detalle de publicación"}
           </DialogTitle>
