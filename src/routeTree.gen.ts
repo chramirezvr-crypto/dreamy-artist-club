@@ -15,8 +15,12 @@ import { Route as AuthRouteImport } from './routes/auth'
 import { Route as AuthenticatedAdminRouteImport } from './routes/_authenticated/admin'
 import { Route as AuthenticatedAjustesRouteImport } from './routes/_authenticated/ajustes'
 import { Route as AuthenticatedMiembrosRouteImport } from './routes/_authenticated/miembros'
+import { Route as AuthenticatedMooreRouteImport } from './routes/_authenticated/moore'
 import { Route as AuthenticatedPerfilRouteImport } from './routes/_authenticated/perfil'
+import { Route as AuthenticatedPrincipalRouteImport } from './routes/_authenticated/principal'
 import { Route as AuthenticatedRetosRouteImport } from './routes/_authenticated/retos'
+import { Route as AuthenticatedMensajesIndexRouteImport } from './routes/_authenticated/mensajes.index'
+import { Route as AuthenticatedMensajesConversationIdRouteImport } from './routes/_authenticated/mensajes.$conversationId'
 import { Route as AuthenticatedMiembrosUserIdRouteImport } from './routes/_authenticated/miembros_.$userId'
 
 const IndexRoute = IndexRouteImport.update({
@@ -48,9 +52,19 @@ const AuthenticatedMiembrosRoute = AuthenticatedMiembrosRouteImport.update({
   path: '/miembros',
   getParentRoute: () => AuthenticatedRouteRoute,
 } as any)
+const AuthenticatedMooreRoute = AuthenticatedMooreRouteImport.update({
+  id: '/moore',
+  path: '/moore',
+  getParentRoute: () => AuthenticatedRouteRoute,
+} as any)
 const AuthenticatedPerfilRoute = AuthenticatedPerfilRouteImport.update({
   id: '/perfil',
   path: '/perfil',
+  getParentRoute: () => AuthenticatedRouteRoute,
+} as any)
+const AuthenticatedPrincipalRoute = AuthenticatedPrincipalRouteImport.update({
+  id: '/principal',
+  path: '/principal',
   getParentRoute: () => AuthenticatedRouteRoute,
 } as any)
 const AuthenticatedRetosRoute = AuthenticatedRetosRouteImport.update({
@@ -58,6 +72,18 @@ const AuthenticatedRetosRoute = AuthenticatedRetosRouteImport.update({
   path: '/retos',
   getParentRoute: () => AuthenticatedRouteRoute,
 } as any)
+const AuthenticatedMensajesIndexRoute =
+  AuthenticatedMensajesIndexRouteImport.update({
+    id: '/mensajes/',
+    path: '/mensajes/',
+    getParentRoute: () => AuthenticatedRouteRoute,
+  } as any)
+const AuthenticatedMensajesConversationIdRoute =
+  AuthenticatedMensajesConversationIdRouteImport.update({
+    id: '/mensajes/$conversationId',
+    path: '/mensajes/$conversationId',
+    getParentRoute: () => AuthenticatedRouteRoute,
+  } as any)
 const AuthenticatedMiembrosUserIdRoute =
   AuthenticatedMiembrosUserIdRouteImport.update({
     id: '/miembros_/$userId',
@@ -71,9 +97,13 @@ export interface FileRoutesByFullPath {
   '/admin': typeof AuthenticatedAdminRoute
   '/ajustes': typeof AuthenticatedAjustesRoute
   '/miembros': typeof AuthenticatedMiembrosRoute
+  '/moore': typeof AuthenticatedMooreRoute
   '/perfil': typeof AuthenticatedPerfilRoute
+  '/principal': typeof AuthenticatedPrincipalRoute
   '/retos': typeof AuthenticatedRetosRoute
+  '/mensajes/$conversationId': typeof AuthenticatedMensajesConversationIdRoute
   '/miembros/$userId': typeof AuthenticatedMiembrosUserIdRoute
+  '/mensajes/': typeof AuthenticatedMensajesIndexRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
@@ -81,9 +111,13 @@ export interface FileRoutesByTo {
   '/admin': typeof AuthenticatedAdminRoute
   '/ajustes': typeof AuthenticatedAjustesRoute
   '/miembros': typeof AuthenticatedMiembrosRoute
+  '/moore': typeof AuthenticatedMooreRoute
   '/perfil': typeof AuthenticatedPerfilRoute
+  '/principal': typeof AuthenticatedPrincipalRoute
   '/retos': typeof AuthenticatedRetosRoute
+  '/mensajes/$conversationId': typeof AuthenticatedMensajesConversationIdRoute
   '/miembros/$userId': typeof AuthenticatedMiembrosUserIdRoute
+  '/mensajes': typeof AuthenticatedMensajesIndexRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -93,9 +127,13 @@ export interface FileRoutesById {
   '/_authenticated/admin': typeof AuthenticatedAdminRoute
   '/_authenticated/ajustes': typeof AuthenticatedAjustesRoute
   '/_authenticated/miembros': typeof AuthenticatedMiembrosRoute
+  '/_authenticated/moore': typeof AuthenticatedMooreRoute
   '/_authenticated/perfil': typeof AuthenticatedPerfilRoute
+  '/_authenticated/principal': typeof AuthenticatedPrincipalRoute
   '/_authenticated/retos': typeof AuthenticatedRetosRoute
+  '/_authenticated/mensajes/$conversationId': typeof AuthenticatedMensajesConversationIdRoute
   '/_authenticated/miembros_/$userId': typeof AuthenticatedMiembrosUserIdRoute
+  '/_authenticated/mensajes/': typeof AuthenticatedMensajesIndexRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
@@ -105,9 +143,13 @@ export interface FileRouteTypes {
     | '/admin'
     | '/ajustes'
     | '/miembros'
+    | '/moore'
     | '/perfil'
+    | '/principal'
     | '/retos'
+    | '/mensajes/$conversationId'
     | '/miembros/$userId'
+    | '/mensajes/'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
@@ -115,9 +157,13 @@ export interface FileRouteTypes {
     | '/admin'
     | '/ajustes'
     | '/miembros'
+    | '/moore'
     | '/perfil'
+    | '/principal'
     | '/retos'
+    | '/mensajes/$conversationId'
     | '/miembros/$userId'
+    | '/mensajes'
   id:
     | '__root__'
     | '/'
@@ -126,9 +172,13 @@ export interface FileRouteTypes {
     | '/_authenticated/admin'
     | '/_authenticated/ajustes'
     | '/_authenticated/miembros'
+    | '/_authenticated/moore'
     | '/_authenticated/perfil'
+    | '/_authenticated/principal'
     | '/_authenticated/retos'
+    | '/_authenticated/mensajes/$conversationId'
     | '/_authenticated/miembros_/$userId'
+    | '/_authenticated/mensajes/'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -181,6 +231,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthenticatedMiembrosRouteImport
       parentRoute: typeof AuthenticatedRouteRoute
     }
+    '/_authenticated/moore': {
+      id: '/_authenticated/moore'
+      path: '/moore'
+      fullPath: '/moore'
+      preLoaderRoute: typeof AuthenticatedMooreRouteImport
+      parentRoute: typeof AuthenticatedRouteRoute
+    }
     '/_authenticated/perfil': {
       id: '/_authenticated/perfil'
       path: '/perfil'
@@ -188,11 +245,32 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthenticatedPerfilRouteImport
       parentRoute: typeof AuthenticatedRouteRoute
     }
+    '/_authenticated/principal': {
+      id: '/_authenticated/principal'
+      path: '/principal'
+      fullPath: '/principal'
+      preLoaderRoute: typeof AuthenticatedPrincipalRouteImport
+      parentRoute: typeof AuthenticatedRouteRoute
+    }
     '/_authenticated/retos': {
       id: '/_authenticated/retos'
       path: '/retos'
       fullPath: '/retos'
       preLoaderRoute: typeof AuthenticatedRetosRouteImport
+      parentRoute: typeof AuthenticatedRouteRoute
+    }
+    '/_authenticated/mensajes/': {
+      id: '/_authenticated/mensajes/'
+      path: '/mensajes'
+      fullPath: '/mensajes/'
+      preLoaderRoute: typeof AuthenticatedMensajesIndexRouteImport
+      parentRoute: typeof AuthenticatedRouteRoute
+    }
+    '/_authenticated/mensajes/$conversationId': {
+      id: '/_authenticated/mensajes/$conversationId'
+      path: '/mensajes/$conversationId'
+      fullPath: '/mensajes/$conversationId'
+      preLoaderRoute: typeof AuthenticatedMensajesConversationIdRouteImport
       parentRoute: typeof AuthenticatedRouteRoute
     }
     '/_authenticated/miembros_/$userId': {
@@ -209,18 +287,27 @@ interface AuthenticatedRouteRouteChildren {
   AuthenticatedAdminRoute: typeof AuthenticatedAdminRoute
   AuthenticatedAjustesRoute: typeof AuthenticatedAjustesRoute
   AuthenticatedMiembrosRoute: typeof AuthenticatedMiembrosRoute
+  AuthenticatedMooreRoute: typeof AuthenticatedMooreRoute
   AuthenticatedPerfilRoute: typeof AuthenticatedPerfilRoute
+  AuthenticatedPrincipalRoute: typeof AuthenticatedPrincipalRoute
   AuthenticatedRetosRoute: typeof AuthenticatedRetosRoute
+  AuthenticatedMensajesConversationIdRoute: typeof AuthenticatedMensajesConversationIdRoute
   AuthenticatedMiembrosUserIdRoute: typeof AuthenticatedMiembrosUserIdRoute
+  AuthenticatedMensajesIndexRoute: typeof AuthenticatedMensajesIndexRoute
 }
 
 const AuthenticatedRouteRouteChildren: AuthenticatedRouteRouteChildren = {
   AuthenticatedAdminRoute: AuthenticatedAdminRoute,
   AuthenticatedAjustesRoute: AuthenticatedAjustesRoute,
   AuthenticatedMiembrosRoute: AuthenticatedMiembrosRoute,
+  AuthenticatedMooreRoute: AuthenticatedMooreRoute,
   AuthenticatedPerfilRoute: AuthenticatedPerfilRoute,
+  AuthenticatedPrincipalRoute: AuthenticatedPrincipalRoute,
   AuthenticatedRetosRoute: AuthenticatedRetosRoute,
+  AuthenticatedMensajesConversationIdRoute:
+    AuthenticatedMensajesConversationIdRoute,
   AuthenticatedMiembrosUserIdRoute: AuthenticatedMiembrosUserIdRoute,
+  AuthenticatedMensajesIndexRoute: AuthenticatedMensajesIndexRoute,
 }
 
 const AuthenticatedRouteRouteWithChildren =
