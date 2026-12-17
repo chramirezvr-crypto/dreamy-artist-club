@@ -1,6 +1,6 @@
 import { createFileRoute, Link, Outlet, redirect, useNavigate, useRouterState } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Compass, Home, LayoutGrid, Megaphone, Shield, UserRound, Users } from "lucide-react";
+import { Compass, Home, LayoutGrid, Megaphone, MessageCircle, Shield, UserRound, Users } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
 import { Button } from "@/components/ui/button";
 import { Logo, Totems } from "@/components/dreamy/brand";
@@ -34,8 +34,8 @@ const MAIN_NAV_LINKS = [
   { to: "/moore" as const, label: "Moore", icon: Compass },
   { to: "/retos" as const, label: "Retos", icon: LayoutGrid },
   { to: "/miembros" as const, label: "Miembros", icon: Users },
+  { to: "/mensajes" as const, label: "Mensajes", icon: MessageCircle },
   { to: "/perfil" as const, label: "Perfil", icon: UserRound },
-  // Futuro acceso: { to: "/mensajes" as const, label: "Mensajería", icon: MessageCircle }
 ];
 
 function Layout() {
@@ -155,7 +155,11 @@ function Layout() {
     navigate({ to: "/auth", replace: true });
   }
 
+  // Dentro de una conversación específica (/mensajes/:conversationId) evitamos cambiar de sección con swipe lateral
+  const isInsideChatRoom = /^\/mensajes\/[^/]+/.test(pathname);
+
   function getAdjacentRoute(direction: -1 | 1) {
+    if (isInsideChatRoom) return null;
     const idx = MAIN_NAV_LINKS.findIndex((item) => pathname.startsWith(item.to));
     if (idx === -1) return null;
     const nextIdx = idx + direction;
@@ -164,7 +168,7 @@ function Layout() {
   }
 
   function handleTouchStart(e: React.TouchEvent<HTMLElement>) {
-    if (avisosOpen || e.touches.length !== 1) {
+    if (avisosOpen || isInsideChatRoom || e.touches.length !== 1) {
       swipeRef.current.ignore = true;
       return;
     }
@@ -207,7 +211,6 @@ function Layout() {
     }
 
     if (swipeRef.current.axis === "x") {
-      // Solo desplaza si hay una sección adyacente disponible
       const dir: -1 | 1 = dx < 0 ? 1 : -1;
       const targetRoute = getAdjacentRoute(dir);
       if (!targetRoute) {
@@ -231,7 +234,6 @@ function Layout() {
     setDragX(0);
 
     if (Math.abs(dx) >= 85) {
-      // Deslizar a la izquierda (-dx) -> siguiente pestaña (1); a la derecha (+dx) -> anterior (-1)
       const dir: -1 | 1 = dx < 0 ? 1 : -1;
       const targetRoute = getAdjacentRoute(dir);
       if (targetRoute) {
@@ -317,7 +319,7 @@ function Layout() {
               <Link
                 key={l.to}
                 to={l.to}
-                className="rounded-full px-4 py-2 text-sm text-muted-foreground transition-colors hover:text-foreground"
+                className="rounded-full px-3.5 py-2 text-sm text-muted-foreground transition-colors hover:text-foreground"
                 activeProps={{ className: "bg-secondary text-foreground" }}
               >
                 {l.label}
@@ -377,16 +379,16 @@ function Layout() {
       {isBubble ? (
         <nav
           aria-label="Navegación inferior"
-          className="fixed inset-x-4 bottom-4 z-20 mx-auto flex max-w-md items-center justify-around rounded-full border bg-background/85 px-2 py-1.5 shadow-xl backdrop-blur-md sm:hidden"
+          className="fixed inset-x-3 bottom-4 z-20 mx-auto flex max-w-lg items-center justify-around rounded-full border bg-background/85 px-1.5 py-1.5 shadow-xl backdrop-blur-md sm:hidden"
         >
           {MAIN_NAV_LINKS.map((l) => (
             <Link
               key={l.to}
               to={l.to}
-              className="flex flex-1 flex-col items-center gap-0.5 rounded-full px-2 py-1.5 text-[11px] text-muted-foreground transition-colors"
+              className="flex flex-1 flex-col items-center gap-0.5 rounded-full px-1.5 py-1.5 text-[10px] text-muted-foreground transition-colors"
               activeProps={{ className: "bg-secondary font-medium text-primary" }}
             >
-              <l.icon className="size-5" />
+              <l.icon className="size-4" />
               <span className="truncate">{l.label}</span>
             </Link>
           ))}
@@ -400,10 +402,10 @@ function Layout() {
             <Link
               key={l.to}
               to={l.to}
-              className="flex flex-col items-center gap-0.5 px-2 py-1 text-[11px] text-muted-foreground"
+              className="flex flex-col items-center gap-0.5 px-1.5 py-1 text-[10px] text-muted-foreground"
               activeProps={{ className: "text-primary" }}
             >
-              <l.icon className="size-5" />
+              <l.icon className="size-4" />
               <span className="truncate">{l.label}</span>
             </Link>
           ))}
