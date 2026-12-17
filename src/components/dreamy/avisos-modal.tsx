@@ -14,7 +14,8 @@ import {
   X,
 } from "lucide-react";
 import { toast } from "sonner";
-import { supabase } from "@/lib/db";
+import { supabase } from "@/integrations/supabase/client";
+import { sendAnnouncementPushFn, sendPushToUserFn } from "@/lib/push.server";
 import { useMe } from "@/lib/session";
 import { formatDate } from "@/lib/dreamy";
 import { Button } from "@/components/ui/button";
@@ -41,48 +42,26 @@ type UnifiedNotification = {
   created_at: string;
 };
 
-type PushDispatchPayload =
-  | {
-      broadcast: true;
-      title: string;
-      body: string;
-      url?: string;
-    }
-  | {
-      userId: string;
-      broadcast?: false;
-      title: string;
-      body: string;
-      url?: string;
-    };
-
-async function dispatchPushNotification(payload: PushDispatchPayload): Promise<void> {
-  try {
-    const { error } = await supabase.functions.invoke("send-push", {
-      body: payload,
-    });
-    if (error) {
-      console.warn("No se pudo despachar la notificación push:", error.message);
-    }
-  } catch (err) {
-    console.warn("Error al invocar send-push:", err);
-  }
-}
-
 export async function notifyFriendRequestPush(params: {
   recipientUserId: string;
   senderName: string;
   accepted?: boolean;
 }): Promise<void> {
   const { recipientUserId, senderName, accepted = false } = params;
-  await dispatchPushNotification({
-    userId: recipientUserId,
-    title: accepted ? "Amistad confirmada" : "Nueva solicitud de amistad",
-    body: accepted
-      ? `${senderName} aceptó tu solicitud de amistad.`
-      : `${senderName} te envió una solicitud de amistad.`,
-    url: "/miembros",
-  });
+  try {
+    await sendPushToUserFn({
+      data: {
+        userId: recipientUserId,
+        title: accepted ? "Amistad confirmada" : "Nueva solicitud de amistad",
+        body: accepted
+          ? `${senderName} aceptó tu solicitud de amistad.`
+          : `${senderName} te envió una solicitud de amistad.`,
+        url: "/miembros",
+      },
+    });
+  } catch (err) {
+    console.warn("No se pudo enviar push de amistad:", err);
+  }
 }
 
 export function AvisosModal({
@@ -342,11 +321,14 @@ export function AvisosModal({
       qc.invalidateQueries({ queryKey: ["announcements-modal"] });
       qc.invalidateQueries({ queryKey: ["latest-announcement-date"] });
 
-      void dispatchPushNotification({
-        broadcast: true,
-        title: `Nuevo aviso: ${cleanTitle}`,
-        body: cleanContent,
-        url: "/principal",
+      void sendAnnouncementPushFn({
+        data: {
+          title: cleanTitle,
+          content: cleanContent,
+          url: "/principal",
+        },
+      }).catch((err) => {
+        console.warn("No se pudo enviar push de aviso:", err);
       });
     },
     onError: (err: unknown) => {
@@ -394,13 +376,17 @@ export function AvisosModal({
       qc.invalidateQueries({ queryKey: ["pending-membership-requests"] });
       qc.invalidateQueries({ queryKey: ["pending-count"] });
 
-      void dispatchPushNotification({
-        userId: vars.userId,
-        title: approved ? "¡Solicitud aprobada!" : "Actualización de solicitud",
-        body: approved
-          ? "Tu solicitud de ingreso a la comunidad fue aprobada."
-          : "Tu solicitud de ingreso no fue aprobada.",
-        url: approved ? "/principal" : "/auth",
+      void sendPushToUserFn({
+        data: {
+          userId: vars.userId,
+          title: approved ? "¡Solicitud aprobada!" : "Actualización de solicitud",
+          body: approved
+            ? "Tu solicitud de ingreso a la comunidad fue aprobada."
+            : "Tu solicitud de ingreso no fue aprobada.",
+          url: approved ? "/principal" : "/auth",
+        },
+      }).catch((err) => {
+        console.warn("No se pudo enviar push de membresía:", err);
       });
     },
   });
