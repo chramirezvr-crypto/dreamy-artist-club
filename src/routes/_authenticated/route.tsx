@@ -155,7 +155,7 @@ function Layout() {
     navigate({ to: "/auth", replace: true });
   }
 
-  // Dentro de una conversación específica (/mensajes/:conversationId) evitamos cambiar de sección con swipe lateral
+  // Dentro de una conversación específica (/mensajes/:conversationId) se oculta el layout global y se desactiva el swipe lateral
   const isInsideChatRoom = /^\/mensajes\/[^/]+/.test(pathname);
 
   function getAdjacentRoute(direction: -1 | 1) {
@@ -289,6 +289,20 @@ function Layout() {
   // 4. Bloqueo por falta de Instagram
   if (me && !me.profile.instagram_handle) {
     return <InstagramRequired userId={me.profile.id} onSignOut={signOut} />;
+  }
+
+  // Vista dedicada sin barra superior ni barra inferior cuando se abre un chat individual/grupal/avisos
+  if (isInsideChatRoom) {
+    return (
+      <div className="min-h-dvh bg-background text-foreground">
+        <Outlet />
+        <AvisosModal
+          open={avisosOpen}
+          onOpenChange={setAvisosOpen}
+          isAdmin={me?.isAdmin}
+        />
+      </div>
+    );
   }
 
   const showNotificationDot = hasUnreadAvisos || (Boolean(me?.isAdmin) && pendingCount > 0);
