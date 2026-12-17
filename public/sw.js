@@ -3,22 +3,28 @@
 self.addEventListener("push", (event) => {
   if (!event.data) return;
 
-  try {
-    const data = event.data.json();
-    const title = data.title || "Dreamy & Artist";
-    const options = {
-      body: data.body || "Tienes una nueva notificación.",
-      icon: "/favicon.ico", // O el icono de tu app
-      badge: "/favicon.ico",
-      data: {
-        url: data.url || "/retos",
-      },
-    };
+  let data = {
+    title: "Dreamy & Artist",
+    body: "Tienes una nueva notificación.",
+    url: "/retos",
+  };
 
-    event.waitUntil(self.registration.showNotification(title, options));
-  } catch (err) {
-    console.error("Error al procesar notificación push:", err);
+  try {
+    data = { ...data, ...event.data.json() };
+  } catch {
+    data.body = event.data.text() || data.body;
   }
+
+  const options = {
+    body: data.body,
+    icon: "/favicon.ico",
+    badge: "/favicon.ico",
+    data: {
+      url: data.url || "/retos",
+    },
+  };
+
+  event.waitUntil(self.registration.showNotification(data.title, options));
 });
 
 // Al hacer clic en la notificación en la barra del celular
