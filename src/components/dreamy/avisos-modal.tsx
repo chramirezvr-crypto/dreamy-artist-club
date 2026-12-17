@@ -1,129 +1,305 @@
-import { useState } from "react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Megaphone, Trash2, CheckCircle2, XCircle, ExternalLink, Plus } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  Bell,
+  Check,
+  Coins,
+  Heart,
+  Megaphone,
+  Plus,
+  Trash2,
+  Trophy,
+  UserPlus,
+  X,
+} from "lucide-react";
+import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
+import { useMe } from "@/lib/session";
+import { formatDate } from "@/lib/dreamy";
 import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
-import { toast } from "sonner";
-import { sendAnnouncementPushFn } from "@/lib/push-server";
+import { cn } from "@/lib/utils";
 
-interface Props {
+type AvisosTab = "general" | "notifications" | "requests";
+
+type AnnouncementRow = {
+  id: string;
+  title: string;
+  body: string;
+  created_at: string;
+};
+
+type UnifiedNotification = {
+  id: string;
+  kind: "like" | "challenge" | "totem" | "friend";
+  title: string;
+  detail: string;
+  created_at: string;
+};
+
+export function AvisosModal({
+  open,
+  onOpenChange,
+  isAdmin,
+}: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   isAdmin?: boolean;
-}
+}) {
+  const { data: me } = useMe();
+  const qc = useQueryClient();
+  const myId = me?.profile.id;
 
-export function AvisosModal({ open, onOpenChange, isAdmin }: Props) {
-  const queryClient = useQueryClient();
-  const [showForm, setShowForm] = useState(false);
+  const [tab, setTab] = useState<AvisosTab>("general");
+  const [creating, setCreating] = useState(false);
   const [title, setTitle] = useState("");
-  const [content, setContent] = useState("");
-  const [busy, setBusy] = useState(false);
+  const [body, setBody] = useState("");
 
-  // Consulta de avisos generales
-  const { data: avisos = [] } = useQuery({
-    queryKey: ["announcements"],
+  useEffect(() => {
+    if (!open || !myId) return;
+    localStorage.setItem("dreamy_last_seen_aviso", Date.now().toString());
+    supabase
+      .from("notifications")
+      .update({ read_at: new Date().toISOString() })
+      .eq("user_id", myId)
+      .is("read_at", null)
+      .then(() => {
+        qc.invalidateQueries({ queryKey: ["unread-notifications-count", myId] });
+      });
+  }, [open, myId, qc]);
+
+  const { data: announcements = [] } = useQuery({
+    queryKey: ["announcements-modal"],
+    enabled: open,
     queryFn: async () => {
       const { data, error } = await supabase
         .from("announcements")
         .select("*")
         .order("created_at", { ascending: false });
-      if (error) throw error;
-      return data || [];
+      if (error) return [] as AnnouncementRow[];
+      return (data ?? []) as AnnouncementRow[];
     },
-    enabled: open,
   });
 
-  // Consulta de solicitudes pendientes (solo administradores)
-  const { data: solicitudes = [] } = useQuery({
-    queryKey: ["pending-members"],
+  const { data: dbNotifications = [] } = useQuery({
+    queryKey: ["user-notifications", myId],
+    enabled: open && Boolean(myId),
+    queryFn: async () => {
+      const { data, error } = await supabase
+        .from("notifications")
+        .select("id, type, title, body, created_at")
+        .eq("user_id", myId!)
+        .order("created_at", { ascending: false })
+        .limit(40);
+      if (error) return [];
+      return data ?? [];
+    },
+  });
+
+  const { data: totemLogs = [] } = useQuery({
+    queryKey: ["notif-totem-logs", myId],
+    enabled: open && Boolean(myId),
+    queryFn: async () => {
+      const { data, error } = await supabase
+        .from("totem_logs")
+        .select("id, amount, reason, created_at")
+        .eq("user_id", myId!)
+        .order("created_at", { ascending: false })
+        .limit(30);
+      if (error) return [];
+      return data ?? [];
+    },
+  });
+
+  const { data: deliveredParticipations = [] } = useQuery({
+    queryKey: ["notif-participations", myId],
+    enabled: open && Boolean(myId),
+    queryFn: async () => {
+      const { data, error } = await supabase
+        .from("participations")
+        .select("id, status, created_at, activities(title)")
+        .eq("user_id", myId!)
+        .order("created_at", { ascending: false })
+        .limit(30);
+      if (error) return [];
+      return data ?? [];
+    },
+  });
+
+  const { data: friendRequests = [] } = useQuery({
+    queryKey: ["notif-friend-requests", myId],
+    enabled: open && Boolean(myId),
+    queryFn: async () => {
+      const { data, error } = await supabase
+        .from("friendships")
+        .select("id, user_id, friend_id, status, created_at, profiles!friendships_user_id_fkey(username, display_name)")
+        .or(`user_id.eq.${myId},friend_id.eq.${myId}`)
+        .order("created_at", { ascending: false })
+        .limit(30);
+      if (error) return [];
+      return data ?? [];
+    },
+  });
+
+  const { data: pendingMembers = [] } = useQuery({
+    queryKey: ["pending-membership-requests"],
+    enabled: open && Boolean(isAdmin),
     queryFn: async () => {
       const { data, error } = await supabase
         .from("profiles")
         .select("id, username, display_name, instagram_handle, created_at")
         .eq("membership_status", "pending")
         .order("created_at", { ascending: false });
-      if (error) throw error;
-      return data || [];
+      if (error) return [];
+      return data ?? [];
     },
-    enabled: open && isAdmin,
   });
 
-  async function handleCreateAviso(e: React.FormEvent) {
-    e.preventDefault();
-    const cleanTitle = title.trim();
-    const cleanContent = content.trim();
-    if (!cleanTitle || !cleanContent) return;
+  const unifiedNotifications = useMemo<UnifiedNotification[]>(() => {
+    const items: UnifiedNotification[] = [];
 
-    setBusy(true);
-    const { error } = await supabase.from("announcements").insert({
-      title: cleanTitle,
-      content: cleanContent,
-    });
-
-    if (error) {
-      setBusy(false);
-      toast.error("No se pudo publicar el aviso");
-      return;
-    }
-
-    toast.success("Aviso publicado");
-    setTitle("");
-    setContent("");
-    setShowForm(false);
-    queryClient.invalidateQueries({ queryKey: ["announcements"] });
-
-    // Esperar a que se dispare la server function de notificación push
-    try {
-      await sendAnnouncementPushFn({
-        data: { title: cleanTitle, content: cleanContent },
+    for (const n of dbNotifications as Array<Record<string, unknown>>) {
+      const nType = String(n.type ?? "");
+      const kind: UnifiedNotification["kind"] =
+        nType === "like"
+          ? "like"
+          : nType === "challenge_submitted"
+            ? "challenge"
+            : nType === "totem"
+              ? "totem"
+              : "friend";
+      items.push({
+        id: `db-${String(n.id)}`,
+        kind,
+        title: String(n.title ?? "Notificación"),
+        detail: String(n.body ?? ""),
+        created_at: String(n.created_at ?? ""),
       });
-    } catch (err) {
-      console.error("Error push:", err);
-    } finally {
-      setBusy(false);
     }
-  }
 
-  async function handleDeleteAviso(id: string) {
-    if (!confirm("¿Deseas eliminar este aviso?")) return;
-    const { error } = await supabase.from("announcements").delete().eq("id", id);
-    if (error) {
-      toast.error("Error al eliminar");
-      return;
+    for (const t of totemLogs as Array<Record<string, unknown>>) {
+      const amount = Number(t.amount ?? 0);
+      const reason = String(t.reason ?? "Movimiento de totems");
+      items.push({
+        id: `totem-${String(t.id)}`,
+        kind: "totem",
+        title: `${amount >= 0 ? "+" : ""}${amount} Dreamy totems`,
+        detail: `Razón: ${reason}`,
+        created_at: String(t.created_at ?? ""),
+      });
     }
-    toast.success("Aviso eliminado");
-    queryClient.invalidateQueries({ queryKey: ["announcements"] });
-  }
 
-  async function handleApprove(userId: string) {
-    const { error } = await (supabase.rpc as any)("admin_approve_member", { _user_id: userId });
-    if (error) {
-      toast.error("Error al aprobar miembro");
-      return;
+    for (const p of deliveredParticipations as Array<Record<string, unknown>>) {
+      const status = String(p.status ?? "");
+      if (
+        status === "submitted" ||
+        status === "delivered" ||
+        status === "approved" ||
+        status === "completed"
+      ) {
+        const act = p.activities as { title?: string | null } | { title?: string | null }[] | null;
+        const actTitle = Array.isArray(act) ? act[0]?.title : act?.title;
+        items.push({
+          id: `part-${String(p.id)}`,
+          kind: "challenge",
+          title: `Actividad marcada como entregada: ${actTitle || "Reto"}`,
+          detail: `Estado actual: ${status}`,
+          created_at: String(p.created_at ?? ""),
+        });
+      }
     }
-    toast.success("Miembro aceptado en la comunidad");
-    queryClient.invalidateQueries({ queryKey: ["pending-members"] });
-    queryClient.invalidateQueries({ queryKey: ["miembros"] });
-  }
 
-  async function handleReject(userId: string) {
-    if (!confirm("¿Rechazar solicitud de acceso de este usuario?")) return;
-    const { error } = await (supabase.rpc as any)("admin_reject_member", { _user_id: userId });
-    if (error) {
-      toast.error("Error al rechazar solicitud");
-      return;
+    for (const f of friendRequests as Array<Record<string, unknown>>) {
+      const sender = f.profiles as { username?: string | null; display_name?: string | null } | null;
+      const actorName =
+        sender?.display_name?.trim() ||
+        (sender?.username ? `@${sender.username}` : "Un miembro");
+      const status = String(f.status ?? "pending");
+      const isIncoming = String(f.friend_id ?? "") === myId;
+
+      if (status === "pending" && isIncoming) {
+        items.push({
+          id: `fr-in-${String(f.id)}`,
+          kind: "friend",
+          title: `${actorName} te envió una solicitud de amistad`,
+          detail: "Revisa la sección de Solicitudes en Miembros para responder.",
+          created_at: String(f.created_at ?? ""),
+        });
+      } else if (status === "accepted") {
+        items.push({
+          id: `fr-ok-${String(f.id)}`,
+          kind: "friend",
+          title: `Amistad confirmada con ${actorName}`,
+          detail: "Ya forman parte de la lista de amigos.",
+          created_at: String(f.created_at ?? ""),
+        });
+      }
     }
-    toast.info("Solicitud rechazada");
-    queryClient.invalidateQueries({ queryKey: ["pending-members"] });
-  }
+
+    return items.sort(
+      (a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime(),
+    );
+  }, [dbNotifications, totemLogs, deliveredParticipations, friendRequests, myId]);
+
+  const createAnnouncement = useMutation({
+    mutationFn: async () => {
+      if (!isAdmin || !myId) return;
+      if (!title.trim() || !body.trim()) {
+        throw new Error("Completa el título y el contenido del aviso.");
+      }
+      const { error } = await supabase.from("announcements").insert({
+        title: title.trim(),
+        body: body.trim(),
+        created_by: myId,
+      });
+      if (error) throw error;
+    },
+    onSuccess: () => {
+      toast.success("Aviso publicado");
+      setTitle("");
+      setBody("");
+      setCreating(false);
+      qc.invalidateQueries({ queryKey: ["announcements-modal"] });
+      qc.invalidateQueries({ queryKey: ["latest-announcement-date"] });
+    },
+    onError: (err: unknown) => {
+      toast.error(err instanceof Error ? err.message : "No se pudo publicar el aviso.");
+    },
+  });
+
+  const deleteAnnouncement = useMutation({
+    mutationFn: async (id: string) => {
+      if (!isAdmin) return;
+      const { error } = await supabase.from("announcements").delete().eq("id", id);
+      if (error) throw error;
+    },
+    onSuccess: () => {
+      toast.success("Aviso eliminado");
+      qc.invalidateQueries({ queryKey: ["announcements-modal"] });
+    },
+  });
+
+  const reviewMembership = useMutation({
+    mutationFn: async ({ userId, nextStatus }: { userId: string; nextStatus: "approved" | "rejected" }) => {
+      if (!isAdmin) return;
+      const { error } = await supabase
+        .from("profiles")
+        .update({ membership_status: nextStatus })
+        .eq("id", userId);
+      if (error) throw error;
+    },
+    onSuccess: (_, vars) => {
+      toast.success(vars.nextStatus === "approved" ? "Solicitud aprobada" : "Solicitud rechazada");
+      qc.invalidateQueries({ queryKey: ["pending-membership-requests"] });
+      qc.invalidateQueries({ queryKey: ["pending-count"] });
+    },
+  });
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-lg rounded-3xl p-6">
+      <DialogContent className="max-h-[86vh] max-w-lg overflow-y-auto rounded-3xl border bg-card/95 p-5 backdrop-blur">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2 text-xl font-bold">
             <Megaphone className="size-5 text-primary" />
@@ -131,145 +307,250 @@ export function AvisosModal({ open, onOpenChange, isAdmin }: Props) {
           </DialogTitle>
         </DialogHeader>
 
-        <Tabs defaultValue="avisos" className="w-full">
-          <TabsList className={`grid w-full ${isAdmin ? "grid-cols-2" : "grid-cols-1"} rounded-full`}>
-            <TabsTrigger value="avisos" className="rounded-full">Avisos Generales</TabsTrigger>
-            {isAdmin && (
-              <TabsTrigger value="solicitudes" className="relative rounded-full">
-                Solicitudes
-                {solicitudes.length > 0 && (
-                  <span className="ml-2 inline-flex size-5 items-center justify-center rounded-full bg-destructive text-[10px] font-bold text-destructive-foreground">
-                    {solicitudes.length}
-                  </span>
-                )}
-              </TabsTrigger>
+        {/* Pestañas: Avisos Generales, Notificaciones y (si es admin) Solicitudes */}
+        <div
+          className={cn(
+            "grid gap-1.5 rounded-2xl bg-secondary/65 p-1",
+            isAdmin ? "grid-cols-3" : "grid-cols-2",
+          )}
+        >
+          <button
+            type="button"
+            onClick={() => setTab("general")}
+            className={cn(
+              "rounded-xl px-2.5 py-2 text-xs font-semibold transition-colors",
+              tab === "general"
+                ? "bg-background text-foreground shadow-sm"
+                : "text-muted-foreground hover:text-foreground",
             )}
-          </TabsList>
+          >
+            Avisos Generales
+          </button>
 
-          {/* Sección 1: Avisos Generales */}
-          <TabsContent value="avisos" className="mt-4 space-y-4">
+          <button
+            type="button"
+            onClick={() => setTab("notifications")}
+            className={cn(
+              "rounded-xl px-2.5 py-2 text-xs font-semibold transition-colors",
+              tab === "notifications"
+                ? "bg-background text-foreground shadow-sm"
+                : "text-muted-foreground hover:text-foreground",
+            )}
+          >
+            Notificaciones
+          </button>
+
+          {isAdmin && (
+            <button
+              type="button"
+              onClick={() => setTab("requests")}
+              className={cn(
+                "rounded-xl px-2.5 py-2 text-xs font-semibold transition-colors",
+                tab === "requests"
+                  ? "bg-background text-foreground shadow-sm"
+                  : "text-muted-foreground hover:text-foreground",
+              )}
+            >
+              Solicitudes
+            </button>
+          )}
+        </div>
+
+        {/* Pestaña 1: Avisos Generales */}
+        {tab === "general" && (
+          <div className="space-y-4">
             {isAdmin && (
               <div className="flex justify-end">
                 <Button
+                  type="button"
+                  variant="outline"
                   size="sm"
-                  variant={showForm ? "ghost" : "outline"}
-                  onClick={() => setShowForm(!showForm)}
-                  className="rounded-full gap-1.5"
+                  onClick={() => setCreating((v) => !v)}
+                  className="rounded-full"
                 >
-                  <Plus className="size-4" />
-                  {showForm ? "Cancelar" : "Nuevo Aviso"}
+                  <Plus className="mr-1.5 size-4" />
+                  Nuevo Aviso
                 </Button>
               </div>
             )}
 
-            {showForm && (
-              <form onSubmit={handleCreateAviso} className="space-y-3 rounded-2xl border p-4 bg-card/60">
+            {isAdmin && creating && (
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  createAnnouncement.mutate();
+                }}
+                className="space-y-3 rounded-2xl border bg-secondary/40 p-3.5"
+              >
                 <Input
-                  placeholder="Título del aviso..."
                   value={title}
                   onChange={(e) => setTitle(e.target.value)}
-                  required
+                  placeholder="Título del aviso"
+                  maxLength={90}
                 />
                 <Textarea
-                  placeholder="Escribe el mensaje para la comunidad..."
-                  value={content}
-                  onChange={(e) => setContent(e.target.value)}
-                  rows={3}
-                  required
+                  value={body}
+                  onChange={(e) => setBody(e.target.value)}
+                  placeholder="Escribe el comunicado para la comunidad…"
+                  rows={4}
                 />
-                <Button type="submit" disabled={busy} className="w-full rounded-full">
-                  {busy ? "Publicando…" : "Publicar"}
-                </Button>
+                <div className="flex justify-end gap-2">
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => setCreating(false)}
+                    className="rounded-full"
+                  >
+                    Cancelar
+                  </Button>
+                  <Button
+                    type="submit"
+                    size="sm"
+                    disabled={createAnnouncement.isPending}
+                    className="rounded-full bg-dream"
+                  >
+                    Publicar
+                  </Button>
+                </div>
               </form>
             )}
 
-            <div className="max-h-[350px] space-y-3 overflow-y-auto pr-1">
-              {avisos.length === 0 ? (
-                <p className="py-8 text-center text-sm text-muted-foreground">No hay avisos recientes.</p>
-              ) : (
-                avisos.map((aviso: any) => (
-                  <div key={aviso.id} className="relative rounded-2xl border bg-card/40 p-4 space-y-1.5">
+            {announcements.length === 0 ? (
+              <p className="py-8 text-center text-sm text-muted-foreground">
+                No hay avisos publicados todavía.
+              </p>
+            ) : (
+              <div className="space-y-3">
+                {announcements.map((a) => (
+                  <article
+                    key={a.id}
+                    className="space-y-2 rounded-2xl border bg-secondary/45 p-4"
+                  >
                     <div className="flex items-start justify-between gap-2">
-                      <h4 className="font-semibold text-foreground">{aviso.title}</h4>
+                      <div>
+                        <h3 className="font-bold text-foreground">{a.title}</h3>
+                        <p className="text-[11px] text-muted-foreground">
+                          {formatDate(a.created_at)}
+                        </p>
+                      </div>
                       {isAdmin && (
                         <button
-                          onClick={() => handleDeleteAviso(aviso.id)}
-                          className="text-muted-foreground hover:text-destructive"
+                          type="button"
+                          aria-label="Eliminar aviso"
+                          onClick={() => deleteAnnouncement.mutate(a.id)}
+                          className="rounded-full p-1.5 text-muted-foreground transition-colors hover:bg-destructive/15 hover:text-destructive"
                         >
                           <Trash2 className="size-4" />
                         </button>
                       )}
                     </div>
-                    <p className="text-sm text-muted-foreground whitespace-pre-wrap">{aviso.content}</p>
-                    <span className="text-[11px] text-muted-foreground block text-right">
-                      {new Date(aviso.created_at).toLocaleDateString("es", {
-                        day: "numeric",
-                        month: "short",
-                        hour: "2-digit",
-                        minute: "2-digit",
-                      })}
-                    </span>
-                  </div>
-                ))
-              )}
-            </div>
-          </TabsContent>
-
-          {/* Sección 2: Solicitudes de ingreso (Solo Administradores) */}
-          {isAdmin && (
-            <TabsContent value="solicitudes" className="mt-4 space-y-3">
-              <div className="max-h-[350px] space-y-3 overflow-y-auto pr-1">
-                {solicitudes.length === 0 ? (
-                  <p className="py-8 text-center text-sm text-muted-foreground">
-                    No hay solicitudes de ingreso pendientes.
-                  </p>
-                ) : (
-                  solicitudes.map((sol: any) => (
-                    <div key={sol.id} className="flex items-center justify-between rounded-2xl border bg-card/40 p-3 gap-3">
-                      <div className="min-w-0 flex-1">
-                        <p className="font-semibold text-sm truncate">
-                          {sol.display_name || sol.username}
-                          <span className="text-xs text-muted-foreground ml-1.5">@{sol.username}</span>
-                        </p>
-                        {sol.instagram_handle && (
-                          <a
-                            href={`https://instagram.com/${sol.instagram_handle}`}
-                            target="_blank"
-                            rel="noreferrer"
-                            className="inline-flex items-center gap-1 text-xs text-primary hover:underline mt-0.5"
-                          >
-                            @{sol.instagram_handle}
-                            <ExternalLink className="size-3" />
-                          </a>
-                        )}
-                      </div>
-                      <div className="flex items-center gap-1.5">
-                        <Button
-                          size="icon"
-                          variant="ghost"
-                          className="size-8 text-emerald-500 hover:text-emerald-400 hover:bg-emerald-500/10 rounded-full"
-                          title="Aceptar"
-                          onClick={() => handleApprove(sol.id)}
-                        >
-                          <CheckCircle2 className="size-5" />
-                        </Button>
-                        <Button
-                          size="icon"
-                          variant="ghost"
-                          className="size-8 text-rose-500 hover:text-rose-400 hover:bg-rose-500/10 rounded-full"
-                          title="Rechazar"
-                          onClick={() => handleReject(sol.id)}
-                        >
-                          <XCircle className="size-5" />
-                        </Button>
-                      </div>
-                    </div>
-                  ))
-                )}
+                    <p className="whitespace-pre-line text-sm leading-relaxed text-foreground/90">
+                      {a.body}
+                    </p>
+                  </article>
+                ))}
               </div>
-            </TabsContent>
-          )}
-        </Tabs>
+            )}
+          </div>
+        )}
+
+        {/* Pestaña 2: Notificaciones (reacciones, entregas de actividad, totems + razón, amistades) */}
+        {tab === "notifications" && (
+          <div className="space-y-2.5">
+            {unifiedNotifications.length === 0 ? (
+              <p className="py-8 text-center text-sm text-muted-foreground">
+                Aún no tienes notificaciones recientes.
+              </p>
+            ) : (
+              unifiedNotifications.map((item) => (
+                <div
+                  key={item.id}
+                  className="flex items-start gap-3 rounded-2xl border bg-secondary/45 p-3.5"
+                >
+                  <div className="mt-0.5 grid size-8 shrink-0 place-items-center rounded-full bg-background/80">
+                    {item.kind === "like" && <Heart className="size-4 text-rose-400" />}
+                    {item.kind === "challenge" && <Trophy className="size-4 text-amber-400" />}
+                    {item.kind === "totem" && <Coins className="size-4 text-primary" />}
+                    {item.kind === "friend" && <UserPlus className="size-4 text-emerald-400" />}
+                    {!["like", "challenge", "totem", "friend"].includes(item.kind) && (
+                      <Bell className="size-4 text-muted-foreground" />
+                    )}
+                  </div>
+
+                  <div className="min-w-0 flex-1">
+                    <p className="text-sm font-semibold text-foreground">{item.title}</p>
+                    {item.detail && (
+                      <p className="text-xs text-muted-foreground">{item.detail}</p>
+                    )}
+                    {item.created_at && (
+                      <p className="mt-1 text-[11px] text-muted-foreground/80">
+                        {formatDate(item.created_at)}
+                      </p>
+                    )}
+                  </div>
+                </div>
+              ))
+            )}
+          </div>
+        )}
+
+        {/* Pestaña 3: Solicitudes de ingreso a la comunidad (admins) */}
+        {tab === "requests" && isAdmin && (
+          <div className="space-y-2.5">
+            {pendingMembers.length === 0 ? (
+              <p className="py-8 text-center text-sm text-muted-foreground">
+                No hay solicitudes de ingreso pendientes.
+              </p>
+            ) : (
+              pendingMembers.map((req: Record<string, unknown>) => (
+                <div
+                  key={String(req.id)}
+                  className="flex items-center justify-between gap-3 rounded-2xl border bg-secondary/45 p-3.5"
+                >
+                  <div className="min-w-0">
+                    <p className="truncate text-sm font-semibold">
+                      {String(req.display_name || req.username || "Usuario")}
+                    </p>
+                    <p className="truncate text-xs text-muted-foreground">
+                      @{String(req.username || "")}
+                      {req.instagram_handle ? ` · IG: @${String(req.instagram_handle)}` : ""}
+                    </p>
+                  </div>
+                  <div className="flex shrink-0 gap-1.5">
+                    <Button
+                      type="button"
+                      size="sm"
+                      onClick={() =>
+                        reviewMembership.mutate({
+                          userId: String(req.id),
+                          nextStatus: "approved",
+                        })
+                      }
+                      className="h-8 rounded-full bg-dream px-3"
+                    >
+                      <Check className="size-3.5" />
+                    </Button>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      onClick={() =>
+                        reviewMembership.mutate({
+                          userId: String(req.id),
+                          nextStatus: "rejected",
+                        })
+                      }
+                      className="h-8 rounded-full px-3"
+                    >
+                      <X className="size-3.5" />
+                    </Button>
+                  </div>
+                </div>
+              ))
+            )}
+          </div>
+        )}
       </DialogContent>
     </Dialog>
   );
