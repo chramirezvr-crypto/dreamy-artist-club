@@ -6,10 +6,14 @@ import {
   Bell,
   BellOff,
   Check,
+  Download,
   HelpCircle,
+  KeyRound,
   Loader2,
+  MailCheck,
   MoreVertical,
   PanelBottom,
+  ShieldCheck,
   Sparkles,
 } from "lucide-react";
 import { toast } from "sonner";
@@ -18,6 +22,8 @@ import { useMe } from "@/lib/session";
 import { useThemes } from "@/lib/branding";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 import { subscribeToPush, isPushSubscribed } from "@/lib/push";
 import { getStoredNavStyle, setStoredNavStyle, type NavStyle } from "@/lib/nav-style";
 
@@ -25,9 +31,15 @@ export const Route = createFileRoute("/_authenticated/ajustes")({
   head: () => ({
     meta: [
       { title: "Ajustes — Dreamy & Artist" },
-      { name: "description", content: "Elige la paleta de colores y configura las notificaciones de tu app." },
+      {
+        name: "description",
+        content: "Elige la paleta de colores, seguridad, respaldo y notificaciones de tu app.",
+      },
       { property: "og:title", content: "Ajustes — Dreamy & Artist" },
-      { property: "og:description", content: "Elige la paleta de colores y configura las notificaciones de tu app." },
+      {
+        property: "og:description",
+        content: "Elige la paleta de colores, seguridad, respaldo y notificaciones de tu app.",
+      },
     ],
   }),
   component: SettingsPage,
@@ -53,6 +65,14 @@ function SettingsPage() {
   const [pushActive, setPushActive] = useState<boolean | null>(null);
   const [pushBusy, setPushBusy] = useState(false);
 
+  // Estado de seguridad (cambio de contraseña)
+  const [newPassword, setNewPassword] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
+  const [passwordBusy, setPasswordBusy] = useState(false);
+
+  // Estado de respaldo de cuenta
+  const [recoveryBusy, setRecoveryBusy] = useState(false);
+
   useEffect(() => {
     isPushSubscribed().then(setPushActive);
   }, []);
@@ -65,8 +85,10 @@ function SettingsPage() {
       await subscribeToPush(me.profile.id, publicKey);
       setPushActive(true);
       toast.success("¡Notificaciones activadas en este dispositivo!");
-    } catch (err: any) {
-      toast.error(err.message || "No se pudieron activar las notificaciones");
+    } catch (err: unknown) {
+      toast.error(
+        err instanceof Error ? err.message : "No se pudieron activar las notificaciones",
+      );
     } finally {
       setPushBusy(false);
     }
@@ -75,12 +97,97 @@ function SettingsPage() {
   const handleChangeNavStyle = (next: NavStyle) => {
     setNavStyle(next);
     setStoredNavStyle(next);
-    toast.success(next === "bubble" ? "Barra tipo burbuja activada" : "Barra tipo caja activada");
+    toast.success(
+      next === "bubble" ? "Barra tipo burbuja activada" : "Barra tipo caja activada",
+    );
+  };
+
+  const handleChangePassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (newPassword.length < 6) {
+      toast.error("La contraseña debe tener al menos 6 caracteres.");
+      return;
+    }
+    if (newPassword !== confirmPassword) {
+      toast.error("Las contraseñas no coinciden.");
+      return;
+    }
+
+    setPasswordBusy(true);
+    try {
+      const { error } = await supabase.auth.updateUser({ password: newPassword });
+      if (error) throw error;
+      setNewPassword("");
+      setConfirmPassword("");
+      toast.success("Contraseña actualizada correctamente.");
+    } catch (err: unknown) {
+      toast.error(
+        err instanceof Error ? err.message : "No se pudo cambiar la contraseña.",
+      );
+    } finally {
+      setPasswordBusy(false);
+    }
+  };
+
+  const handleDownloadBackup = async () => {
+    if (!me) return;
+    const { data: authData } = await supabase.auth.getUser();
+    const payload = {
+      exportedAt: new Date().toISOString(),
+      app: "Dreamy & Artist",
+      authEmail: authData.user?.email ?? null,
+      profile: {
+        id: me.profile.id,
+        username: me.profile.username,
+        display_name: me.profile.display_name,
+        bio: me.profile.bio,
+        totems: me.profile.totems,
+        socials: me.profile.socials,
+      },
+    };
+
+    const blob = new Blob([JSON.stringify(payload, null, 2)], {
+      type: "application/json",
+    });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `respaldo-dreamy-${me.profile.username}.json`;
+    link.click();
+    URL.revokeObjectURL(url);
+    toast.success("Respaldo de tu cuenta descargado.");
+  };
+
+  const handleSendRecoveryLink = async () => {
+    const { data } = await supabase.auth.getUser();
+    const email = data.user?.email;
+    if (!email) {
+      toast.error("No se encontró un correo vinculado a esta cuenta.");
+      return;
+    }
+
+    setRecoveryBusy(true);
+    try {
+      const { error } = await supabase.auth.resetPasswordForEmail(email, {
+        redirectTo: `${window.location.origin}/auth`,
+      });
+      if (error) throw error;
+      toast.success(`Enviamos un enlace de recuperación a ${email}.`);
+    } catch (err: unknown) {
+      toast.error(
+        err instanceof Error ? err.message : "No se pudo enviar el enlace de recuperación.",
+      );
+    } finally {
+      setRecoveryBusy(false);
+    }
   };
 
   const choose = useMutation({
     mutationFn: async (id: string | null) => {
-      const { error } = await supabase.from("profiles").update({ theme_id: id }).eq("id", me!.profile.id);
+      const { error } = await supabase
+        .from("profiles")
+        .update({ theme_id: id })
+        .eq("id", me!.profile.id);
       if (error) throw error;
     },
     onSuccess: () => {
@@ -149,7 +256,9 @@ function SettingsPage() {
 
         {helpOpen && (
           <div className="mt-3 flex items-start justify-between gap-3 rounded-2xl border bg-card/60 px-4 py-3 text-sm text-muted-foreground">
-            <p>Configura las notificaciones de este dispositivo, el estilo de barra inferior y desliza los temas.</p>
+            <p>
+              Configura notificaciones, seguridad de tu cuenta, respaldo, estilo de barra inferior y temas.
+            </p>
             <button
               type="button"
               onClick={() => setHelpOpen(false)}
@@ -165,10 +274,16 @@ function SettingsPage() {
       <section className="rounded-2xl border bg-card/60 p-5 backdrop-blur-md">
         <div className="flex items-start gap-4">
           <div className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary">
-            {pushActive ? <Bell className="size-5" /> : <BellOff className="size-5 text-muted-foreground" />}
+            {pushActive ? (
+              <Bell className="size-5" />
+            ) : (
+              <BellOff className="size-5 text-muted-foreground" />
+            )}
           </div>
           <div className="flex-1">
-            <h2 className="text-base font-semibold sm:text-lg">Notificaciones en este dispositivo</h2>
+            <h2 className="text-base font-semibold sm:text-lg">
+              Notificaciones en este dispositivo
+            </h2>
             <p className="mt-1 text-sm text-muted-foreground">
               Recibe avisos de administradores y recordatorios antes de que cierren los retos directamente en la barra de tu celular o computadora.
             </p>
@@ -199,6 +314,87 @@ function SettingsPage() {
                 </Button>
               )}
             </div>
+          </div>
+        </div>
+      </section>
+
+      {/* Sección Seguridad y Respaldo de Cuenta */}
+      <section className="space-y-5 rounded-2xl border bg-card/60 p-5 backdrop-blur-md">
+        <div className="flex items-center gap-2">
+          <ShieldCheck className="size-4 text-primary" />
+          <h2 className="text-base font-semibold sm:text-lg">Seguridad y respaldo de cuenta</h2>
+        </div>
+
+        <form onSubmit={handleChangePassword} className="space-y-3 border-b pb-5">
+          <p className="text-xs text-muted-foreground">
+            Cambia la contraseña de acceso de tu cuenta cuando lo necesites.
+          </p>
+
+          <div className="grid gap-3 sm:grid-cols-2">
+            <div className="space-y-1.5">
+              <Label htmlFor="settings-new-pass">Nueva contraseña</Label>
+              <Input
+                id="settings-new-pass"
+                type="password"
+                value={newPassword}
+                onChange={(e) => setNewPassword(e.target.value)}
+                placeholder="Mínimo 6 caracteres"
+                minLength={6}
+              />
+            </div>
+
+            <div className="space-y-1.5">
+              <Label htmlFor="settings-confirm-pass">Confirmar contraseña</Label>
+              <Input
+                id="settings-confirm-pass"
+                type="password"
+                value={confirmPassword}
+                onChange={(e) => setConfirmPassword(e.target.value)}
+                placeholder="Repite tu contraseña"
+                minLength={6}
+              />
+            </div>
+          </div>
+
+          <Button
+            type="submit"
+            disabled={passwordBusy || !newPassword}
+            className="rounded-full bg-dream"
+          >
+            <KeyRound className="mr-2 size-4" />
+            {passwordBusy ? "Guardando contraseña…" : "Cambiar contraseña"}
+          </Button>
+        </form>
+
+        <div className="space-y-3">
+          <div>
+            <h3 className="text-sm font-semibold">Respaldar cuenta</h3>
+            <p className="mt-0.5 text-xs text-muted-foreground">
+              Descarga una copia de tus datos de perfil y totems o envía un enlace de recuperación a tu correo registrado para no perder acceso.
+            </p>
+          </div>
+
+          <div className="flex flex-wrap gap-2.5">
+            <Button
+              type="button"
+              variant="outline"
+              onClick={handleDownloadBackup}
+              className="rounded-full"
+            >
+              <Download className="mr-2 size-4" />
+              Descargar respaldo (.json)
+            </Button>
+
+            <Button
+              type="button"
+              variant="outline"
+              disabled={recoveryBusy}
+              onClick={handleSendRecoveryLink}
+              className="rounded-full"
+            >
+              <MailCheck className="mr-2 size-4" />
+              {recoveryBusy ? "Enviando enlace…" : "Enviar enlace de recuperación"}
+            </Button>
           </div>
         </div>
       </section>
@@ -285,7 +481,11 @@ function SettingsPage() {
                     <p className="truncate text-sm font-medium">{o.name}</p>
                     <div className="mt-1 flex gap-1">
                       {o.colors.map((c, i) => (
-                        <span key={i} className="size-4 rounded-full border" style={{ background: c }} />
+                        <span
+                          key={i}
+                          className="size-4 rounded-full border"
+                          style={{ background: c }}
+                        />
                       ))}
                     </div>
                   </div>
