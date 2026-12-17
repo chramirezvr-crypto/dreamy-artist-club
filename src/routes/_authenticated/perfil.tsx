@@ -257,7 +257,6 @@ function ProfilePage() {
     },
   });
 
-  // Suma real de Me gusta recibidos en todas las publicaciones subidas por el usuario
   const totalLikesReceived = useMemo(() => {
     if (!uploadedPosts.length) return 0;
     const myPostIds = new Set(uploadedPosts.map((p) => p.id));
@@ -281,7 +280,6 @@ function ProfilePage() {
         .eq("id", uid);
 
       if (error) {
-        // Si la tabla aún no tiene columna banner_blur, guarda el resto sin fallar
         const { error: fallbackErr } = await supabase
           .from("profiles")
           .update({
@@ -521,6 +519,19 @@ function ProfilePage() {
   const enabledTags = (allTags ?? []).filter((t) => myTagIds?.has(t.id));
   const squareItems =
     activeTab === "posts" ? uploadedPosts : activeTab === "liked" ? likedPosts : savedPosts;
+
+  const selectedPostSrc = selectedPost?.image_url || selectedPost?.media_url || "";
+  const selectedPostLikesCount = selectedPost
+    ? allMooreLikes.filter((l) => l.post_id === selectedPost.id).length
+    : 0;
+  const selectedLikedByMe = Boolean(
+    selectedPost &&
+      uid &&
+      allMooreLikes.some((l) => l.post_id === selectedPost.id && l.user_id === uid),
+  );
+  const selectedSavedByMe = Boolean(selectedPost && mySavedIds.includes(selectedPost.id));
+  const selectedIsOwner = Boolean(selectedPost && uid && selectedPost.user_id === uid);
+  const selectedDescText = (selectedPost?.description ?? selectedPost?.caption ?? "").trim();
 
   return (
     <div className="space-y-4">
@@ -770,7 +781,7 @@ function ProfilePage() {
           </button>
         </div>
 
-        {/* Primeros 3 íconos: cuadrícula cuadrada; al oprimir abre visor estilo Moore */}
+        {/* Primeros 3 íconos: cuadrícula cuadrada; al oprimir abre cuadro de diálogo estilo Moore */}
         {(activeTab === "posts" || activeTab === "liked" || activeTab === "saved") && (
           <div>
             {squareItems.length ? (
@@ -888,65 +899,54 @@ function ProfilePage() {
         </Button>
       </section>
 
-      {/* Visor de publicación estilo Moore al oprimir una publicación */}
-      {selectedPost && (() => {
-        const postSrc = selectedPost.image_url || selectedPost.media_url || "";
-        const postLikesCount = allMooreLikes.filter((l) => l.post_id === selectedPost.id).length;
-        const likedByMe = Boolean(
-          uid && allMooreLikes.some((l) => l.post_id === selectedPost.id && l.user_id === uid),
-        );
-        const savedByMe = mySavedIds.includes(selectedPost.id);
-        const isOwner = Boolean(uid && selectedPost.user_id === uid);
-        const descText = (selectedPost.description ?? selectedPost.caption ?? "").trim();
+      {/* Cuadro de diálogo estilo Moore al oprimir una publicación (sin X por defecto) */}
+      <Dialog open={Boolean(selectedPost)} onOpenChange={(open) => !open && setSelectedPost(null)}>
+        <DialogContent className="flex h-[93dvh] w-full max-w-2xl flex-col overflow-hidden rounded-3xl border bg-card/95 p-0 text-foreground shadow-2xl [&>button]:hidden">
+          <DialogTitle className="sr-only">
+            {selectedPost?.title || selectedDescText || "Publicación"}
+          </DialogTitle>
 
-        return (
-          <div
-            className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-2 backdrop-blur-sm sm:p-4"
-            onClick={() => setSelectedPost(null)}
-          >
-            <div
-              className="flex h-[93dvh] w-full max-w-2xl flex-col overflow-hidden rounded-3xl border bg-card/95 text-foreground shadow-2xl"
-              onClick={(e) => e.stopPropagation()}
-            >
-              <div className="flex-1 space-y-4 overflow-y-auto p-3 sm:p-5">
-                <div className="relative overflow-hidden rounded-2xl border bg-black/30">
-                  {postSrc ? (
-                    <img
-                      src={postSrc}
-                      alt={selectedPost.title || descText || "Publicación"}
-                      className="max-h-[62dvh] w-full object-contain"
-                    />
-                  ) : (
-                    <div className="flex min-h-52 items-center justify-center p-6 text-sm text-muted-foreground">
-                      Sin imagen
-                    </div>
-                  )}
-
-                  <button
-                    type="button"
-                    aria-label="Regresar"
-                    onClick={() => setSelectedPost(null)}
-                    className="absolute left-3 top-3 z-10 grid size-10 place-items-center rounded-full bg-background/85 text-foreground shadow-md backdrop-blur transition-transform active:scale-95"
-                  >
-                    <ChevronLeft className="size-5" />
-                  </button>
-
-                  {isOwner && (
-                    <button
-                      type="button"
-                      aria-label="Editar publicación"
-                      onClick={() => {
-                        setEditPostTitle(selectedPost.title ?? "");
-                        setEditPostDesc(descText);
-                        setEditPostOpen(true);
-                      }}
-                      className="absolute right-3 top-3 z-10 grid size-10 place-items-center rounded-full bg-background/85 text-foreground shadow-md backdrop-blur transition-transform active:scale-95"
-                    >
-                      <Pencil className="size-4" />
-                    </button>
-                  )}
+          <div className="flex-1 space-y-4 overflow-y-auto p-3 sm:p-5">
+            <div className="relative overflow-hidden rounded-2xl border bg-black/30">
+              {selectedPostSrc ? (
+                <img
+                  src={selectedPostSrc}
+                  alt={selectedPost?.title || selectedDescText || "Publicación"}
+                  className="max-h-[62dvh] w-full object-contain"
+                />
+              ) : (
+                <div className="flex min-h-52 items-center justify-center p-6 text-sm text-muted-foreground">
+                  Sin imagen
                 </div>
+              )}
 
+              <button
+                type="button"
+                aria-label="Regresar"
+                onClick={() => setSelectedPost(null)}
+                className="absolute left-3 top-3 z-10 grid size-10 place-items-center rounded-full bg-background/85 text-foreground shadow-md backdrop-blur transition-transform active:scale-95"
+              >
+                <ChevronLeft className="size-5" />
+              </button>
+
+              {selectedIsOwner && selectedPost && (
+                <button
+                  type="button"
+                  aria-label="Editar publicación"
+                  onClick={() => {
+                    setEditPostTitle(selectedPost.title ?? "");
+                    setEditPostDesc(selectedDescText);
+                    setEditPostOpen(true);
+                  }}
+                  className="absolute right-3 top-3 z-10 grid size-10 place-items-center rounded-full bg-background/85 text-foreground shadow-md backdrop-blur transition-transform active:scale-95"
+                >
+                  <Pencil className="size-4" />
+                </button>
+              )}
+            </div>
+
+            {selectedPost && (
+              <>
                 <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border bg-secondary/45 px-3.5 py-2.5">
                   <div className="flex items-center gap-2">
                     <button
@@ -954,21 +954,24 @@ function ProfilePage() {
                       onClick={() => togglePostLike.mutate(selectedPost.id)}
                       className={cn(
                         "inline-flex items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-xs font-semibold transition-colors",
-                        likedByMe
+                        selectedLikedByMe
                           ? "border-rose-500/40 bg-rose-500/15 text-rose-400"
                           : "bg-background/70 text-foreground hover:bg-background",
                       )}
                     >
-                      <Heart className={cn("size-4", likedByMe && "fill-current")} />
+                      <Heart className={cn("size-4", selectedLikedByMe && "fill-current")} />
                       <span>Me gusta</span>
-                      <span className="font-bold">{postLikesCount}</span>
+                      <span className="font-bold">{selectedPostLikesCount}</span>
                     </button>
 
-                    {postSrc && (
+                    {selectedPostSrc && (
                       <button
                         type="button"
                         onClick={() =>
-                          downloadImage(postSrc, selectedPost.title || "publicacion-moore")
+                          downloadImage(
+                            selectedPostSrc,
+                            selectedPost.title || "publicacion-moore",
+                          )
                         }
                         className="inline-flex items-center gap-1.5 rounded-full border bg-background/70 px-3.5 py-1.5 text-xs font-semibold text-foreground transition-colors hover:bg-background"
                       >
@@ -983,24 +986,24 @@ function ProfilePage() {
                     onClick={() => togglePostSave.mutate(selectedPost.id)}
                     className={cn(
                       "inline-flex items-center gap-1.5 rounded-full px-4 py-1.5 text-xs font-bold transition-colors",
-                      savedByMe
+                      selectedSavedByMe
                         ? "bg-primary text-primary-foreground"
                         : "bg-dream text-primary-foreground shadow-sm",
                     )}
                   >
-                    <Bookmark className={cn("size-4", savedByMe && "fill-current")} />
-                    {savedByMe ? "Guardado" : "Guardar"}
+                    <Bookmark className={cn("size-4", selectedSavedByMe && "fill-current")} />
+                    {selectedSavedByMe ? "Guardado" : "Guardar"}
                   </button>
                 </div>
 
-                {(selectedPost.title || descText) && (
+                {(selectedPost.title || selectedDescText) && (
                   <div className="space-y-1.5 rounded-2xl border bg-secondary/35 p-4">
                     {selectedPost.title && (
                       <h2 className="text-lg font-bold">{selectedPost.title}</h2>
                     )}
-                    {descText && (
+                    {selectedDescText && (
                       <p className="whitespace-pre-line text-sm text-foreground/90">
-                        {descText}
+                        {selectedDescText}
                       </p>
                     )}
                   </div>
@@ -1037,11 +1040,11 @@ function ProfilePage() {
                     </div>
                   </div>
                 )}
-              </div>
-            </div>
+              </>
+            )}
           </div>
-        );
-      })()}
+        </DialogContent>
+      </Dialog>
 
       {/* Modal: Editar publicación propia desde el visor */}
       <Dialog open={editPostOpen} onOpenChange={(o) => !o && setEditPostOpen(false)}>
