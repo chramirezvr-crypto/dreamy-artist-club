@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Bell,
   Check,
+  ChevronDown,
   Coins,
   Heart,
   Megaphone,
@@ -56,6 +57,7 @@ export function AvisosModal({
   const [creating, setCreating] = useState(false);
   const [title, setTitle] = useState("");
   const [body, setBody] = useState("");
+  const [expandedIds, setExpandedIds] = useState<string[]>([]);
 
   useEffect(() => {
     if (!open || !myId) return;
@@ -69,6 +71,24 @@ export function AvisosModal({
         qc.invalidateQueries({ queryKey: ["unread-notifications-count", myId] });
       });
   }, [open, myId, qc]);
+
+  // Al cerrar el modal o cambiar de pestaña, se vuelven a guardar/colapsar las abiertas
+  useEffect(() => {
+    if (!open) {
+      setExpandedIds([]);
+      setCreating(false);
+    }
+  }, [open]);
+
+  useEffect(() => {
+    setExpandedIds([]);
+  }, [tab]);
+
+  function toggleExpandedItem(id: string) {
+    setExpandedIds((prev) =>
+      prev.includes(id) ? prev.filter((itemId) => itemId !== id) : [...prev, id],
+    );
+  }
 
   const { data: announcements = [] } = useQuery({
     queryKey: ["announcements-modal"],
@@ -277,6 +297,7 @@ export function AvisosModal({
     },
     onSuccess: () => {
       toast.success("Aviso eliminado");
+      setExpandedIds((prev) => prev.filter((itemId) => itemId !== id));
       qc.invalidateQueries({ queryKey: ["announcements-modal"] });
     },
   });
@@ -422,34 +443,63 @@ export function AvisosModal({
               </p>
             ) : (
               <div className="space-y-3">
-                {announcements.map((a) => (
-                  <article
-                    key={a.id}
-                    className="space-y-2 rounded-2xl border bg-secondary/45 p-4"
-                  >
-                    <div className="flex items-start justify-between gap-2">
-                      <div>
-                        <h3 className="font-bold text-foreground">{a.title}</h3>
-                        <p className="text-[11px] text-muted-foreground">
-                          {formatDate(a.created_at)}
-                        </p>
-                      </div>
-                      {isAdmin && (
-                        <button
-                          type="button"
-                          aria-label="Eliminar aviso"
-                          onClick={() => deleteAnnouncement.mutate(a.id)}
-                          className="rounded-full p-1.5 text-muted-foreground transition-colors hover:bg-destructive/15 hover:text-destructive"
-                        >
-                          <Trash2 className="size-4" />
-                        </button>
+                {announcements.map((a) => {
+                  const isOpen = expandedIds.includes(a.id);
+                  return (
+                    <article
+                      key={a.id}
+                      onClick={() => toggleExpandedItem(a.id)}
+                      className={cn(
+                        "cursor-pointer rounded-2xl border bg-secondary/45 p-4 transition-colors hover:bg-secondary/60",
+                        isOpen && "border-primary/40 bg-secondary/70 space-y-3",
                       )}
-                    </div>
-                    <p className="whitespace-pre-line text-sm leading-relaxed text-foreground/90">
-                      {a.body}
-                    </p>
-                  </article>
-                ))}
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0 flex-1">
+                          <h3 className="font-bold text-foreground">{a.title}</h3>
+                          <p className="text-[11px] text-muted-foreground">
+                            {formatDate(a.created_at)}
+                          </p>
+                        </div>
+
+                        <div className="flex shrink-0 items-center gap-1">
+                          {isAdmin && (
+                            <button
+                              type="button"
+                              aria-label="Eliminar aviso"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                deleteAnnouncement.mutate(a.id);
+                              }}
+                              className="rounded-full p-1.5 text-muted-foreground transition-colors hover:bg-destructive/15 hover:text-destructive"
+                            >
+                              <Trash2 className="size-4" />
+                            </button>
+                          )}
+                          <span
+                            aria-hidden="true"
+                            className="grid size-7 place-items-center rounded-full text-muted-foreground"
+                          >
+                            <ChevronDown
+                              className={cn(
+                                "size-4 transition-transform duration-200",
+                                isOpen && "rotate-180 text-foreground",
+                              )}
+                            />
+                          </span>
+                        </div>
+                      </div>
+
+                      {isOpen && (
+                        <div className="border-t border-border/60 pt-2.5">
+                          <p className="whitespace-pre-line text-sm leading-relaxed text-foreground/95">
+                            {a.body}
+                          </p>
+                        </div>
+                      )}
+                    </article>
+                  );
+                })}
               </div>
             )}
           </div>
@@ -463,34 +513,57 @@ export function AvisosModal({
                 Aún no tienes notificaciones recientes.
               </p>
             ) : (
-              unifiedNotifications.map((item) => (
-                <div
-                  key={item.id}
-                  className="flex items-start gap-3 rounded-2xl border bg-secondary/45 p-3.5"
-                >
-                  <div className="mt-0.5 grid size-8 shrink-0 place-items-center rounded-full bg-background/80">
-                    {item.kind === "like" && <Heart className="size-4 text-rose-400" />}
-                    {item.kind === "challenge" && <Trophy className="size-4 text-amber-400" />}
-                    {item.kind === "totem" && <Coins className="size-4 text-primary" />}
-                    {item.kind === "friend" && <UserPlus className="size-4 text-emerald-400" />}
-                    {!["like", "challenge", "totem", "friend"].includes(item.kind) && (
-                      <Bell className="size-4 text-muted-foreground" />
+              unifiedNotifications.map((item) => {
+                const isOpen = expandedIds.includes(item.id);
+                return (
+                  <div
+                    key={item.id}
+                    onClick={() => toggleExpandedItem(item.id)}
+                    className={cn(
+                      "cursor-pointer rounded-2xl border bg-secondary/45 p-3.5 transition-colors hover:bg-secondary/60",
+                      isOpen && "border-primary/40 bg-secondary/70",
                     )}
-                  </div>
+                  >
+                    <div className="flex items-start gap-3">
+                      <div className="mt-0.5 grid size-8 shrink-0 place-items-center rounded-full bg-background/80">
+                        {item.kind === "like" && <Heart className="size-4 text-rose-400" />}
+                        {item.kind === "challenge" && <Trophy className="size-4 text-amber-400" />}
+                        {item.kind === "totem" && <Coins className="size-4 text-primary" />}
+                        {item.kind === "friend" && <UserPlus className="size-4 text-emerald-400" />}
+                        {!["like", "challenge", "totem", "friend"].includes(item.kind) && (
+                          <Bell className="size-4 text-muted-foreground" />
+                        )}
+                      </div>
 
-                  <div className="min-w-0 flex-1">
-                    <p className="text-sm font-semibold text-foreground">{item.title}</p>
-                    {item.detail && (
-                      <p className="text-xs text-muted-foreground">{item.detail}</p>
-                    )}
-                    {item.created_at && (
-                      <p className="mt-1 text-[11px] text-muted-foreground/80">
-                        {formatDate(item.created_at)}
-                      </p>
-                    )}
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-start justify-between gap-2">
+                          <p className="text-sm font-semibold text-foreground">{item.title}</p>
+                          <ChevronDown
+                            className={cn(
+                              "mt-0.5 size-4 shrink-0 text-muted-foreground transition-transform duration-200",
+                              isOpen && "rotate-180 text-foreground",
+                            )}
+                          />
+                        </div>
+
+                        {item.created_at && (
+                          <p className="mt-0.5 text-[11px] text-muted-foreground/80">
+                            {formatDate(item.created_at)}
+                          </p>
+                        )}
+
+                        {isOpen && item.detail && (
+                          <div className="mt-2.5 border-t border-border/60 pt-2">
+                            <p className="whitespace-pre-line text-xs leading-relaxed text-foreground/90">
+                              {item.detail}
+                            </p>
+                          </div>
+                        )}
+                      </div>
+                    </div>
                   </div>
-                </div>
-              ))
+                );
+              })
             )}
           </div>
         )}
