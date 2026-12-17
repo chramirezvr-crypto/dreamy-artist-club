@@ -47,7 +47,7 @@ type LastMessageSummary = {
   created_at: string;
 };
 
-export const Route = createFileRoute("/_authenticated/mensajes")({
+export const Route = createFileRoute("/_authenticated/mensajes/")({
   head: () => ({
     meta: [
       { title: "Mensajes — Dreamy & Artist" },
@@ -147,17 +147,43 @@ function MessagesListPage() {
     mutationFn: async (targetUserId: string) => {
       if (!myId) throw new Error("Sesión no disponible");
 
-      // Busca si ya existe un chat directo entre ambos usuarios
-      const directConvs = conversations.filter((c) => c.type === "direct");
-      for (const conv of directConvs) {
-        const usersInConv = allMemberPairs
-          .filter((row) => row.conversation_id === conv.id)
-          .map((row) => row.user_id);
-        if (usersInConv.includes(myId) && usersInConv.includes(targetUserId)) {
-          return conv.id;
+      // 1. Consulta en tiempo real en qué conversaciones participo yo
+      const { data: myRows, error: myErr } = await supabase
+        .from("conversation_members")
+        .select("conversation_id")
+        .eq("user_id", myId);
+      if (myErr) throw myErr;
+
+      const myConvIds = (myRows ?? []).map((r) => r.conversation_id);
+
+      if (myConvIds.length > 0) {
+        // 2. Revisa si en alguna de esas conversaciones también está el otro usuario
+        const { data: sharedRows, error: shErr } = await supabase
+          .from("conversation_members")
+          .select("conversation_id")
+          .eq("user_id", targetUserId)
+          .in("conversation_id", myConvIds);
+        if (shErr) throw shErr;
+
+        const sharedConvIds = (sharedRows ?? []).map((r) => r.conversation_id);
+
+        if (sharedConvIds.length > 0) {
+          // 3. Verifica que sea de tipo 'direct' (no un grupo)
+          const { data: existingDirect } = await supabase
+            .from("conversations")
+            .select("id")
+            .in("id", sharedConvIds)
+            .eq("type", "direct")
+            .limit(1)
+            .maybeSingle();
+
+          if (existingDirect?.id) {
+            return existingDirect.id;
+          }
         }
       }
 
+      // 4. Solo si no existe en BD, crea la conversación directa
       const { data: created, error: convErr } = await supabase
         .from("conversations")
         .insert({
@@ -264,7 +290,29 @@ function MessagesListPage() {
   });
 
   const noticesConv = conversations.find((c) => c.type === "notices");
-  const otherConvs = conversations.filter((c) => c.type !== "notices");
+
+  // Evita mostrar múltiples filas duplicadas del mismo chat directo con la misma persona
+  const otherConvs = (() => {
+    const seenDirectPartners = new Set<string>();
+    const result: ConversationRow[] = [];
+
+    for (const conv of conversations) {
+      if (conv.type === "notices") continue;
+      if (conv.type === "direct") {
+        const pairIds = allMemberPairs
+          .filter((p) => p.conversation_id === conv.id)
+          .map((p) => p.user_id);
+        const otherId = pairIds.find((id) => id !== myId);
+        if (otherId) {
+          if (seenDirectPartners.has(otherId)) continue;
+          seenDirectPartners.add(otherId);
+        }
+      }
+      result.push(conv);
+    }
+
+    return result;
+  })();
 
   function getLastMessageFor(convId: string) {
     return latestMessages.find((m) => m.conversation_id === convId);
