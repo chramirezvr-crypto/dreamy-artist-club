@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { createPortal } from "react-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Bookmark,
@@ -137,19 +138,32 @@ export function MoorePostDetailModal({
     setEditBoard(getPostBoard(post));
   }, [post]);
 
-  const { data: isLiked = false } = useQuery({
-    queryKey: ["moore-post-liked", post?.id, myId],
-    enabled: Boolean(post?.id && myId),
+  // Evita que la página de fondo haga scroll mientras está abierta la burbuja
+  useEffect(() => {
+    if (!post || typeof document === "undefined") return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => {
+      document.body.style.overflow = prevOverflow;
+    };
+  }, [post]);
+
+  const { data: postLikesRows = [] } = useQuery({
+    queryKey: ["moore-post-likes-list", post?.id],
+    enabled: Boolean(post?.id),
     queryFn: async () => {
-      const { data } = await supabase
+      const { data, error } = await supabase
         .from("moore_likes")
-        .select("id")
-        .eq("post_id", post!.id)
-        .eq("user_id", myId!)
-        .maybeSingle();
-      return Boolean(data);
+        .select("id, user_id")
+        .eq("post_id", post!.id);
+      if (error) return [] as Array<{ id: string; user_id: string }>;
+      return (data ?? []) as Array<{ id: string; user_id: string }>;
     },
   });
+
+  const isLiked = Boolean(myId && postLikesRows.some((r) => r.user_id === myId));
+  const likesCount =
+    postLikesRows.length > 0 ? postLikesRows.length : Number(post?.likes_count ?? 0);
 
   const { data: isSaved = false } = useQuery({
     queryKey: ["moore-post-saved", post?.id, myId],
@@ -168,7 +182,6 @@ export function MoorePostDetailModal({
   const toggleLike = useMutation({
     mutationFn: async () => {
       if (!post || !myId) throw new Error("Inicia sesión para reaccionar.");
-      const currentLikes = Number(post.likes_count ?? 0);
       if (isLiked) {
         const { error } = await supabase
           .from("moore_likes")
@@ -176,10 +189,6 @@ export function MoorePostDetailModal({
           .eq("post_id", post.id)
           .eq("user_id", myId);
         if (error) throw error;
-        await supabase
-          .from("moore_posts")
-          .update({ likes_count: Math.max(0, currentLikes - 1) })
-          .eq("id", post.id);
         return false;
       } else {
         const { error } = await supabase.from("moore_likes").insert({
@@ -187,18 +196,15 @@ export function MoorePostDetailModal({
           user_id: myId,
         });
         if (error) throw error;
-        await supabase
-          .from("moore_posts")
-          .update({ likes_count: currentLikes + 1 })
-          .eq("id", post.id);
         return true;
       }
     },
     onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ["moore-post-liked", post?.id, myId] });
+      qc.invalidateQueries({ queryKey: ["moore-post-likes-list", post?.id] });
+      qc.invalidateQueries({ queryKey: ["moore-likes"] });
       qc.invalidateQueries({ queryKey: ["moore-posts"] });
       qc.invalidateQueries({ queryKey: ["profile-liked-posts", myId] });
-      qc.invalidateQueries({ queryKey: ["profile-uploaded-posts", myId] });
+      qc.invalidateQueries({ queryKey: ["profile-all-moore-likes"] });
     },
     onError: (err: unknown) => {
       toast.error(err instanceof Error ? err.message : "No se pudo actualizar el me gusta.");
@@ -229,6 +235,7 @@ export function MoorePostDetailModal({
       toast.success(savedNow ? "Guardada en tu perfil" : "Quitada de guardados");
       qc.invalidateQueries({ queryKey: ["moore-post-saved", post?.id, myId] });
       qc.invalidateQueries({ queryKey: ["profile-saved-posts", myId] });
+      qc.invalidateQueries({ queryKey: ["profile-saved-ids", myId] });
     },
     onError: (err: unknown) => {
       toast.error(err instanceof Error ? err.message : "No se pudo guardar la publicación.");
@@ -310,27 +317,26 @@ export function MoorePostDetailModal({
   const description = getPostDescription(post);
   const boardName = getPostBoard(post);
   const authorName = getAuthorLabel(post);
-  const likesCount = Number(post.likes_count ?? 0);
 
-  return (
+  const portalContent = (
     <>
       <div
-        className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-2 sm:p-4 backdrop-blur-sm"
+        className="fixed inset-0 z-[70] flex items-center justify-center bg-black/75 p-2 backdrop-blur-sm sm:p-4"
         onClick={onClose}
       >
         {/* Burbuja grande tipo Tablero de Avisos (casi toda la pantalla, sin cambiar de interfaz) */}
         <div
-          className="relative flex h-[93dvh] w-full max-w-2xl flex-col overflow-hidden rounded-3xl border bg-card/95 text-foreground shadow-2xl"
+          className="relative flex h-[92dvh] w-full max-w-2xl flex-col overflow-hidden rounded-3xl border bg-card/95 text-foreground shadow-2xl"
           onClick={(e) => e.stopPropagation()}
         >
-          <div className="flex-1 overflow-y-auto p-3 sm:p-5 space-y-4">
+          <div className="flex-1 space-y-4 overflow-y-auto p-3 sm:p-5">
             {/* Imagen principal con botón de regresar arriba-izquierda y lápiz arriba-derecha si es el autor */}
             <div className="relative overflow-hidden rounded-2xl border bg-secondary/40">
               {imageUrl ? (
                 <img
                   src={imageUrl}
                   alt={post.title || description || "Publicación de Moore"}
-                  className="max-h-[62dvh] w-full object-contain bg-black/30"
+                  className="max-h-[60dvh] w-full bg-black/30 object-contain"
                 />
               ) : (
                 <div className="flex min-h-56 items-center justify-center p-6 text-sm text-muted-foreground">
@@ -489,7 +495,7 @@ export function MoorePostDetailModal({
 
       {/* Modal de edición para el autor */}
       <Dialog open={editOpen} onOpenChange={(o) => !o && setEditOpen(false)}>
-        <DialogContent className="rounded-3xl border bg-card/95 backdrop-blur">
+        <DialogContent className="z-[80] rounded-3xl border bg-card/95 backdrop-blur">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2">
               <Pencil className="size-4" /> Editar publicación
@@ -554,6 +560,9 @@ export function MoorePostDetailModal({
       </Dialog>
     </>
   );
+
+  if (typeof document === "undefined") return null;
+  return createPortal(portalContent, document.body);
 }
 
 export function MooreCreatePostModal({
