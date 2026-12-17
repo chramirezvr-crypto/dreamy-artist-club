@@ -73,14 +73,20 @@ function cleanDisplayName(p?: { display_name?: string | null; username?: string 
   return (p?.username ?? "Artista").replace(/^@+/, "");
 }
 
+function formatMessageTime(iso: string) {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return "";
+  return date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false });
+}
+
 function getStatusDotClass(status: MessageStatus) {
   switch (status) {
     case "failed":
       return "bg-red-500";
     case "read":
-      return "bg-emerald-500";
+      return "bg-emerald-400";
     case "delivered":
-      return "bg-amber-400";
+      return "bg-amber-300";
     case "sent":
     default:
       return "bg-zinc-400";
@@ -414,15 +420,14 @@ function ChatRoomPage() {
   }
 
   const headerMeta = (() => {
-    if (!conversation) return { title: "Chat", avatarUrl: null as string | null, isGroup: false };
+    if (!conversation) return { title: "Chat", avatarUrl: null as string | null };
     if (conversation.type === "notices") {
-      return { title: "Avisos", avatarUrl: conversation.avatar_url ?? null, isGroup: false };
+      return { title: "Avisos", avatarUrl: conversation.avatar_url ?? null };
     }
     if (conversation.type === "group") {
       return {
         title: conversation.title || "Grupo",
         avatarUrl: conversation.avatar_url ?? null,
-        isGroup: true,
       };
     }
     const otherId = convMemberIds.find((id) => id !== myId);
@@ -430,7 +435,6 @@ function ChatRoomPage() {
     return {
       title: cleanDisplayName(other),
       avatarUrl: other?.avatar_url ?? null,
-      isGroup: false,
     };
   })();
 
@@ -442,9 +446,9 @@ function ChatRoomPage() {
   })();
 
   return (
-    <div className="flex min-h-[75vh] flex-col justify-between gap-4 pb-20">
-      {/* Encabezado superior: regresar, cápsula con nombre, y menú de opciones */}
-      <div className="sticky top-14 z-10 flex items-center justify-between gap-2 bg-background/80 py-2 backdrop-blur">
+    <div className="mx-auto flex h-dvh max-w-2xl flex-col overflow-hidden bg-background">
+      {/* Encabezado propio de la sala (sin barra superior de la app) */}
+      <header className="flex shrink-0 items-center justify-between gap-2 border-b bg-card/80 px-2 py-2.5 backdrop-blur">
         <div className="flex min-w-0 items-center gap-2">
           <Button
             type="button"
@@ -462,14 +466,12 @@ function ChatRoomPage() {
             className="size-9 shrink-0"
           />
 
-          <div className="rounded-full bg-secondary/75 px-4 py-1.5">
-            <h1 className="truncate text-sm font-bold text-foreground sm:text-base">
-              {headerMeta.title}
-            </h1>
-          </div>
+          <h1 className="truncate text-sm font-bold text-foreground sm:text-base">
+            {headerMeta.title}
+          </h1>
         </div>
 
-        <div className="relative" data-no-swipe="true">
+        <div className="relative">
           <Button
             type="button"
             variant="ghost"
@@ -510,10 +512,10 @@ function ChatRoomPage() {
             </div>
           )}
         </div>
-      </div>
+      </header>
 
-      {/* Mensajes sin cajas divisorias pesadas */}
-      <div className="flex-1 space-y-3 py-2">
+      {/* Área de mensajes desplazable con burbujas estilo WhatsApp */}
+      <div className="flex-1 space-y-2 overflow-y-auto px-3 py-3">
         {isLoading ? (
           <p className="py-10 text-center text-sm text-muted-foreground">Cargando mensajes…</p>
         ) : messages.length === 0 ? (
@@ -525,18 +527,22 @@ function ChatRoomPage() {
             const mine = msg.sender_id === myId;
             const allowDelete = mine || isAdmin;
             const senderName = cleanDisplayName(msg.profiles);
+            const timeLabel = formatMessageTime(msg.created_at);
 
             return (
               <div
                 key={msg.id}
-                className={cn("group flex items-end gap-2", mine ? "justify-end" : "justify-start")}
+                className={cn(
+                  "group flex items-center gap-1.5",
+                  mine ? "justify-end" : "justify-start",
+                )}
               >
                 {allowDelete && mine && (
                   <button
                     type="button"
                     aria-label="Eliminar mensaje"
                     onClick={() => deleteMessage.mutate(msg)}
-                    className="mb-1 rounded-full p-1.5 text-muted-foreground opacity-70 transition-opacity hover:bg-destructive/10 hover:text-destructive group-hover:opacity-100"
+                    className="rounded-full p-1.5 text-muted-foreground/75 transition-colors hover:bg-destructive/10 hover:text-destructive"
                   >
                     <Trash2 className="size-3.5" />
                   </button>
@@ -544,18 +550,18 @@ function ChatRoomPage() {
 
                 <div
                   className={cn(
-                    "max-w-[78%] space-y-1.5 rounded-3xl px-4 py-2.5 text-sm shadow-sm",
+                    "relative max-w-[82%] px-3.5 py-2 text-sm shadow-sm",
                     mine
-                      ? "rounded-br-md bg-primary text-primary-foreground"
-                      : "rounded-bl-md bg-secondary/80 text-foreground",
+                      ? "rounded-2xl rounded-tr-sm bg-emerald-900/75 text-zinc-50 border border-emerald-700/40"
+                      : "rounded-2xl rounded-tl-sm bg-card text-foreground border border-border/70",
                   )}
                 >
                   {!mine && conversation?.type !== "direct" && (
-                    <p className="text-[11px] font-semibold opacity-75">{senderName}</p>
+                    <p className="mb-0.5 text-[11px] font-semibold text-primary">{senderName}</p>
                   )}
 
                   {msg.image_url && (
-                    <div className="overflow-hidden rounded-2xl">
+                    <div className="mb-1.5 overflow-hidden rounded-xl">
                       <img
                         src={msg.image_url}
                         alt={msg.body || "Imagen en chat"}
@@ -563,38 +569,47 @@ function ChatRoomPage() {
                         className="max-h-72 w-full object-cover"
                       />
                       {msg.is_hd_original && (
-                        <span className="mt-1 inline-block rounded-full bg-black/55 px-2 py-0.5 text-[10px] font-bold text-white">
+                        <span className="mt-1 inline-block rounded-full bg-black/60 px-2 py-0.5 text-[10px] font-bold text-amber-300">
                           HD sin compresión
                         </span>
                       )}
                     </div>
                   )}
 
-                  {msg.body && <p className="whitespace-pre-line break-words">{msg.body}</p>}
-
-                  {/* Puntito de estado: gris enviado, amarillo entregado, verde leído, rojo fallido */}
-                  <div className="flex items-center justify-end gap-1.5 pt-0.5">
-                    {msg.status === "failed" && mine && (
-                      <button
-                        type="button"
-                        onClick={() => sendMessage.mutate(msg)}
-                        className="text-[10px] font-semibold underline"
-                      >
-                        Reintentar
-                      </button>
+                  <div className="flex flex-wrap items-end justify-end gap-x-2 gap-y-0.5">
+                    {msg.body && (
+                      <span className="mr-auto whitespace-pre-line break-words leading-snug">
+                        {msg.body}
+                      </span>
                     )}
-                    <span
-                      title={
-                        msg.status === "failed"
-                          ? "No enviado"
-                          : msg.status === "read"
-                            ? "Leído"
-                            : msg.status === "delivered"
-                              ? "Entregado"
-                              : "Enviado"
-                      }
-                      className={cn("inline-block size-2.5 rounded-full", getStatusDotClass(msg.status))}
-                    />
+
+                    <span className="ml-auto inline-flex shrink-0 items-center gap-1 text-[10px] opacity-75">
+                      {msg.status === "failed" && mine && (
+                        <button
+                          type="button"
+                          onClick={() => sendMessage.mutate(msg)}
+                          className="font-semibold underline"
+                        >
+                          Reintentar
+                        </button>
+                      )}
+                      {timeLabel && <span>{timeLabel}</span>}
+                      <span
+                        title={
+                          msg.status === "failed"
+                            ? "No enviado"
+                            : msg.status === "read"
+                              ? "Leído"
+                              : msg.status === "delivered"
+                                ? "Entregado"
+                                : "Enviado"
+                        }
+                        className={cn(
+                          "inline-block size-2 rounded-full",
+                          getStatusDotClass(msg.status),
+                        )}
+                      />
+                    </span>
                   </div>
                 </div>
 
@@ -603,7 +618,7 @@ function ChatRoomPage() {
                     type="button"
                     aria-label="Eliminar mensaje de miembro"
                     onClick={() => deleteMessage.mutate(msg)}
-                    className="mb-1 rounded-full p-1.5 text-muted-foreground opacity-70 transition-opacity hover:bg-destructive/10 hover:text-destructive group-hover:opacity-100"
+                    className="rounded-full p-1.5 text-muted-foreground/75 transition-colors hover:bg-destructive/10 hover:text-destructive"
                   >
                     <Trash2 className="size-3.5" />
                   </button>
@@ -617,14 +632,13 @@ function ChatRoomPage() {
 
       {/* Previsualización de imagen seleccionada con botón circular + cuadrado redondeado HD */}
       {previewUrl && selectedFile && (
-        <div className="space-y-3 rounded-3xl border bg-card/80 p-3.5 shadow-lg backdrop-blur" data-no-swipe="true">
+        <div className="mx-3 mb-2 shrink-0 space-y-2.5 rounded-3xl border bg-card/90 p-3 shadow-lg backdrop-blur">
           <div className="flex items-center justify-between gap-2">
             <span className="truncate text-xs font-medium text-muted-foreground">
               {selectedFile.name}
             </span>
 
-            <div className="flex items-center gap-2.5">
-              {/* Círculo con cuadrado redondeado y leyenda HD: rebota y se ilumina sin compresión */}
+            <div className="flex items-center gap-2">
               <button
                 type="button"
                 aria-pressed={sendUncompressedHd}
@@ -674,13 +688,13 @@ function ChatRoomPage() {
           <img
             src={previewUrl}
             alt="Vista previa antes de enviar"
-            className="mx-auto max-h-56 rounded-2xl object-contain"
+            className="mx-auto max-h-48 rounded-2xl object-contain"
           />
         </div>
       )}
 
-      {/* Barra inferior de mensaje: (+) a la izquierda abre galería por defecto + campo + botón enviar */}
-      <div data-no-swipe="true">
+      {/* Compositor inferior fijo de la sala */}
+      <div className="shrink-0 border-t bg-background/95 px-3 py-2.5 backdrop-blur">
         <input
           ref={galleryInputRef}
           type="file"
@@ -701,7 +715,7 @@ function ChatRoomPage() {
             }}
             className="flex items-center gap-2"
           >
-            <div className="flex flex-1 items-center gap-2 rounded-full border bg-secondary/70 px-2.5 py-1.5">
+            <div className="flex flex-1 items-center gap-2 rounded-full border bg-secondary/75 px-2 py-1.5">
               <button
                 type="button"
                 aria-label="Abrir galería para enviar imagen"
@@ -724,7 +738,7 @@ function ChatRoomPage() {
               type="submit"
               disabled={sendMessage.isPending || (!text.trim() && !selectedFile)}
               aria-label="Enviar mensaje"
-              className="grid size-11 shrink-0 place-items-center rounded-full bg-secondary text-foreground transition-transform hover:bg-primary hover:text-primary-foreground active:scale-95 disabled:opacity-40"
+              className="grid size-11 shrink-0 place-items-center rounded-full bg-emerald-600 text-white transition-transform hover:bg-emerald-500 active:scale-95 disabled:opacity-40"
             >
               <Send className="size-4" />
             </button>
