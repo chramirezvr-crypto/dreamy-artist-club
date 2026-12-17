@@ -293,6 +293,16 @@ export function AvisosModal({
       setCreating(false);
       qc.invalidateQueries({ queryKey: ["announcements-modal"] });
       qc.invalidateQueries({ queryKey: ["latest-announcement-date"] });
+      supabase.functions
+        .invoke("send-push", {
+          body: {
+            broadcast: true,
+            title: `Nuevo aviso: ${title.trim()}`,
+            body: body.trim(),
+            url: "/principal",
+          },
+        })
+        .catch(() => {});
     },
     onError: (err: unknown) => {
       const msg =
