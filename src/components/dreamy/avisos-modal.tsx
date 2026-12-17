@@ -28,8 +28,9 @@ type AvisosTab = "general" | "notifications" | "requests";
 type AnnouncementRow = {
   id: string;
   title: string;
-  body: string;
+  content: string;
   created_at: string;
+  created_by?: string | null;
 };
 
 type UnifiedNotification = {
@@ -72,7 +73,6 @@ export function AvisosModal({
       });
   }, [open, myId, qc]);
 
-  // Al cerrar el modal o cambiar de pestaña, se vuelven a guardar/colapsar las abiertas
   useEffect(() => {
     if (!open) {
       setExpandedIds([]);
@@ -96,9 +96,9 @@ export function AvisosModal({
     queryFn: async () => {
       const { data, error } = await supabase
         .from("announcements")
-        .select("*")
+        .select("id, title, content, created_at, created_by")
         .order("created_at", { ascending: false });
-      if (error) return [] as AnnouncementRow[];
+      if (error) throw error;
       return (data ?? []) as AnnouncementRow[];
     },
   });
@@ -154,7 +154,9 @@ export function AvisosModal({
     queryFn: async () => {
       const { data, error } = await supabase
         .from("friendships")
-        .select("id, user_id, friend_id, status, created_at, profiles!friendships_user_id_fkey(username, display_name)")
+        .select(
+          "id, user_id, friend_id, status, created_at, profiles!friendships_user_id_fkey(username, display_name)",
+        )
         .or(`user_id.eq.${myId},friend_id.eq.${myId}`)
         .order("created_at", { ascending: false })
         .limit(30);
@@ -219,7 +221,10 @@ export function AvisosModal({
         status === "approved" ||
         status === "completed"
       ) {
-        const act = p.activities as { title?: string | null } | { title?: string | null }[] | null;
+        const act = p.activities as
+          | { title?: string | null }
+          | { title?: string | null }[]
+          | null;
         const actTitle = Array.isArray(act) ? act[0]?.title : act?.title;
         items.push({
           id: `part-${String(p.id)}`,
@@ -265,14 +270,19 @@ export function AvisosModal({
 
   const createAnnouncement = useMutation({
     mutationFn: async () => {
-      if (!isAdmin || !myId) return;
+      if (!isAdmin || !myId) {
+        throw new Error("Solo los administradores pueden publicar avisos.");
+      }
       if (!title.trim() || !body.trim()) {
         throw new Error("Completa el título y el contenido del aviso.");
       }
+      const { data: authData } = await supabase.auth.getUser();
+      const authorId = authData.user?.id ?? myId;
+
       const { error } = await supabase.from("announcements").insert({
         title: title.trim(),
-        body: body.trim(),
-        created_by: myId,
+        content: body.trim(),
+        created_by: authorId,
       });
       if (error) throw error;
     },
@@ -285,7 +295,13 @@ export function AvisosModal({
       qc.invalidateQueries({ queryKey: ["latest-announcement-date"] });
     },
     onError: (err: unknown) => {
-      toast.error(err instanceof Error ? err.message : "No se pudo publicar el aviso.");
+      const msg =
+        err && typeof err === "object" && "message" in err
+          ? String((err as { message: unknown }).message)
+          : err instanceof Error
+            ? err.message
+            : "No se pudo publicar el aviso.";
+      toast.error(msg);
     },
   });
 
@@ -295,15 +311,21 @@ export function AvisosModal({
       const { error } = await supabase.from("announcements").delete().eq("id", id);
       if (error) throw error;
     },
-    onSuccess: () => {
+    onSuccess: (_, deletedId) => {
       toast.success("Aviso eliminado");
-      setExpandedIds((prev) => prev.filter((itemId) => itemId !== id));
+      setExpandedIds((prev) => prev.filter((itemId) => itemId !== deletedId));
       qc.invalidateQueries({ queryKey: ["announcements-modal"] });
     },
   });
 
   const reviewMembership = useMutation({
-    mutationFn: async ({ userId, nextStatus }: { userId: string; nextStatus: "approved" | "rejected" }) => {
+    mutationFn: async ({
+      userId,
+      nextStatus,
+    }: {
+      userId: string;
+      nextStatus: "approved" | "rejected";
+    }) => {
       if (!isAdmin) return;
       const { error } = await supabase
         .from("profiles")
@@ -312,7 +334,9 @@ export function AvisosModal({
       if (error) throw error;
     },
     onSuccess: (_, vars) => {
-      toast.success(vars.nextStatus === "approved" ? "Solicitud aprobada" : "Solicitud rechazada");
+      toast.success(
+        vars.nextStatus === "approved" ? "Solicitud aprobada" : "Solicitud rechazada",
+      );
       qc.invalidateQueries({ queryKey: ["pending-membership-requests"] });
       qc.invalidateQueries({ queryKey: ["pending-count"] });
     },
@@ -328,7 +352,6 @@ export function AvisosModal({
           </DialogTitle>
         </DialogHeader>
 
-        {/* Pestañas: Avisos Generales, Notificaciones y (si es admin) Solicitudes */}
         <div
           className={cn(
             "grid gap-1.5 rounded-2xl bg-secondary/65 p-1",
@@ -377,7 +400,6 @@ export function AvisosModal({
           )}
         </div>
 
-        {/* Pestaña 1: Avisos Generales */}
         {tab === "general" && (
           <div className="space-y-4">
             {isAdmin && (
@@ -451,7 +473,7 @@ export function AvisosModal({
                       onClick={() => toggleExpandedItem(a.id)}
                       className={cn(
                         "cursor-pointer rounded-2xl border bg-secondary/45 p-4 transition-colors hover:bg-secondary/60",
-                        isOpen && "border-primary/40 bg-secondary/70 space-y-3",
+                        isOpen && "space-y-3 border-primary/40 bg-secondary/70",
                       )}
                     >
                       <div className="flex items-start justify-between gap-2">
@@ -493,7 +515,7 @@ export function AvisosModal({
                       {isOpen && (
                         <div className="border-t border-border/60 pt-2.5">
                           <p className="whitespace-pre-line text-sm leading-relaxed text-foreground/95">
-                            {a.body}
+                            {a.content}
                           </p>
                         </div>
                       )}
@@ -505,7 +527,6 @@ export function AvisosModal({
           </div>
         )}
 
-        {/* Pestaña 2: Notificaciones (reacciones, entregas de actividad, totems + razón, amistades) */}
         {tab === "notifications" && (
           <div className="space-y-2.5">
             {unifiedNotifications.length === 0 ? (
@@ -527,9 +548,13 @@ export function AvisosModal({
                     <div className="flex items-start gap-3">
                       <div className="mt-0.5 grid size-8 shrink-0 place-items-center rounded-full bg-background/80">
                         {item.kind === "like" && <Heart className="size-4 text-rose-400" />}
-                        {item.kind === "challenge" && <Trophy className="size-4 text-amber-400" />}
+                        {item.kind === "challenge" && (
+                          <Trophy className="size-4 text-amber-400" />
+                        )}
                         {item.kind === "totem" && <Coins className="size-4 text-primary" />}
-                        {item.kind === "friend" && <UserPlus className="size-4 text-emerald-400" />}
+                        {item.kind === "friend" && (
+                          <UserPlus className="size-4 text-emerald-400" />
+                        )}
                         {!["like", "challenge", "totem", "friend"].includes(item.kind) && (
                           <Bell className="size-4 text-muted-foreground" />
                         )}
@@ -568,7 +593,6 @@ export function AvisosModal({
           </div>
         )}
 
-        {/* Pestaña 3: Solicitudes de ingreso a la comunidad (admins) */}
         {tab === "requests" && isAdmin && (
           <div className="space-y-2.5">
             {pendingMembers.length === 0 ? (
