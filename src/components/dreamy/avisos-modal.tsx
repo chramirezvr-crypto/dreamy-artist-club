@@ -41,6 +41,50 @@ type UnifiedNotification = {
   created_at: string;
 };
 
+type PushDispatchPayload =
+  | {
+      broadcast: true;
+      title: string;
+      body: string;
+      url?: string;
+    }
+  | {
+      userId: string;
+      broadcast?: false;
+      title: string;
+      body: string;
+      url?: string;
+    };
+
+async function dispatchPushNotification(payload: PushDispatchPayload): Promise<void> {
+  try {
+    const { error } = await supabase.functions.invoke("send-push", {
+      body: payload,
+    });
+    if (error) {
+      console.warn("No se pudo despachar la notificación push:", error.message);
+    }
+  } catch (err) {
+    console.warn("Error al invocar send-push:", err);
+  }
+}
+
+export async function notifyFriendRequestPush(params: {
+  recipientUserId: string;
+  senderName: string;
+  accepted?: boolean;
+}): Promise<void> {
+  const { recipientUserId, senderName, accepted = false } = params;
+  await dispatchPushNotification({
+    userId: recipientUserId,
+    title: accepted ? "Amistad confirmada" : "Nueva solicitud de amistad",
+    body: accepted
+      ? `${senderName} aceptó tu solicitud de amistad.`
+      : `${senderName} te envió una solicitud de amistad.`,
+    url: "/miembros",
+  });
+}
+
 export function AvisosModal({
   open,
   onOpenChange,
@@ -273,36 +317,37 @@ export function AvisosModal({
       if (!isAdmin || !myId) {
         throw new Error("Solo los administradores pueden publicar avisos.");
       }
-      if (!title.trim() || !body.trim()) {
+      const cleanTitle = title.trim();
+      const cleanContent = body.trim();
+      if (!cleanTitle || !cleanContent) {
         throw new Error("Completa el título y el contenido del aviso.");
       }
       const { data: authData } = await supabase.auth.getUser();
       const authorId = authData.user?.id ?? myId;
 
       const { error } = await supabase.from("announcements").insert({
-        title: title.trim(),
-        content: body.trim(),
+        title: cleanTitle,
+        content: cleanContent,
         created_by: authorId,
       });
       if (error) throw error;
+
+      return { cleanTitle, cleanContent };
     },
-    onSuccess: () => {
+    onSuccess: ({ cleanTitle, cleanContent }) => {
       toast.success("Aviso publicado");
       setTitle("");
       setBody("");
       setCreating(false);
       qc.invalidateQueries({ queryKey: ["announcements-modal"] });
       qc.invalidateQueries({ queryKey: ["latest-announcement-date"] });
-      supabase.functions
-        .invoke("send-push", {
-          body: {
-            broadcast: true,
-            title: `Nuevo aviso: ${title.trim()}`,
-            body: body.trim(),
-            url: "/principal",
-          },
-        })
-        .catch(() => {});
+
+      void dispatchPushNotification({
+        broadcast: true,
+        title: `Nuevo aviso: ${cleanTitle}`,
+        body: cleanContent,
+        url: "/principal",
+      });
     },
     onError: (err: unknown) => {
       const msg =
@@ -344,11 +389,19 @@ export function AvisosModal({
       if (error) throw error;
     },
     onSuccess: (_, vars) => {
-      toast.success(
-        vars.nextStatus === "approved" ? "Solicitud aprobada" : "Solicitud rechazada",
-      );
+      const approved = vars.nextStatus === "approved";
+      toast.success(approved ? "Solicitud aprobada" : "Solicitud rechazada");
       qc.invalidateQueries({ queryKey: ["pending-membership-requests"] });
       qc.invalidateQueries({ queryKey: ["pending-count"] });
+
+      void dispatchPushNotification({
+        userId: vars.userId,
+        title: approved ? "¡Solicitud aprobada!" : "Actualización de solicitud",
+        body: approved
+          ? "Tu solicitud de ingreso a la comunidad fue aprobada."
+          : "Tu solicitud de ingreso no fue aprobada.",
+        url: approved ? "/principal" : "/auth",
+      });
     },
   });
 
