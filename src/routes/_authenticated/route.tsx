@@ -1,7 +1,7 @@
 import { createFileRoute, Link, Outlet, redirect, useNavigate, useRouterState } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Compass, Home, LayoutGrid, Megaphone, MessageCircle, Shield, UserRound, Users } from "lucide-react";
-import { supabase } from "@/integrations/supabase/client";
+import { supabase } from "@/lib/db";
 import { Button } from "@/components/ui/button";
 import { Logo, Totems } from "@/components/dreamy/brand";
 import { useMe } from "@/lib/session";

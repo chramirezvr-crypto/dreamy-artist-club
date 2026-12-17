@@ -14,7 +14,7 @@ import {
   X,
 } from "lucide-react";
 import { toast } from "sonner";
-import { supabase } from "@/integrations/supabase/client";
+import { supabase } from "@/lib/db";
 import { useMe } from "@/lib/session";
 import { formatDate } from "@/lib/dreamy";
 import { Button } from "@/components/ui/button";

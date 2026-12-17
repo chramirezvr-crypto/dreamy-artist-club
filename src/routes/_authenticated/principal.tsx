@@ -1,7 +1,7 @@
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
 import { CalendarClock, ChevronRight, Layers } from "lucide-react";
-import { supabase } from "@/integrations/supabase/client";
+import { supabase } from "@/lib/db";
 import { Badge } from "@/components/ui/badge";
 import { Totems, UserAvatar } from "@/components/dreamy/brand";
 import { useMe } from "@/lib/session";
