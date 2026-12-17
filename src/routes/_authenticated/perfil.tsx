@@ -5,7 +5,8 @@ import {
   Bookmark,
   Camera,
   Check,
-  Coins,
+  ChevronLeft,
+  Download,
   Globe,
   Heart,
   History,
@@ -38,11 +39,21 @@ type ProfileTab = "posts" | "liked" | "saved" | "challenges" | "totems";
 
 type PostSquareItem = {
   id: string;
+  user_id?: string;
+  board_id?: string | null;
   title?: string | null;
   caption?: string | null;
+  description?: string | null;
   image_url?: string | null;
   media_url?: string | null;
-  likes_count?: number | null;
+  created_at?: string;
+  profiles?: {
+    username?: string | null;
+    display_name?: string | null;
+  } | null;
+  moore_boards?: {
+    name?: string | null;
+  } | null;
 };
 
 export const Route = createFileRoute("/_authenticated/perfil")({
@@ -65,15 +76,23 @@ function ProfilePage() {
   const navigate = useNavigate();
   const { data: allTags } = useTags();
 
+  const uid = me?.profile.id;
+
   const [bio, setBio] = useState("");
   const [displayName, setDisplayName] = useState("");
   const [socials, setSocials] = useState<Record<string, string>>({});
+  const [bannerBlur, setBannerBlur] = useState<number>(1);
   const [uploading, setUploading] = useState(false);
   const [uploadingBanner, setUploadingBanner] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
   const [previewOpen, setPreviewOpen] = useState(false);
   const [editorOpen, setEditorOpen] = useState(false);
   const [activeTab, setActiveTab] = useState<ProfileTab>("posts");
+
+  const [selectedPost, setSelectedPost] = useState<PostSquareItem | null>(null);
+  const [editPostOpen, setEditPostOpen] = useState(false);
+  const [editPostTitle, setEditPostTitle] = useState("");
+  const [editPostDesc, setEditPostDesc] = useState("");
 
   const fileRef = useRef<HTMLInputElement>(null);
   const bannerRef = useRef<HTMLInputElement>(null);
@@ -83,10 +102,17 @@ function ProfilePage() {
       setBio(me.profile.bio ?? "");
       setDisplayName(me.profile.display_name ?? "");
       setSocials((me.profile.socials as Record<string, string> | null) ?? {});
+      const profileRecord = me.profile as Record<string, unknown>;
+      const savedLocal = localStorage.getItem(`dreamy_banner_blur_${me.profile.id}`);
+      const rawBlur =
+        typeof profileRecord.banner_blur === "number"
+          ? profileRecord.banner_blur
+          : savedLocal !== null
+            ? Number(savedLocal)
+            : 1;
+      setBannerBlur(Math.min(5, Math.max(0, Number.isFinite(rawBlur) ? rawBlur : 1)));
     }
   }, [me]);
-
-  const uid = me?.profile.id;
 
   const { data: logs } = useQuery({
     queryKey: ["logs", uid],
@@ -132,7 +158,7 @@ function ProfilePage() {
     queryFn: async () => {
       const { data, error } = await supabase
         .from("moore_posts")
-        .select("*")
+        .select("*, profiles(username, display_name), moore_boards(name)")
         .eq("user_id", uid!)
         .order("created_at", { ascending: false });
       if (error) return [] as PostSquareItem[];
@@ -152,7 +178,7 @@ function ProfilePage() {
       const ids = likes.map((l) => l.post_id).filter(Boolean);
       const { data: posts, error: postErr } = await supabase
         .from("moore_posts")
-        .select("*")
+        .select("*, profiles(username, display_name), moore_boards(name)")
         .in("id", ids)
         .order("created_at", { ascending: false });
       if (postErr) return [] as PostSquareItem[];
@@ -172,11 +198,48 @@ function ProfilePage() {
       const ids = saved.map((s) => s.post_id).filter(Boolean);
       const { data: posts, error: postErr } = await supabase
         .from("moore_posts")
-        .select("*")
+        .select("*, profiles(username, display_name), moore_boards(name)")
         .in("id", ids)
         .order("created_at", { ascending: false });
       if (postErr) return [] as PostSquareItem[];
       return (posts ?? []) as PostSquareItem[];
+    },
+  });
+
+  const { data: allMooreFeed = [] } = useQuery({
+    queryKey: ["profile-moore-suggestions"],
+    enabled: Boolean(selectedPost),
+    queryFn: async () => {
+      const { data, error } = await supabase
+        .from("moore_posts")
+        .select("*, profiles(username, display_name), moore_boards(name)")
+        .order("created_at", { ascending: false })
+        .limit(40);
+      if (error) return [] as PostSquareItem[];
+      return (data ?? []) as PostSquareItem[];
+    },
+  });
+
+  const { data: allMooreLikes = [] } = useQuery({
+    queryKey: ["profile-all-moore-likes"],
+    enabled: !!uid,
+    queryFn: async () => {
+      const { data, error } = await supabase.from("moore_likes").select("post_id, user_id");
+      if (error) return [] as Array<{ post_id: string; user_id: string }>;
+      return (data ?? []) as Array<{ post_id: string; user_id: string }>;
+    },
+  });
+
+  const { data: mySavedIds = [] } = useQuery({
+    queryKey: ["profile-saved-ids", uid],
+    enabled: !!uid,
+    queryFn: async () => {
+      const { data, error } = await supabase
+        .from("moore_saved_posts")
+        .select("post_id")
+        .eq("user_id", uid!);
+      if (error) return [] as string[];
+      return (data ?? []).map((r) => String(r.post_id));
     },
   });
 
@@ -194,21 +257,41 @@ function ProfilePage() {
     },
   });
 
-  const totalReactions = useMemo(() => {
-    return uploadedPosts.reduce((acc, p) => acc + (Number(p.likes_count) || 0), 0);
-  }, [uploadedPosts]);
+  // Suma real de Me gusta recibidos en todas las publicaciones subidas por el usuario
+  const totalLikesReceived = useMemo(() => {
+    if (!uploadedPosts.length) return 0;
+    const myPostIds = new Set(uploadedPosts.map((p) => p.id));
+    return allMooreLikes.filter((l) => myPostIds.has(l.post_id)).length;
+  }, [uploadedPosts, allMooreLikes]);
 
   const save = useMutation({
     mutationFn: async () => {
+      if (!uid) return;
+      const clampedBlur = Math.min(5, Math.max(0, Math.round(bannerBlur)));
+      localStorage.setItem(`dreamy_banner_blur_${uid}`, String(clampedBlur));
+
       const { error } = await supabase
         .from("profiles")
         .update({
           bio: bio.trim() || null,
           display_name: displayName.trim() || null,
           socials: cleanSocials(socials),
+          banner_blur: clampedBlur,
         })
-        .eq("id", uid!);
-      if (error) throw error;
+        .eq("id", uid);
+
+      if (error) {
+        // Si la tabla aún no tiene columna banner_blur, guarda el resto sin fallar
+        const { error: fallbackErr } = await supabase
+          .from("profiles")
+          .update({
+            bio: bio.trim() || null,
+            display_name: displayName.trim() || null,
+            socials: cleanSocials(socials),
+          })
+          .eq("id", uid);
+        if (fallbackErr) throw fallbackErr;
+      }
     },
     onSuccess: () => {
       toast.success("Perfil actualizado");
@@ -228,6 +311,90 @@ function ProfilePage() {
     },
     onSuccess: () => qc.invalidateQueries({ queryKey: ["my-tags", uid] }),
     onError: () => toast.error("No se pudo actualizar tus tags"),
+  });
+
+  const togglePostLike = useMutation({
+    mutationFn: async (postId: string) => {
+      if (!uid) return;
+      const exists = allMooreLikes.some((l) => l.post_id === postId && l.user_id === uid);
+      if (exists) {
+        const { error } = await supabase
+          .from("moore_likes")
+          .delete()
+          .eq("post_id", postId)
+          .eq("user_id", uid);
+        if (error) throw error;
+      } else {
+        const { error } = await supabase.from("moore_likes").insert({
+          post_id: postId,
+          user_id: uid,
+        });
+        if (error) throw error;
+      }
+    },
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["profile-all-moore-likes"] });
+      qc.invalidateQueries({ queryKey: ["profile-liked-posts", uid] });
+      qc.invalidateQueries({ queryKey: ["moore-likes"] });
+    },
+    onError: () => toast.error("No se pudo actualizar el me gusta"),
+  });
+
+  const togglePostSave = useMutation({
+    mutationFn: async (postId: string) => {
+      if (!uid) return false;
+      const exists = mySavedIds.includes(postId);
+      if (exists) {
+        const { error } = await supabase
+          .from("moore_saved_posts")
+          .delete()
+          .eq("post_id", postId)
+          .eq("user_id", uid);
+        if (error) throw error;
+        return false;
+      } else {
+        const { error } = await supabase.from("moore_saved_posts").insert({
+          post_id: postId,
+          user_id: uid,
+        });
+        if (error) throw error;
+        return true;
+      }
+    },
+    onSuccess: (nowSaved) => {
+      toast.success(nowSaved ? "Guardada en tu perfil" : "Quitada de guardados");
+      qc.invalidateQueries({ queryKey: ["profile-saved-ids", uid] });
+      qc.invalidateQueries({ queryKey: ["profile-saved-posts", uid] });
+    },
+    onError: () => toast.error("No se pudo guardar"),
+  });
+
+  const updatePost = useMutation({
+    mutationFn: async () => {
+      if (!selectedPost || !uid) return;
+      const cleanDesc = editPostDesc.trim() || null;
+      const { data: updated, error } = await supabase
+        .from("moore_posts")
+        .update({
+          title: editPostTitle.trim() || null,
+          caption: cleanDesc,
+          description: cleanDesc,
+        })
+        .eq("id", selectedPost.id)
+        .eq("user_id", uid)
+        .select("*, profiles(username, display_name), moore_boards(name)")
+        .single();
+      if (error) throw error;
+      return updated as PostSquareItem;
+    },
+    onSuccess: (updated) => {
+      toast.success("Publicación actualizada");
+      setSelectedPost(updated);
+      setEditPostOpen(false);
+      qc.invalidateQueries({ queryKey: ["profile-uploaded-posts", uid] });
+      qc.invalidateQueries({ queryKey: ["moore-posts"] });
+    },
+    onError: () => toast.error("No se pudo editar la publicación"),
   });
 
   async function handleSignOut() {
@@ -315,6 +482,38 @@ function ProfilePage() {
     }
   }
 
+  async function downloadImage(url: string, name: string) {
+    try {
+      const res = await fetch(url);
+      const blob = await res.blob();
+      const objUrl = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = objUrl;
+      a.download = `${name.toLowerCase().replace(/\s+/g, "-") || "obra"}.jpg`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(objUrl);
+      toast.success("Imagen descargada");
+    } catch {
+      window.open(url, "_blank", "noopener,noreferrer");
+    }
+  }
+
+  const relatedSuggestions = useMemo(() => {
+    if (!selectedPost) return [] as PostSquareItem[];
+    const pool = allMooreFeed.length > 0 ? allMooreFeed : uploadedPosts;
+    const others = pool.filter((p) => p.id !== selectedPost.id);
+    const sameBoard = selectedPost.board_id
+      ? others.filter((p) => p.board_id === selectedPost.board_id)
+      : [];
+    const rest = others.filter(
+      (p) => !selectedPost.board_id || p.board_id !== selectedPost.board_id,
+    );
+    const ordered = [...sameBoard, ...rest];
+    return ordered.slice(0, Math.max(10, Math.min(18, ordered.length)));
+  }, [selectedPost, allMooreFeed, uploadedPosts]);
+
   if (!me) return <p className="text-muted-foreground">Cargando…</p>;
 
   const savedSocials = (me.profile.socials as Record<string, string> | null) ?? {};
@@ -325,14 +524,15 @@ function ProfilePage() {
 
   return (
     <div className="space-y-4">
-      {/* Tarjeta principal con banner difuminado fundido */}
+      {/* Tarjeta principal con banner difuminado configurable (0 a 5) */}
       <section className="relative overflow-hidden rounded-3xl border bg-card/70 backdrop-blur">
         <div className="relative h-36 w-full overflow-hidden bg-gradient-to-br from-primary/35 via-secondary/70 to-card sm:h-44">
           {bannerUrl && (
             <img
               src={bannerUrl}
               alt="Banner de perfil"
-              className="h-full w-full scale-105 object-cover blur-[1.5px]"
+              style={{ filter: `blur(${bannerBlur * 1.5}px)` }}
+              className="h-full w-full scale-105 object-cover transition-[filter] duration-150"
             />
           )}
           <div className="pointer-events-none absolute inset-0 bg-gradient-to-b from-black/15 via-card/55 to-card" />
@@ -426,27 +626,27 @@ function ProfilePage() {
             )}
           </div>
 
-          {/* Contadores: Amigos, Dreamy totems (en burbuja compacta) y Reacciones */}
-          <div className="flex flex-wrap items-center gap-2 text-xs sm:text-sm">
-            <div className="inline-flex items-center gap-1.5 rounded-full border bg-secondary/65 px-3 py-1.5">
-              <Users className="size-3.5 text-muted-foreground" />
+          {/* Contadores alineados en fila: Amigos, Totems y Me gusta */}
+          <div className="grid grid-cols-3 gap-1.5 text-xs">
+            <div className="flex min-w-0 items-center justify-center gap-1 rounded-full border bg-secondary/65 px-2.5 py-1.5">
+              <Users className="size-3.5 shrink-0 text-muted-foreground" />
               <span className="font-bold">{friendsCount}</span>
-              <span className="text-muted-foreground">Amigos</span>
+              <span className="truncate text-muted-foreground">Amigos</span>
             </div>
 
             <div
-              className="inline-flex items-center gap-1.5 rounded-full border bg-secondary/65 px-3 py-1.5"
+              className="flex min-w-0 items-center justify-center gap-1 rounded-full border bg-secondary/65 px-2.5 py-1.5"
               data-testid="totem-balance"
             >
-              <TotemIcon className="size-4" />
+              <TotemIcon className="size-3.5 shrink-0" />
               <span className="font-bold">{me.profile.totems}</span>
-              <span className="text-muted-foreground">Totems</span>
+              <span className="truncate text-muted-foreground">Totems</span>
             </div>
 
-            <div className="inline-flex items-center gap-1.5 rounded-full border bg-secondary/65 px-3 py-1.5">
-              <Heart className="size-3.5 text-rose-400" />
-              <span className="font-bold">{totalReactions}</span>
-              <span className="text-muted-foreground">Reacciones</span>
+            <div className="flex min-w-0 items-center justify-center gap-1 rounded-full border bg-secondary/65 px-2.5 py-1.5">
+              <Heart className="size-3.5 shrink-0 text-rose-400" />
+              <span className="font-bold">{totalLikesReceived}</span>
+              <span className="truncate text-muted-foreground">Me gusta</span>
             </div>
           </div>
 
@@ -570,7 +770,7 @@ function ProfilePage() {
           </button>
         </div>
 
-        {/* Primeros 3 íconos: cuadrícula cuadrada igual al Moore */}
+        {/* Primeros 3 íconos: cuadrícula cuadrada; al oprimir abre visor estilo Moore */}
         {(activeTab === "posts" || activeTab === "liked" || activeTab === "saved") && (
           <div>
             {squareItems.length ? (
@@ -578,9 +778,11 @@ function ProfilePage() {
                 {squareItems.map((item) => {
                   const src = item.image_url || item.media_url;
                   return (
-                    <div
+                    <button
                       key={item.id}
-                      className="aspect-square overflow-hidden rounded-xl bg-secondary/50"
+                      type="button"
+                      onClick={() => setSelectedPost(item)}
+                      className="aspect-square overflow-hidden rounded-xl bg-secondary/50 text-left transition-transform active:scale-95"
                     >
                       {src ? (
                         <img
@@ -594,7 +796,7 @@ function ProfilePage() {
                           {item.title || item.caption || "Publicación"}
                         </div>
                       )}
-                    </div>
+                    </button>
                   );
                 })}
               </div>
@@ -670,20 +872,221 @@ function ProfilePage() {
             )}
           </div>
         )}
-
-        <div className="pt-2">
-          <Button
-            type="button"
-            variant="outline"
-            disabled={signingOut}
-            onClick={handleSignOut}
-            className="w-full justify-center gap-2 rounded-full"
-          >
-            <LogOut className="size-4" />
-            {signingOut ? "Cerrando sesión…" : "Cerrar sesión"}
-          </Button>
-        </div>
       </section>
+
+      {/* Cerrar sesión separado de la barra de contenido */}
+      <section className="rounded-3xl border bg-card/70 p-4 backdrop-blur">
+        <Button
+          type="button"
+          variant="outline"
+          disabled={signingOut}
+          onClick={handleSignOut}
+          className="w-full justify-center gap-2 rounded-full"
+        >
+          <LogOut className="size-4" />
+          {signingOut ? "Cerrando sesión…" : "Cerrar sesión"}
+        </Button>
+      </section>
+
+      {/* Visor de publicación estilo Moore al oprimir una publicación */}
+      {selectedPost && (() => {
+        const postSrc = selectedPost.image_url || selectedPost.media_url || "";
+        const postLikesCount = allMooreLikes.filter((l) => l.post_id === selectedPost.id).length;
+        const likedByMe = Boolean(
+          uid && allMooreLikes.some((l) => l.post_id === selectedPost.id && l.user_id === uid),
+        );
+        const savedByMe = mySavedIds.includes(selectedPost.id);
+        const isOwner = Boolean(uid && selectedPost.user_id === uid);
+        const descText = (selectedPost.description ?? selectedPost.caption ?? "").trim();
+
+        return (
+          <div
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-2 backdrop-blur-sm sm:p-4"
+            onClick={() => setSelectedPost(null)}
+          >
+            <div
+              className="flex h-[93dvh] w-full max-w-2xl flex-col overflow-hidden rounded-3xl border bg-card/95 text-foreground shadow-2xl"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex-1 space-y-4 overflow-y-auto p-3 sm:p-5">
+                <div className="relative overflow-hidden rounded-2xl border bg-black/30">
+                  {postSrc ? (
+                    <img
+                      src={postSrc}
+                      alt={selectedPost.title || descText || "Publicación"}
+                      className="max-h-[62dvh] w-full object-contain"
+                    />
+                  ) : (
+                    <div className="flex min-h-52 items-center justify-center p-6 text-sm text-muted-foreground">
+                      Sin imagen
+                    </div>
+                  )}
+
+                  <button
+                    type="button"
+                    aria-label="Regresar"
+                    onClick={() => setSelectedPost(null)}
+                    className="absolute left-3 top-3 z-10 grid size-10 place-items-center rounded-full bg-background/85 text-foreground shadow-md backdrop-blur transition-transform active:scale-95"
+                  >
+                    <ChevronLeft className="size-5" />
+                  </button>
+
+                  {isOwner && (
+                    <button
+                      type="button"
+                      aria-label="Editar publicación"
+                      onClick={() => {
+                        setEditPostTitle(selectedPost.title ?? "");
+                        setEditPostDesc(descText);
+                        setEditPostOpen(true);
+                      }}
+                      className="absolute right-3 top-3 z-10 grid size-10 place-items-center rounded-full bg-background/85 text-foreground shadow-md backdrop-blur transition-transform active:scale-95"
+                    >
+                      <Pencil className="size-4" />
+                    </button>
+                  )}
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border bg-secondary/45 px-3.5 py-2.5">
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => togglePostLike.mutate(selectedPost.id)}
+                      className={cn(
+                        "inline-flex items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-xs font-semibold transition-colors",
+                        likedByMe
+                          ? "border-rose-500/40 bg-rose-500/15 text-rose-400"
+                          : "bg-background/70 text-foreground hover:bg-background",
+                      )}
+                    >
+                      <Heart className={cn("size-4", likedByMe && "fill-current")} />
+                      <span>Me gusta</span>
+                      <span className="font-bold">{postLikesCount}</span>
+                    </button>
+
+                    {postSrc && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          downloadImage(postSrc, selectedPost.title || "publicacion-moore")
+                        }
+                        className="inline-flex items-center gap-1.5 rounded-full border bg-background/70 px-3.5 py-1.5 text-xs font-semibold text-foreground transition-colors hover:bg-background"
+                      >
+                        <Download className="size-4" />
+                        Descargar
+                      </button>
+                    )}
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => togglePostSave.mutate(selectedPost.id)}
+                    className={cn(
+                      "inline-flex items-center gap-1.5 rounded-full px-4 py-1.5 text-xs font-bold transition-colors",
+                      savedByMe
+                        ? "bg-primary text-primary-foreground"
+                        : "bg-dream text-primary-foreground shadow-sm",
+                    )}
+                  >
+                    <Bookmark className={cn("size-4", savedByMe && "fill-current")} />
+                    {savedByMe ? "Guardado" : "Guardar"}
+                  </button>
+                </div>
+
+                {(selectedPost.title || descText) && (
+                  <div className="space-y-1.5 rounded-2xl border bg-secondary/35 p-4">
+                    {selectedPost.title && (
+                      <h2 className="text-lg font-bold">{selectedPost.title}</h2>
+                    )}
+                    {descText && (
+                      <p className="whitespace-pre-line text-sm text-foreground/90">
+                        {descText}
+                      </p>
+                    )}
+                  </div>
+                )}
+
+                {relatedSuggestions.length > 0 && (
+                  <div className="space-y-2.5 pt-1">
+                    <h3 className="text-sm font-bold">Más para explorar</h3>
+                    <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3">
+                      {relatedSuggestions.map((rel) => {
+                        const relSrc = rel.image_url || rel.media_url || "";
+                        return (
+                          <button
+                            key={rel.id}
+                            type="button"
+                            onClick={() => setSelectedPost(rel)}
+                            className="group relative aspect-[3/4] overflow-hidden rounded-2xl border bg-secondary/50 text-left transition-transform active:scale-95"
+                          >
+                            {relSrc ? (
+                              <img
+                                src={relSrc}
+                                alt={rel.title || "Sugerencia"}
+                                loading="lazy"
+                                className="h-full w-full object-cover transition-transform duration-200 group-hover:scale-105"
+                              />
+                            ) : (
+                              <div className="flex h-full w-full items-center justify-center p-2 text-center text-xs text-muted-foreground">
+                                {rel.title || "Publicación"}
+                              </div>
+                            )}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* Modal: Editar publicación propia desde el visor */}
+      <Dialog open={editPostOpen} onOpenChange={(o) => !o && setEditPostOpen(false)}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
+              <Pencil className="size-4" /> Editar publicación
+            </DialogTitle>
+          </DialogHeader>
+          <form
+            className="space-y-4"
+            onSubmit={(e) => {
+              e.preventDefault();
+              updatePost.mutate();
+            }}
+          >
+            <div className="space-y-2">
+              <Label htmlFor="edit-profile-post-title">Título</Label>
+              <Input
+                id="edit-profile-post-title"
+                value={editPostTitle}
+                onChange={(e) => setEditPostTitle(e.target.value)}
+                maxLength={100}
+              />
+            </div>
+            <div className="space-y-2">
+              <Label htmlFor="edit-profile-post-desc">Descripción (#tags y @menciones)</Label>
+              <Textarea
+                id="edit-profile-post-desc"
+                value={editPostDesc}
+                onChange={(e) => setEditPostDesc(e.target.value)}
+                rows={4}
+                maxLength={320}
+              />
+            </div>
+            <Button
+              type="submit"
+              disabled={updatePost.isPending}
+              className="w-full rounded-full bg-dream"
+            >
+              {updatePost.isPending ? "Guardando…" : "Guardar cambios"}
+            </Button>
+          </form>
+        </DialogContent>
+      </Dialog>
 
       {/* Modal: Editor de perfil */}
       <Dialog open={editorOpen} onOpenChange={(o) => !o && setEditorOpen(false)}>
@@ -721,6 +1124,32 @@ function ProfilePage() {
                 maxLength={280}
                 placeholder="Cuéntanos qué te inspira…"
               />
+            </div>
+
+            {/* Barra del 0 al 5 para el difuminado del banner */}
+            <div className="space-y-2 rounded-2xl border bg-secondary/35 p-3.5">
+              <div className="flex items-center justify-between gap-2">
+                <Label htmlFor="banner-blur-slider" className="text-sm font-medium">
+                  Difuminado del banner
+                </Label>
+                <span className="rounded-full bg-background px-2.5 py-0.5 text-xs font-bold text-primary">
+                  {bannerBlur} / 5
+                </span>
+              </div>
+              <input
+                id="banner-blur-slider"
+                type="range"
+                min={0}
+                max={5}
+                step={1}
+                value={bannerBlur}
+                onChange={(e) => setBannerBlur(Number(e.target.value))}
+                className="h-2 w-full cursor-pointer accent-primary"
+              />
+              <div className="flex justify-between text-[11px] text-muted-foreground">
+                <span>0 (Nítido)</span>
+                <span>5 (Muy difuminado)</span>
+              </div>
             </div>
 
             <div className="space-y-3">
