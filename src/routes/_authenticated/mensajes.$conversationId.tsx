@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { CSSProperties, PointerEvent } from "react";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -131,6 +132,20 @@ export const Route = createFileRoute("/_authenticated/mensajes/$conversationId")
   }),
   component: ChatRoomPage,
 });
+
+function toCssUrl(rawUrl?: string | null): string | null {
+  if (!rawUrl) return null;
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return null;
+  if (
+    trimmed.startsWith("data:image/") ||
+    /^https?:\/\//i.test(trimmed) ||
+    trimmed.startsWith("/")
+  ) {
+    return `url("${trimmed.replace(/"/g, "%22").replace(/[\r\n]/g, "")}")`;
+  }
+  return null;
+}
 
 function cleanDisplayName(p?: { display_name?: string | null; username?: string | null } | null) {
   const display = p?.display_name?.trim();
@@ -323,8 +338,8 @@ function ChatRoomPage() {
     const savedNick = localStorage.getItem(`dreamy_chat_nick_${conversationId}`);
     if (savedNick) setNickname(savedNick);
 
-    const savedBg = localStorage.getItem(`dreamy_chat_bg_${conversationId}`);
-    if (savedBg) setPersonalBgUrl(savedBg);
+    const savedBg = localStorage.getItem(`dreamy_chat_bg_${conversationId}`)?.trim() || null;
+    setPersonalBgUrl(savedBg);
 
     const savedRetention = localStorage.getItem(`dreamy_chat_retention_${conversationId}`);
     if (savedRetention === "20") setRetentionLimit(20);
@@ -387,11 +402,12 @@ function ChatRoomPage() {
         const bg = row.background_color || "#1a1530";
         const glow = row.glow_color || "#a9a6f0";
         const primary = row.primary_color || "#14532d";
+        const safeBgUrl = toCssUrl(row.background_url);
         return {
           id: String(row.id),
           name: String(row.name || "Tema"),
-          bgStyle: row.background_url
-            ? `linear-gradient(180deg, rgba(10,12,20,0.45), rgba(10,12,20,0.75)), url("${row.background_url}") center / cover no-repeat`
+          bgStyle: safeBgUrl
+            ? `linear-gradient(180deg, rgba(10,12,20,0.45), rgba(10,12,20,0.75)), ${safeBgUrl}`
             : `radial-gradient(circle at top, ${glow}38, ${bg} 72%)`,
           mineBgColor: primary,
           otherBgColor: bg,
@@ -410,13 +426,27 @@ function ChatRoomPage() {
     [adminThemes, effectiveThemeId],
   );
 
-  const effectiveBgStyle = useMemo(() => {
-    if (themeLockedByAdmin) return activeTheme.bgStyle;
-    if (personalBgUrl) {
-      return `linear-gradient(180deg, rgba(10,12,20,0.42), rgba(10,12,20,0.72)), url("${personalBgUrl}") center / cover no-repeat`;
+  const backgroundLayerStyle = useMemo<CSSProperties>(() => {
+    const personalCssUrl = !themeLockedByAdmin ? toCssUrl(personalBgUrl) : null;
+
+    if (personalCssUrl) {
+      return {
+        backgroundColor: activeTheme.otherBgColor || "#0d1117",
+        backgroundImage: `linear-gradient(180deg, rgba(10,12,20,0.35), rgba(10,12,20,0.68)), ${personalCssUrl}`,
+        backgroundSize: "cover",
+        backgroundPosition: "center",
+        backgroundRepeat: "no-repeat",
+      };
     }
-    return activeTheme.bgStyle;
-  }, [themeLockedByAdmin, personalBgUrl, activeTheme.bgStyle]);
+
+    return {
+      backgroundColor: activeTheme.otherBgColor || "#0d1117",
+      backgroundImage: activeTheme.bgStyle,
+      backgroundSize: "cover",
+      backgroundPosition: "center",
+      backgroundRepeat: "no-repeat",
+    };
+  }, [themeLockedByAdmin, personalBgUrl, activeTheme]);
 
   const { data: members = [] } = useQuery({
     queryKey: ["chat-room-members"],
@@ -908,7 +938,7 @@ function ChatRoomPage() {
     navigate({ to: "/mensajes" });
   }
 
-  function handleDoubleTapMessage(msg: MessageRow, e: React.PointerEvent<HTMLDivElement>) {
+  function handleDoubleTapMessage(msg: MessageRow, e: PointerEvent<HTMLDivElement>) {
     const now = Date.now();
     const prev = lastTapRef.current;
     if (prev && prev.id === msg.id && now - prev.time < 280) {
@@ -965,10 +995,12 @@ function ChatRoomPage() {
           if (!open) handleBackToMessages();
         }}
       >
-        <DialogContent
-          style={{ backgroundImage: isBubbles ? effectiveBgStyle : undefined }}
-          className="flex h-[100dvh] w-[100vw] max-w-none flex-col overflow-hidden rounded-none border-0 bg-background p-0 text-foreground shadow-none [&>button]:hidden"
-        >
+        <DialogContent className="flex h-[100dvh] w-[100vw] max-w-none flex-col overflow-hidden rounded-none border-0 bg-transparent p-0 text-foreground shadow-none [&>button]:hidden">
+          <div
+            aria-hidden="true"
+            style={backgroundLayerStyle}
+            className="pointer-events-none fixed inset-0 z-0"
+          />
           <DialogTitle className="sr-only">{headerMeta.title}</DialogTitle>
 
           {/* Encabezado con z-40 para que el menú de 3 puntos nunca quede detrás de las burbujas */}
@@ -1226,7 +1258,7 @@ function ChatRoomPage() {
           )}
 
           {/* Área de mensajes */}
-          <div className="relative z-10 flex-1 space-y-2 overflow-y-auto px-3 py-3">
+          <div className="relative z-10 flex-1 space-y-2 overflow-y-auto bg-transparent px-3 py-3">
             {isLoading ? (
               <p className="py-10 text-center text-sm text-muted-foreground">Cargando mensajes…</p>
             ) : messages.length === 0 ? (
