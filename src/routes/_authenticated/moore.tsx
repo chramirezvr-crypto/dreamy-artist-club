@@ -734,47 +734,45 @@ function MoorePage() {
               </div>
 
               {/* Botones debajo de la imagen: Me gusta, Descargar y Guardar */}
-              <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border bg-secondary/45 px-3.5 py-2.5">
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    disabled={toggleLike.isPending}
-                    onClick={() => toggleLike.mutate(activeViewerPost.id)}
-                    className={cn(
-                      "inline-flex items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-xs font-semibold transition-colors",
-                      viewerLikedByMe
-                        ? "border-rose-500/40 bg-rose-500/15 text-rose-400"
-                        : "bg-background/70 text-foreground hover:bg-background",
-                    )}
+              <div className="grid grid-cols-3 gap-1.5 rounded-2xl border bg-secondary/45 p-2">
+                <button
+                  type="button"
+                  disabled={toggleLike.isPending}
+                  onClick={() => toggleLike.mutate(activeViewerPost.id)}
+                  className={cn(
+                    "inline-flex min-w-0 items-center justify-center gap-1 whitespace-nowrap rounded-full border px-2 py-2 text-[11px] font-semibold transition-colors sm:px-3.5 sm:text-xs",
+                    viewerLikedByMe
+                    ? "border-rose-500/40 bg-rose-500/15 text-rose-400"
+                    : "bg-background/70 text-foreground hover:bg-background",
+                  )}
                   >
-                    <Heart className={cn("size-4", viewerLikedByMe && "fill-current")} />
-                    <span>Me gusta</span>
-                    <span className="font-bold">{viewerPostLikes.length}</span>
-                  </button>
+                  <Heart className={cn("size-3.5 shrink-0", viewerLikedByMe && "fill-current")} />
+                  <span className="truncate">Me gusta</span>
+                  <span className="font-bold">{viewerPostLikes.length}</span>
+                </button>
 
-                  <button
-                    type="button"
-                    onClick={() => handleDownloadPostImage(activeViewerPost)}
-                    className="inline-flex items-center gap-1.5 rounded-full border bg-background/70 px-3.5 py-1.5 text-xs font-semibold text-foreground transition-colors hover:bg-background"
+                <button
+                  type="button"
+                  onClick={() => handleDownloadPostImage(activeViewerPost)}
+                  className="inline-flex min-w-0 items-center justify-center gap-1 whitespace-nowrap rounded-full border bg-background/70 px-2 py-2 text-[11px] font-semibold text-foreground transition-colors hover:bg-background sm:px-3.5 sm:text-xs"
                   >
-                    <Download className="size-4" />
-                    Descargar
-                  </button>
-                </div>
+                  <Download className="size-3.5 shrink-0" />
+                  <span className="truncate">Descargar</span>
+                </button>
 
                 <button
                   type="button"
                   disabled={toggleSavePost.isPending}
                   onClick={() => toggleSavePost.mutate(activeViewerPost.id)}
                   className={cn(
-                    "inline-flex items-center gap-1.5 rounded-full px-4 py-1.5 text-xs font-bold transition-colors",
+                    "inline-flex min-w-0 items-center justify-center gap-1 whitespace-nowrap rounded-full px-2 py-2 text-[11px] font-bold transition-colors sm:px-4 sm:text-xs",
                     viewerSavedByMe
-                      ? "bg-primary text-primary-foreground"
-                      : "bg-dream text-primary-foreground shadow-sm",
+                    ? "bg-primary text-primary-foreground"
+                    : "bg-dream text-primary-foreground shadow-sm",
                   )}
-                >
-                  <Bookmark className={cn("size-4", viewerSavedByMe && "fill-current")} />
-                  {viewerSavedByMe ? "Guardado" : "Guardar"}
+                  >
+                  <Bookmark className={cn("size-3.5 shrink-0", viewerSavedByMe && "fill-current")} />
+                  <span className="truncate">{viewerSavedByMe ? "Guardado" : "Guardar"}</span>
                 </button>
               </div>
 
