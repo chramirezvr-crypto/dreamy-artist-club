@@ -947,52 +947,54 @@ function ProfilePage() {
 
             {selectedPost && (
               <>
-                <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border bg-secondary/45 px-3.5 py-2.5">
-                  <div className="flex items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() => togglePostLike.mutate(selectedPost.id)}
-                      className={cn(
-                        "inline-flex items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-xs font-semibold transition-colors",
-                        selectedLikedByMe
-                          ? "border-rose-500/40 bg-rose-500/15 text-rose-400"
-                          : "bg-background/70 text-foreground hover:bg-background",
-                      )}
-                    >
-                      <Heart className={cn("size-4", selectedLikedByMe && "fill-current")} />
-                      <span>Me gusta</span>
-                      <span className="font-bold">{selectedPostLikesCount}</span>
-                    </button>
-
-                    {selectedPostSrc && (
-                      <button
-                        type="button"
-                        onClick={() =>
-                          downloadImage(
-                            selectedPostSrc,
-                            selectedPost.title || "publicacion-moore",
-                          )
-                        }
-                        className="inline-flex items-center gap-1.5 rounded-full border bg-background/70 px-3.5 py-1.5 text-xs font-semibold text-foreground transition-colors hover:bg-background"
-                      >
-                        <Download className="size-4" />
-                        Descargar
-                      </button>
+                <div className="grid grid-cols-3 gap-1.5 rounded-2xl border bg-secondary/45 p-2">
+                  <button
+                    type="button"
+                    disabled={togglePostLike.isPending}
+                    onClick={() => togglePostLike.mutate(selectedPost.id)}
+                    className={cn(
+                      "inline-flex min-w-0 items-center justify-center gap-1 whitespace-nowrap rounded-full border px-2 py-2 text-[11px] font-semibold transition-colors sm:px-3.5 sm:text-xs",
+                      selectedLikedByMe
+                      ? "border-rose-500/40 bg-rose-500/15 text-rose-400"
+                      : "bg-background/70 text-foreground hover:bg-background",
                     )}
-                  </div>
+                    >
+                    <Heart className={cn("size-3.5 shrink-0", selectedLikedByMe && "fill-current")} />
+                    <span className="truncate">Me gusta</span>
+                    <span className="font-bold">{selectedPostLikesCount}</span>
+                  </button>
+
+                  {selectedPostSrc ? (
+                <button
+                  type="button"
+                  onClick={() =>
+                    downloadImage(
+                      selectedPostSrc,
+                      selectedPost.title || "publicacion-moore",
+                    )
+                  }
+                  className="inline-flex min-w-0 items-center justify-center gap-1 whitespace-nowrap rounded-full border bg-background/70 px-2 py-2 text-[11px] font-semibold text-foreground transition-colors hover:bg-background sm:px-3.5 sm:text-xs"
+                  >
+                  <Download className="size-3.5 shrink-0" />
+                  <span className="truncate">Descargar</span>
+                </button>
+              ) : (
+                <div />
+              )}
 
                   <button
                     type="button"
+                    disabled={togglePostSave.isPending}
                     onClick={() => togglePostSave.mutate(selectedPost.id)}
                     className={cn(
-                      "inline-flex items-center gap-1.5 rounded-full px-4 py-1.5 text-xs font-bold transition-colors",
+                      "inline-flex min-w-0 items-center justify-center gap-1 whitespace-nowrap rounded-full px-2 py-2 text-[11px] font-bold transition-colors sm:px-4 sm:text-xs",
                       selectedSavedByMe
-                        ? "bg-primary text-primary-foreground"
-                        : "bg-dream text-primary-foreground shadow-sm",
+                      ? "bg-primary text-primary-foreground"
+                      : "bg-dream text-primary-foreground shadow-sm",
                     )}
-                  >
-                    <Bookmark className={cn("size-4", selectedSavedByMe && "fill-current")} />
-                    {selectedSavedByMe ? "Guardado" : "Guardar"}
+                    >
+                    <Bookmark className={cn("size-3.5 shrink-0", selectedSavedByMe && "fill-current")} />
+                    <span className="truncate">{selectedSavedByMe ? "Guardado" : "Guardar"}</span>
                   </button>
                 </div>
 
