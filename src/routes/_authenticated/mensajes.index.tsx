@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -454,6 +455,89 @@ function MessagesListPage() {
 
   const isBubbles = chatStyle === "bubbles";
 
+  const fabPortal =
+    typeof document !== "undefined" && !hasOpenModal
+      ? createPortal(
+          <div
+            className="pointer-events-none fixed bottom-24 right-4 z-[60] flex flex-col items-end gap-2.5 sm:bottom-8"
+            data-no-swipe="true"
+          >
+            {fabOpen && (
+              <div className="pointer-events-auto flex flex-col items-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setFabOpen(false);
+                    void Promise.all([refetchConversations(), refetchLatestMessages()]);
+                    toast.success("Chats actualizados");
+                  }}
+                  className="inline-flex items-center gap-2 rounded-full border bg-card px-4 py-2.5 text-sm font-semibold shadow-lg transition-transform active:scale-95"
+                >
+                  <RotateCcw className="size-4 text-primary" />
+                  Actualizar
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setFabOpen(false);
+                    openLayer("newChat");
+                  }}
+                  className="inline-flex items-center gap-2 rounded-full border bg-card px-4 py-2.5 text-sm font-semibold shadow-lg transition-transform active:scale-95"
+                >
+                  <MessageCirclePlus className="size-4 text-primary" />
+                  Nuevo chat
+                </button>
+
+                {isAdmin && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setFabOpen(false);
+                        openLayer("newGroup");
+                      }}
+                      className="inline-flex items-center gap-2 rounded-full border bg-card px-4 py-2.5 text-sm font-semibold shadow-lg transition-transform active:scale-95"
+                    >
+                      <Users className="size-4 text-primary" />
+                      Nuevo grupo
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setFabOpen(false);
+                        const currentLimit =
+                          otherConvs[0]?.max_messages_keep ?? noticesConv?.max_messages_keep ?? 80;
+                        setRetentionLimit(Math.min(100, Math.max(1, currentLimit)));
+                        openLayer("settings");
+                      }}
+                      className="inline-flex items-center gap-2 rounded-full border bg-card px-4 py-2.5 text-sm font-semibold shadow-lg transition-transform active:scale-95"
+                    >
+                      <Settings className="size-4 text-primary" />
+                      Ajustes
+                    </button>
+                  </>
+                )}
+              </div>
+            )}
+
+            <button
+              type="button"
+              aria-label={fabOpen ? "Cerrar menú de mensajería" : "Abrir opciones de mensajería"}
+              onClick={() => setFabOpen((prev) => !prev)}
+              className={cn(
+                "pointer-events-auto grid size-14 place-items-center rounded-full bg-dream text-primary-foreground shadow-xl transition-transform active:scale-95",
+                fabOpen && "rotate-45",
+              )}
+            >
+              {fabOpen ? <X className="size-6" /> : <Plus className="size-6" />}
+            </button>
+          </div>,
+          document.body,
+        )
+      : null;
+
   return (
     <div className="relative min-h-[70vh] space-y-4 pb-24">
       {/* Carrusel superior de miembros/contactos */}
@@ -552,83 +636,7 @@ function MessagesListPage() {
         </div>
       )}
 
-      {/* Botón flotante (+) fijo sin moverse con el scroll */}
-      <div
-        className="pointer-events-none fixed bottom-24 right-4 z-40 flex flex-col items-end gap-2.5 transform-gpu sm:bottom-8"
-        data-no-swipe="true"
-      >
-        {fabOpen && (
-          <div className="pointer-events-auto flex flex-col items-end gap-2">
-            <button
-              type="button"
-              onClick={() => {
-                setFabOpen(false);
-                void Promise.all([refetchConversations(), refetchLatestMessages()]);
-                toast.success("Chats actualizados");
-              }}
-              className="inline-flex items-center gap-2 rounded-full border bg-card px-4 py-2.5 text-sm font-semibold shadow-lg transition-transform active:scale-95"
-            >
-              <RotateCcw className="size-4 text-primary" />
-              Actualizar
-            </button>
-
-            <button
-              type="button"
-              onClick={() => {
-                setFabOpen(false);
-                openLayer("newChat");
-              }}
-              className="inline-flex items-center gap-2 rounded-full border bg-card px-4 py-2.5 text-sm font-semibold shadow-lg transition-transform active:scale-95"
-            >
-              <MessageCirclePlus className="size-4 text-primary" />
-              Nuevo chat
-            </button>
-
-            {isAdmin && (
-              <>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setFabOpen(false);
-                    openLayer("newGroup");
-                  }}
-                  className="inline-flex items-center gap-2 rounded-full border bg-card px-4 py-2.5 text-sm font-semibold shadow-lg transition-transform active:scale-95"
-                >
-                  <Users className="size-4 text-primary" />
-                  Nuevo grupo
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    setFabOpen(false);
-                    const currentLimit =
-                      otherConvs[0]?.max_messages_keep ?? noticesConv?.max_messages_keep ?? 80;
-                    setRetentionLimit(Math.min(100, Math.max(1, currentLimit)));
-                    openLayer("settings");
-                  }}
-                  className="inline-flex items-center gap-2 rounded-full border bg-card px-4 py-2.5 text-sm font-semibold shadow-lg transition-transform active:scale-95"
-                >
-                  <Settings className="size-4 text-primary" />
-                  Ajustes
-                </button>
-              </>
-            )}
-          </div>
-        )}
-
-        <button
-          type="button"
-          aria-label={fabOpen ? "Cerrar menú de mensajería" : "Abrir opciones de mensajería"}
-          onClick={() => setFabOpen((prev) => !prev)}
-          className={cn(
-            "pointer-events-auto grid size-14 place-items-center rounded-full bg-dream text-primary-foreground shadow-xl transition-transform active:scale-95",
-            fabOpen && "rotate-45",
-          )}
-        >
-          {fabOpen ? <X className="size-6" /> : <Plus className="size-6" />}
-        </button>
-      </div>
+      {fabPortal}
 
       {/* Modal: Nuevo chat */}
       <Dialog
