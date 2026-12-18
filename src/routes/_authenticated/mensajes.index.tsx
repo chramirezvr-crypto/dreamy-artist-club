@@ -1,9 +1,11 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { createFileRoute } from "@tanstack/react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ArrowLeft,
   Bell,
+  Layers,
+  MessageCircle,
   MessageCirclePlus,
   Plus,
   RotateCcw,
@@ -69,6 +71,8 @@ type ChatMessageRow = {
   } | null;
 };
 
+type ListLayer = "activeChat" | "newChat" | "newGroup" | "settings";
+
 export const Route = createFileRoute("/_authenticated/mensajes/")({
   head: () => ({
     meta: [
@@ -121,6 +125,11 @@ function MessagesListPage() {
   const isAdmin = Boolean(me?.isAdmin);
   const myId = me?.profile.id;
 
+  const [chatStyle, setChatStyle] = useState<"drawers" | "bubbles">(() => {
+    if (typeof window === "undefined") return "bubbles";
+    return localStorage.getItem("dreamy_chat_style") === "drawers" ? "drawers" : "bubbles";
+  });
+
   const [activeConvId, setActiveConvId] = useState<string | null>(null);
   const [fabOpen, setFabOpen] = useState(false);
   const [newChatOpen, setNewChatOpen] = useState(false);
@@ -138,10 +147,68 @@ function MessagesListPage() {
   const [msgFile, setMsgFile] = useState<File | null>(null);
   const [msgPreview, setMsgPreview] = useState<string | null>(null);
   const [sendHd, setSendHd] = useState(false);
-  const [chatMenuOpen, setChatMenuOpen] = useState(false);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
+  const layerStackRef = useRef<ListLayer[]>([]);
+  const ignoringPopRef = useRef(false);
+
+  const closeLayerLocal = useCallback((layer: ListLayer) => {
+    if (layer === "activeChat") setActiveConvId(null);
+    if (layer === "newChat") setNewChatOpen(false);
+    if (layer === "newGroup") setNewGroupOpen(false);
+    if (layer === "settings") setSettingsOpen(false);
+  }, []);
+
+  const openLayer = useCallback((layer: ListLayer, convId?: string) => {
+    if (layerStackRef.current[layerStackRef.current.length - 1] !== layer) {
+      layerStackRef.current.push(layer);
+      if (typeof window !== "undefined") {
+        window.history.pushState({ dreamyMsgLayer: layer }, "");
+      }
+    }
+    if (layer === "activeChat" && convId) setActiveConvId(convId);
+    if (layer === "newChat") setNewChatOpen(true);
+    if (layer === "newGroup") setNewGroupOpen(true);
+    if (layer === "settings") setSettingsOpen(true);
+  }, []);
+
+  const closeLayer = useCallback(
+    (layer: ListLayer) => {
+      closeLayerLocal(layer);
+      const idx = layerStackRef.current.lastIndexOf(layer);
+      if (idx !== -1) {
+        layerStackRef.current.splice(idx, 1);
+        if (typeof window !== "undefined" && window.history.state?.dreamyMsgLayer) {
+          ignoringPopRef.current = true;
+          window.history.back();
+        }
+      }
+    },
+    [closeLayerLocal],
+  );
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const onPopState = () => {
+      if (ignoringPopRef.current) {
+        ignoringPopRef.current = false;
+        return;
+      }
+      const top = layerStackRef.current.pop();
+      if (top) closeLayerLocal(top);
+    };
+    window.addEventListener("popstate", onPopState);
+    return () => window.removeEventListener("popstate", onPopState);
+  }, [closeLayerLocal]);
+
+  function handleChangeStyle(next: "drawers" | "bubbles") {
+    setChatStyle(next);
+    if (typeof window !== "undefined") {
+      localStorage.setItem("dreamy_chat_style", next);
+      window.dispatchEvent(new Event("storage"));
+    }
+  }
 
   useEffect(() => {
     if (!msgFile) {
@@ -153,6 +220,8 @@ function MessagesListPage() {
     setMsgPreview(url);
     return () => URL.revokeObjectURL(url);
   }, [msgFile]);
+
+  const hasOpenModal = Boolean(activeConvId) || newChatOpen || newGroupOpen || settingsOpen;
 
   const { data: members = [] } = useQuery({
     queryKey: ["chat-members-list"],
@@ -167,9 +236,15 @@ function MessagesListPage() {
     },
   });
 
-  const { data: conversations = [], isLoading } = useQuery({
+  const {
+    data: conversations = [],
+    isLoading,
+    refetch: refetchConversations,
+  } = useQuery({
     queryKey: ["conversations", myId],
     enabled: Boolean(myId),
+    refetchInterval: hasOpenModal ? false : 1000,
+    refetchIntervalInBackground: false,
     queryFn: async () => {
       const { data, error } = await supabase
         .from("conversations")
@@ -192,9 +267,11 @@ function MessagesListPage() {
     },
   });
 
-  const { data: latestMessages = [] } = useQuery({
+  const { data: latestMessages = [], refetch: refetchLatestMessages } = useQuery({
     queryKey: ["latest-messages-preview"],
     enabled: Boolean(myId),
+    refetchInterval: hasOpenModal ? false : 1000,
+    refetchIntervalInBackground: false,
     queryFn: async () => {
       const { data, error } = await supabase
         .from("messages")
@@ -213,6 +290,8 @@ function MessagesListPage() {
   } = useQuery({
     queryKey: ["messages", activeConvId],
     enabled: Boolean(activeConvId),
+    refetchInterval: activeConvId ? 1000 : false,
+    refetchIntervalInBackground: false,
     queryFn: async () => {
       const { data, error } = await supabase
         .from("messages")
@@ -287,10 +366,10 @@ function MessagesListPage() {
       return created.id;
     },
     onSuccess: (convId) => {
-      setNewChatOpen(false);
+      closeLayer("newChat");
       qc.invalidateQueries({ queryKey: ["conversations", myId] });
       qc.invalidateQueries({ queryKey: ["all-direct-member-pairs"] });
-      setActiveConvId(convId);
+      openLayer("activeChat", convId);
     },
     onError: (err: unknown) => {
       console.error("[openDirectChat]", err);
@@ -336,10 +415,10 @@ function MessagesListPage() {
       setGroupTitle("");
       setGroupOnlyAdmins(false);
       setSelectedGroupMemberIds([]);
-      setNewGroupOpen(false);
+      closeLayer("newGroup");
       qc.invalidateQueries({ queryKey: ["conversations", myId] });
       qc.invalidateQueries({ queryKey: ["all-direct-member-pairs"] });
-      setActiveConvId(convId);
+      openLayer("activeChat", convId);
     },
     onError: (err: unknown) => {
       console.error("[createGroup]", err);
@@ -361,7 +440,7 @@ function MessagesListPage() {
     },
     onSuccess: (safeLimit) => {
       toast.success(`Límite actualizado a ${safeLimit} mensajes (máx. 100). Avisos no se borra.`);
-      setSettingsOpen(false);
+      closeLayer("settings");
       qc.invalidateQueries({ queryKey: ["conversations", myId] });
     },
     onError: (err: unknown) => {
@@ -378,7 +457,9 @@ function MessagesListPage() {
 
       let uploadedUrl: string | null = null;
       if (msgFile) {
-        const ext = (msgFile.name.split(".").pop() || "jpg").toLowerCase().replace(/[^a-z0-9]/g, "");
+        const ext = (msgFile.name.split(".").pop() || "jpg")
+          .toLowerCase()
+          .replace(/[^a-z0-9]/g, "");
         const path = `${myId}/${activeConvId}/${Date.now()}-${sendHd ? "hd" : "img"}.${ext || "jpg"}`;
         const { error: upErr } = await supabase.storage
           .from("chat-media")
@@ -506,8 +587,52 @@ function MessagesListPage() {
     return true;
   })();
 
+  const isBubbles = chatStyle === "bubbles";
+
   return (
-    <div className="relative min-h-[70vh] space-y-5 pb-20">
+    <div className="relative min-h-[70vh] space-y-4 pb-20">
+      {/* Barra superior de estilo (Cajones / Burbujas) y botón manual de actualizar */}
+      <div className="flex items-center justify-between gap-2">
+        <div className="inline-flex rounded-full border bg-secondary/60 p-1">
+          <button
+            type="button"
+            onClick={() => handleChangeStyle("drawers")}
+            className={cn(
+              "inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-semibold transition-colors",
+              !isBubbles ? "bg-background text-foreground shadow-sm" : "text-muted-foreground",
+            )}
+          >
+            <Layers className="size-3.5" />
+            Cajones
+          </button>
+          <button
+            type="button"
+            onClick={() => handleChangeStyle("bubbles")}
+            className={cn(
+              "inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-semibold transition-colors",
+              isBubbles ? "bg-background text-foreground shadow-sm" : "text-muted-foreground",
+            )}
+          >
+            <MessageCircle className="size-3.5" />
+            Burbujas
+          </button>
+        </div>
+
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          onClick={() => {
+            void Promise.all([refetchConversations(), refetchLatestMessages()]);
+            toast.success("Chats actualizados");
+          }}
+          className="rounded-full"
+        >
+          <RotateCcw className="mr-1.5 size-3.5" />
+          Actualizar
+        </Button>
+      </div>
+
       {/* Carrusel superior de miembros/contactos */}
       <div className="flex items-start gap-3.5 overflow-x-auto pb-1 no-scrollbar" data-no-swipe="true">
         {members
@@ -529,18 +654,23 @@ function MessagesListPage() {
           })}
       </div>
 
-      {/* Lista limpia de chats (sin recuadros divisorios, con Avisos fijado arriba) */}
+      {/* Lista de chats (Cajones = bloque; Burbujas = cápsulas tipo Telegram) */}
       {isLoading ? (
         <p className="py-8 text-sm text-muted-foreground">Cargando chats…</p>
       ) : (
-        <div className="space-y-1">
+        <div className={cn(isBubbles ? "space-y-2" : "space-y-1")}>
           {noticesConv && (() => {
             const lastMsg = getLastMessageFor(noticesConv.id);
             return (
               <button
                 type="button"
-                onClick={() => setActiveConvId(noticesConv.id)}
-                className="flex w-full items-center gap-3.5 rounded-2xl px-2 py-3 text-left transition-colors hover:bg-secondary/40 active:scale-[0.99]"
+                onClick={() => openLayer("activeChat", noticesConv.id)}
+                className={cn(
+                  "flex w-full items-center gap-3.5 px-3 py-3 text-left transition-colors active:scale-[0.99]",
+                  isBubbles
+                    ? "rounded-3xl border bg-card/75 hover:bg-card"
+                    : "rounded-xl border bg-secondary/35 hover:bg-secondary/55",
+                )}
               >
                 <div className="grid size-12 shrink-0 place-items-center rounded-full bg-primary/15 text-primary">
                   <Bell className="size-5" />
@@ -574,8 +704,13 @@ function MessagesListPage() {
               <button
                 key={conv.id}
                 type="button"
-                onClick={() => setActiveConvId(conv.id)}
-                className="flex w-full items-center gap-3.5 rounded-2xl px-2 py-3 text-left transition-colors hover:bg-secondary/40 active:scale-[0.99]"
+                onClick={() => openLayer("activeChat", conv.id)}
+                className={cn(
+                  "flex w-full items-center gap-3.5 px-3 py-3 text-left transition-colors active:scale-[0.99]",
+                  isBubbles
+                    ? "rounded-3xl border bg-card/75 hover:bg-card"
+                    : "rounded-xl border bg-secondary/35 hover:bg-secondary/55",
+                )}
               >
                 <UserAvatar url={meta.avatarUrl} name={meta.title} className="size-12 shrink-0" />
                 <div className="min-w-0 flex-1">
@@ -594,14 +729,11 @@ function MessagesListPage() {
         </div>
       )}
 
-      {/* Cuadro de diálogo a pantalla completa para abrir cualquier chat sin salto brusco */}
+      {/* Cuadro de diálogo a pantalla completa para abrir cualquier chat */}
       <Dialog
         open={Boolean(activeConvId)}
         onOpenChange={(open) => {
-          if (!open) {
-            setActiveConvId(null);
-            setChatMenuOpen(false);
-          }
+          if (!open) closeLayer("activeChat");
         }}
       >
         <DialogContent className="flex h-[100dvh] w-[100vw] max-w-none flex-col overflow-hidden rounded-none border-0 bg-background p-0 text-foreground shadow-none [&>button]:hidden">
@@ -614,10 +746,7 @@ function MessagesListPage() {
                 variant="ghost"
                 size="icon"
                 aria-label="Regresar a mensajes"
-                onClick={() => {
-                  setActiveConvId(null);
-                  setChatMenuOpen(false);
-                }}
+                onClick={() => closeLayer("activeChat")}
               >
                 <ArrowLeft className="size-5" />
               </Button>
@@ -633,21 +762,18 @@ function MessagesListPage() {
               </h2>
             </div>
 
-            <div className="relative">
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon"
-                aria-label="Actualizar chat"
-                onClick={() => {
-                  setChatMenuOpen(false);
-                  refetchRoomMessages();
-                  toast.success("Chat actualizado");
-                }}
-              >
-                <RotateCcw className="size-4" />
-              </Button>
-            </div>
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              aria-label="Actualizar chat"
+              onClick={() => {
+                void refetchRoomMessages();
+                toast.success("Chat actualizado");
+              }}
+            >
+              <RotateCcw className="size-4" />
+            </Button>
           </header>
 
           <div className="flex-1 space-y-2 overflow-y-auto px-3 py-3">
@@ -686,9 +812,13 @@ function MessagesListPage() {
                     <div
                       className={cn(
                         "relative max-w-[82%] px-3.5 py-2 text-sm shadow-sm",
-                        mine
-                          ? "rounded-2xl rounded-tr-sm border border-emerald-700/40 bg-emerald-900/75 text-zinc-50"
-                          : "rounded-2xl rounded-tl-sm border border-border/70 bg-card text-foreground",
+                        isBubbles
+                          ? mine
+                            ? "rounded-3xl rounded-br-md border border-emerald-700/40 bg-emerald-900/75 text-zinc-50"
+                            : "rounded-3xl rounded-bl-md border border-border/70 bg-card text-foreground"
+                          : mine
+                            ? "rounded-xl border border-emerald-700/40 bg-emerald-900/75 text-zinc-50"
+                            : "rounded-xl border border-border/70 bg-card text-foreground",
                       )}
                     >
                       {!mine && activeConv?.type !== "direct" && (
@@ -720,12 +850,14 @@ function MessagesListPage() {
 
                         <span className="ml-auto inline-flex shrink-0 items-center gap-1 text-[10px] opacity-75">
                           {timeLabel && <span>{timeLabel}</span>}
-                          <span
-                            className={cn(
-                              "inline-block size-2 rounded-full",
-                              getStatusDotClass(msg.status),
-                            )}
-                          />
+                          {mine && (
+                            <span
+                              className={cn(
+                                "inline-block size-2 rounded-full",
+                                getStatusDotClass(msg.status),
+                              )}
+                            />
+                          )}
                         </span>
                       </div>
                     </div>
@@ -840,7 +972,7 @@ function MessagesListPage() {
         </DialogContent>
       </Dialog>
 
-      {/* Botón flotante (+) con burbujas: Nuevo chat, y solo admins: Nuevo grupo y Ajustes */}
+      {/* Botón flotante (+) */}
       <div
         className="fixed bottom-24 right-4 z-30 flex flex-col items-end gap-2.5 sm:bottom-8"
         data-no-swipe="true"
@@ -851,7 +983,7 @@ function MessagesListPage() {
               type="button"
               onClick={() => {
                 setFabOpen(false);
-                setNewChatOpen(true);
+                openLayer("newChat");
               }}
               className="inline-flex items-center gap-2 rounded-full border bg-card px-4 py-2.5 text-sm font-semibold shadow-lg transition-transform active:scale-95"
             >
@@ -865,7 +997,7 @@ function MessagesListPage() {
                   type="button"
                   onClick={() => {
                     setFabOpen(false);
-                    setNewGroupOpen(true);
+                    openLayer("newGroup");
                   }}
                   className="inline-flex items-center gap-2 rounded-full border bg-card px-4 py-2.5 text-sm font-semibold shadow-lg transition-transform active:scale-95"
                 >
@@ -880,7 +1012,7 @@ function MessagesListPage() {
                     const currentLimit =
                       otherConvs[0]?.max_messages_keep ?? noticesConv?.max_messages_keep ?? 80;
                     setRetentionLimit(Math.min(100, Math.max(1, currentLimit)));
-                    setSettingsOpen(true);
+                    openLayer("settings");
                   }}
                   className="inline-flex items-center gap-2 rounded-full border bg-card px-4 py-2.5 text-sm font-semibold shadow-lg transition-transform active:scale-95"
                 >
@@ -905,8 +1037,13 @@ function MessagesListPage() {
         </button>
       </div>
 
-      {/* Burbuja / Modal: Nuevo chat con contactos disponibles */}
-      <Dialog open={newChatOpen} onOpenChange={(o) => !o && setNewChatOpen(false)}>
+      {/* Modal: Nuevo chat */}
+      <Dialog
+        open={newChatOpen}
+        onOpenChange={(o) => {
+          if (!o) closeLayer("newChat");
+        }}
+      >
         <DialogContent>
           <DialogHeader>
             <DialogTitle>Nuevo chat</DialogTitle>
@@ -939,7 +1076,12 @@ function MessagesListPage() {
       </Dialog>
 
       {/* Modal solo para administradores: Nuevo grupo */}
-      <Dialog open={newGroupOpen} onOpenChange={(o) => !o && setNewGroupOpen(false)}>
+      <Dialog
+        open={newGroupOpen}
+        onOpenChange={(o) => {
+          if (!o) closeLayer("newGroup");
+        }}
+      >
         <DialogContent>
           <DialogHeader>
             <DialogTitle>Nuevo grupo</DialogTitle>
@@ -1005,8 +1147,13 @@ function MessagesListPage() {
         </DialogContent>
       </Dialog>
 
-      {/* Modal solo para administradores: Ajustes de retención de mensajes (80 por defecto, máx 100) */}
-      <Dialog open={settingsOpen} onOpenChange={(o) => !o && setSettingsOpen(false)}>
+      {/* Modal solo para administradores: Ajustes de retención de mensajes */}
+      <Dialog
+        open={settingsOpen}
+        onOpenChange={(o) => {
+          if (!o) closeLayer("settings");
+        }}
+      >
         <DialogContent>
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2">
