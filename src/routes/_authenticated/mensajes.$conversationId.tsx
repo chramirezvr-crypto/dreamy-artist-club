@@ -204,7 +204,7 @@ function ChatRoomPage() {
   const [sendUncompressedHd, setSendUncompressedHd] = useState(false);
   const [hdBounce, setHdBounce] = useState(false);
 
-  // Estilo global elegido por el usuario en Mensajes ("drawers" = Cajones | "bubbles" = Burbujas)
+  // Configurado en Perfil -> Ajustes ("drawers" = Cajón | "bubbles" = Burbuja)
   const [viewMode, setViewMode] = useState<"drawers" | "bubbles">(() => {
     if (typeof window === "undefined") return "bubbles";
     return localStorage.getItem("dreamy_chat_style") === "drawers" ? "drawers" : "bubbles";
@@ -214,9 +214,11 @@ function ChatRoomPage() {
   const [menuOpen, setMenuOpen] = useState(false);
   const [messageMenuOpen, setMessageMenuOpen] = useState(false);
   const [selectedMessage, setSelectedMessage] = useState<MessageRow | null>(null);
+  const [floatingAnchor, setFloatingAnchor] = useState<{ top: number; left: number } | null>(null);
   const [editModalOpen, setEditModalOpen] = useState(false);
   const [editText, setEditText] = useState("");
   const [miniProfileOpen, setMiniProfileOpen] = useState(false);
+  const [miniTargetUserId, setMiniTargetUserId] = useState<string | null>(null);
   const [themePickerOpen, setThemePickerOpen] = useState(false);
   const [groupSettingsOpen, setGroupSettingsOpen] = useState(false);
 
@@ -232,8 +234,7 @@ function ChatRoomPage() {
   const galleryInputRef = useRef<HTMLInputElement>(null);
   const groupAvatarInputRef = useRef<HTMLInputElement>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
-  const longPressTimerRef = useRef<number | null>(null);
-  const pointerStartRef = useRef<{ x: number; y: number } | null>(null);
+  const lastTapRef = useRef<{ id: string; time: number } | null>(null);
   const layerStackRef = useRef<LayerKind[]>([]);
   const ignoringPopRef = useRef(false);
 
@@ -242,6 +243,7 @@ function ChatRoomPage() {
     if (layer === "messageActionMenu") {
       setMessageMenuOpen(false);
       setSelectedMessage(null);
+      setFloatingAnchor(null);
     }
     if (layer === "editMessage") setEditModalOpen(false);
     if (layer === "miniProfile") setMiniProfileOpen(false);
@@ -279,7 +281,6 @@ function ChatRoomPage() {
     [closeLayerLocal],
   );
 
-  // Intercepta botón Atrás en móvil para cerrar capas antes de salir de /mensajes
   useEffect(() => {
     if (typeof window === "undefined") return;
     const onPopState = () => {
@@ -288,9 +289,7 @@ function ChatRoomPage() {
         return;
       }
       const top = layerStackRef.current.pop();
-      if (top) {
-        closeLayerLocal(top);
-      }
+      if (top) closeLayerLocal(top);
     };
     window.addEventListener("popstate", onPopState);
     return () => window.removeEventListener("popstate", onPopState);
@@ -348,7 +347,6 @@ function ChatRoomPage() {
     }
   }, [conversation]);
 
-  // Temas globales creados por admins (con fallback a presets si la tabla aún no existe)
   const { data: adminThemes = FALLBACK_THEMES } = useQuery({
     queryKey: ["admin-chat-themes"],
     queryFn: async () => {
@@ -402,20 +400,21 @@ function ChatRoomPage() {
     [convMemberIds, myId],
   );
 
-  const otherMember = useMemo(
-    () => members.find((m) => m.id === otherUserId) ?? null,
-    [members, otherUserId],
+  const targetProfileId = miniTargetUserId ?? otherUserId;
+  const targetMember = useMemo(
+    () => members.find((m) => m.id === targetProfileId) ?? null,
+    [members, targetProfileId],
   );
 
   const { data: friendshipStatus, refetch: refetchFriendship } = useQuery({
-    queryKey: ["friendship-status", myId, otherUserId],
-    enabled: Boolean(myId && otherUserId && conversation?.type === "direct"),
+    queryKey: ["friendship-status", myId, targetProfileId],
+    enabled: Boolean(myId && targetProfileId && targetProfileId !== myId),
     queryFn: async () => {
       const { data } = await supabase
         .from("friendships")
         .select("status")
         .or(
-          `and(user_id.eq.${myId},friend_id.eq.${otherUserId}),and(user_id.eq.${otherUserId},friend_id.eq.${myId})`,
+          `and(user_id.eq.${myId},friend_id.eq.${targetProfileId}),and(user_id.eq.${targetProfileId},friend_id.eq.${myId})`,
         )
         .maybeSingle();
       return (data?.status as string | undefined) ?? "none";
@@ -450,7 +449,6 @@ function ChatRoomPage() {
     },
   });
 
-  // Realtime para entrega instantánea sin depender solo del polling
   useEffect(() => {
     const channel = supabase
       .channel(`room-${conversationId}`)
@@ -473,7 +471,6 @@ function ChatRoomPage() {
     };
   }, [conversationId, retentionLimit, qc]);
 
-  // Marca como leídos los mensajes de otras personas al abrir el chat
   useEffect(() => {
     if (!myId || messages.length === 0) return;
     const unreadFromOthers = messages
@@ -655,10 +652,12 @@ function ChatRoomPage() {
 
   const addFriendMutation = useMutation({
     mutationFn: async () => {
-      if (!myId || !otherUserId) throw new Error("Usuario no disponible.");
+      if (!myId || !targetProfileId || targetProfileId === myId) {
+        throw new Error("Usuario no disponible.");
+      }
       const { error } = await supabase.from("friendships").insert({
         user_id: myId,
-        friend_id: otherUserId,
+        friend_id: targetProfileId,
         status: "pending",
       });
       if (error) throw error;
@@ -755,24 +754,21 @@ function ChatRoomPage() {
     navigate({ to: "/mensajes" });
   }
 
-  function startLongPress(msg: MessageRow, e: React.PointerEvent) {
-    pointerStartRef.current = { x: e.clientX, y: e.clientY };
-    if (longPressTimerRef.current) window.clearTimeout(longPressTimerRef.current);
-    longPressTimerRef.current = window.setTimeout(() => {
+  function handleDoubleTapMessage(msg: MessageRow, e: React.PointerEvent<HTMLDivElement>) {
+    const now = Date.now();
+    const prev = lastTapRef.current;
+    if (prev && prev.id === msg.id && now - prev.time < 280) {
+      lastTapRef.current = null;
+      const rect = e.currentTarget.getBoundingClientRect();
+      const maxLeft = typeof window !== "undefined" ? window.innerWidth - 268 : 12;
+      setFloatingAnchor({
+        top: Math.max(76, rect.top - 64),
+        left: Math.min(Math.max(12, maxLeft), Math.max(12, rect.left)),
+      });
       setSelectedMessage(msg);
       openLayer("messageActionMenu");
-    }, 450);
-  }
-
-  function cancelLongPress(e?: React.PointerEvent) {
-    if (e && pointerStartRef.current) {
-      const dx = Math.abs(e.clientX - pointerStartRef.current.x);
-      const dy = Math.abs(e.clientY - pointerStartRef.current.y);
-      if (dx < 8 && dy < 8) return;
-    }
-    if (longPressTimerRef.current) {
-      window.clearTimeout(longPressTimerRef.current);
-      longPressTimerRef.current = null;
+    } else {
+      lastTapRef.current = { id: msg.id, time: now };
     }
   }
 
@@ -787,10 +783,10 @@ function ChatRoomPage() {
         avatarUrl: conversation.avatar_url ?? null,
       };
     }
-    const baseName = cleanDisplayName(otherMember);
+    const baseName = cleanDisplayName(targetMember ?? members.find((m) => m.id === otherUserId));
     return {
       title: nickname.trim() ? `${nickname.trim()} (${baseName})` : baseName,
-      avatarUrl: otherMember?.avatar_url ?? null,
+      avatarUrl: (targetMember ?? members.find((m) => m.id === otherUserId))?.avatar_url ?? null,
     };
   })();
 
@@ -817,7 +813,7 @@ function ChatRoomPage() {
         >
           <DialogTitle className="sr-only">{headerMeta.title}</DialogTitle>
 
-          {/* Encabezado: normal o contextual tipo WhatsApp al mantener presionado un mensaje */}
+          {/* Encabezado: bloque presionable (avatar + nombre) + 3 puntos verticales */}
           {messageMenuOpen && selectedMessage ? (
             <header className="flex shrink-0 items-center justify-between gap-2 border-b bg-card/95 px-2 py-2.5 backdrop-blur">
               <div className="flex min-w-0 items-center gap-2">
@@ -865,17 +861,21 @@ function ChatRoomPage() {
                   </Button>
                 )}
 
-                {(selectedMessage.sender_id === myId || isAdmin) && (
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="icon"
-                    aria-label="Eliminar mensaje"
-                    onClick={() => deleteMessage.mutate(selectedMessage)}
-                  >
-                    <Trash2 className="size-4 text-destructive" />
-                  </Button>
-                )}
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon"
+                  aria-label="Más opciones del mensaje"
+                  onClick={() => {
+                    if (selectedMessage.sender_id === myId || isAdmin) {
+                      deleteMessage.mutate(selectedMessage);
+                    } else {
+                      toast.info("Solo puedes eliminar tus propios mensajes.");
+                    }
+                  }}
+                >
+                  <MoreVertical className="size-4" />
+                </Button>
               </div>
             </header>
           ) : (
@@ -902,10 +902,13 @@ function ChatRoomPage() {
                   type="button"
                   onClick={() => {
                     if (conversation?.type === "direct" && otherUserId) {
+                      setMiniTargetUserId(otherUserId);
                       openLayer("miniProfile");
+                    } else if (conversation?.type === "group" && isAdmin) {
+                      openLayer("groupSettings");
                     }
                   }}
-                  className="flex min-w-0 items-center gap-2 text-left"
+                  className="flex min-w-0 items-center gap-2.5 rounded-full px-2 py-1 text-left transition-colors hover:bg-secondary/60"
                 >
                   <UserAvatar
                     url={headerMeta.avatarUrl}
@@ -950,6 +953,7 @@ function ChatRoomPage() {
                         type="button"
                         disabled={friendshipStatus !== "none" || addFriendMutation.isPending}
                         onClick={() => {
+                          setMiniTargetUserId(otherUserId);
                           closeLayer("headerMenu");
                           addFriendMutation.mutate();
                         }}
@@ -1024,15 +1028,18 @@ function ChatRoomPage() {
             </header>
           )}
 
-          {/* Barra de reacciones rápidas al mantener presionado un mensaje */}
-          {messageMenuOpen && selectedMessage && (
-            <div className="mx-3 mt-2 flex shrink-0 items-center justify-around rounded-full border bg-card/95 px-2 py-1.5 shadow-lg backdrop-blur">
+          {/* Ventana flotante cerca del mensaje seleccionado al hacer doble toque */}
+          {messageMenuOpen && selectedMessage && floatingAnchor && (
+            <div
+              style={{ top: floatingAnchor.top, left: floatingAnchor.left }}
+              className="fixed z-40 flex items-center gap-1 rounded-full border bg-card/95 px-2.5 py-1.5 shadow-2xl backdrop-blur"
+            >
               {QUICK_REACTIONS.map((emoji) => (
                 <button
                   key={emoji}
                   type="button"
                   onClick={() => reactMessageMutation.mutate({ msg: selectedMessage, emoji })}
-                  className="grid size-9 place-items-center rounded-full text-lg transition-transform hover:scale-110 active:scale-95"
+                  className="grid size-7 place-items-center rounded-full text-base transition-transform hover:scale-110 active:scale-95"
                 >
                   {emoji}
                 </button>
@@ -1040,7 +1047,7 @@ function ChatRoomPage() {
             </div>
           )}
 
-          {/* Área de mensajes: Cajones (bloque) o Burbujas (cápsulas estilo Telegram) */}
+          {/* Área de mensajes */}
           <div className="flex-1 space-y-2 overflow-y-auto px-3 py-3">
             {isLoading ? (
               <p className="py-10 text-center text-sm text-muted-foreground">Cargando mensajes…</p>
@@ -1062,20 +1069,33 @@ function ChatRoomPage() {
                 return (
                   <div
                     key={msg.id}
-                    className={cn("flex", mine ? "justify-end" : "justify-start")}
+                    className={cn(
+                      "flex items-end gap-1.5",
+                      mine ? "justify-end" : "justify-start",
+                    )}
                   >
+                    {!mine && conversation?.type === "group" && (
+                      <button
+                        type="button"
+                        aria-label={`Ver perfil de ${senderName}`}
+                        onClick={() => {
+                          setMiniTargetUserId(msg.sender_id);
+                          openLayer("miniProfile");
+                        }}
+                        className="shrink-0 rounded-full"
+                      >
+                        <UserAvatar
+                          url={msg.profiles?.avatar_url}
+                          name={senderName}
+                          className="size-7"
+                        />
+                      </button>
+                    )}
+
                     <div
-                      onPointerDown={(e) => startLongPress(msg, e)}
-                      onPointerMove={cancelLongPress}
-                      onPointerUp={() => {
-                        if (longPressTimerRef.current) {
-                          window.clearTimeout(longPressTimerRef.current);
-                          longPressTimerRef.current = null;
-                        }
-                      }}
-                      onPointerCancel={() => cancelLongPress()}
+                      onPointerUp={(e) => handleDoubleTapMessage(msg, e)}
                       className={cn(
-                        "relative max-w-[82%] select-none px-3.5 py-2 text-sm shadow-sm transition-transform",
+                        "relative max-w-[82%] touch-manipulation select-none px-3.5 py-2 text-sm shadow-sm transition-transform",
                         isSelected && "ring-2 ring-primary",
                         isBubbles
                           ? mine
@@ -1087,7 +1107,16 @@ function ChatRoomPage() {
                       )}
                     >
                       {!mine && conversation?.type !== "direct" && (
-                        <p className="mb-0.5 text-[11px] font-semibold text-primary">{senderName}</p>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setMiniTargetUserId(msg.sender_id);
+                            openLayer("miniProfile");
+                          }}
+                          className="mb-0.5 block text-left text-[11px] font-semibold text-primary hover:underline"
+                        >
+                          {senderName}
+                        </button>
                       )}
 
                       {msg.image_url && (
@@ -1125,7 +1154,6 @@ function ChatRoomPage() {
                             </button>
                           )}
                           {timeLabel && <span>{timeLabel}</span>}
-                          {/* Indicador de recibido visible solo para quien envía el mensaje */}
                           {mine && (
                             <span
                               title={
@@ -1308,7 +1336,7 @@ function ChatRoomPage() {
         </DialogContent>
       </Dialog>
 
-      {/* Mini-perfil al tocar la foto del miembro */}
+      {/* Mini-perfil al tocar la foto del miembro (directo o grupo) */}
       <Dialog
         open={miniProfileOpen}
         onOpenChange={(o) => {
@@ -1323,66 +1351,68 @@ function ChatRoomPage() {
           <div className="space-y-4">
             <div className="flex flex-col items-center gap-2 text-center">
               <UserAvatar
-                url={otherMember?.avatar_url}
-                name={cleanDisplayName(otherMember)}
+                url={targetMember?.avatar_url}
+                name={cleanDisplayName(targetMember)}
                 className="size-16"
               />
               <div>
-                <p className="font-bold">{cleanDisplayName(otherMember)}</p>
-                <p className="text-xs text-muted-foreground">@{otherMember?.username ?? ""}</p>
+                <p className="font-bold">{cleanDisplayName(targetMember)}</p>
+                <p className="text-xs text-muted-foreground">@{targetMember?.username ?? ""}</p>
               </div>
             </div>
 
-            <div className="grid grid-cols-2 gap-2">
-              {otherUserId && (
+            {targetProfileId && targetProfileId !== myId && (
+              <div className="grid grid-cols-2 gap-2">
                 <Button
                   type="button"
                   variant="outline"
                   onClick={() => {
                     closeLayer("miniProfile");
-                    navigate({ to: "/miembros/$userId", params: { userId: otherUserId } });
+                    navigate({ to: "/miembros/$userId", params: { userId: targetProfileId } });
                   }}
                   className="rounded-full"
                 >
                   <ExternalLink className="mr-1.5 size-3.5" />
                   Perfil completo
                 </Button>
-              )}
 
-              <Button
-                type="button"
-                variant="secondary"
-                disabled={friendshipStatus !== "none" || addFriendMutation.isPending}
-                onClick={() => addFriendMutation.mutate()}
-                className="rounded-full"
-              >
-                {friendshipStatus === "accepted" ? (
-                  <>
-                    <Check className="mr-1.5 size-3.5" />
-                    Amigos
-                  </>
-                ) : (
-                  <>
-                    <UserPlus className="mr-1.5 size-3.5" />
-                    {friendshipStatus === "pending" ? "Pendiente" : "Añadir"}
-                  </>
-                )}
-              </Button>
-            </div>
+                <Button
+                  type="button"
+                  variant="secondary"
+                  disabled={friendshipStatus !== "none" || addFriendMutation.isPending}
+                  onClick={() => addFriendMutation.mutate()}
+                  className="rounded-full"
+                >
+                  {friendshipStatus === "accepted" ? (
+                    <>
+                      <Check className="mr-1.5 size-3.5" />
+                      Amigos
+                    </>
+                  ) : (
+                    <>
+                      <UserPlus className="mr-1.5 size-3.5" />
+                      {friendshipStatus === "pending" ? "Pendiente" : "Añadir"}
+                    </>
+                  )}
+                </Button>
+              </div>
+            )}
 
-            <div className="space-y-1.5">
-              <Label htmlFor="chat-nickname">Apodo personalizado</Label>
-              <Input
-                id="chat-nickname"
-                value={nickname}
-                onChange={(e) => {
-                  const v = e.target.value;
-                  setNickname(v);
-                  localStorage.setItem(`dreamy_chat_nick_${conversationId}`, v);
-                }}
-                placeholder="Ej. Capi, Mini…"
-              />
-            </div>
+            {conversation?.type === "direct" && (
+              <div className="space-y-1.5">
+                <Label htmlFor="chat-nickname">Apodo personalizado</Label>
+                <Input
+                  id="chat-nickname"
+                  value={nickname}
+                  onChange={(e) => {
+                    const v = e.target.value;
+                    setNickname(v);
+                    localStorage.setItem(`dreamy_chat_nick_${conversationId}`, v);
+                  }}
+                  placeholder="Ej. Capi, Mini…"
+                />
+              </div>
+            )}
 
             <div className="space-y-1.5">
               <Label className="flex items-center gap-1.5">
