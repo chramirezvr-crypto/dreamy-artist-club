@@ -185,3 +185,62 @@ export const sendPushToUserFn = createServerFn({ method: "POST" })
       return { success: false, count: 0, failed: 0 };
     }
   });
+
+export const reviewMembershipFn = createServerFn({ method: "POST" })
+  .validator(
+    (data: {
+      adminUserId: string;
+      targetUserId: string;
+      nextStatus: "approved" | "rejected";
+    }) => data
+  )
+  .handler(async ({ data }) => {
+    const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+
+    // 1. Verificar rol admin en servidor
+    const { data: roleRow, error: roleError } = await (supabaseAdmin.from as any)("user_roles")
+      .select("role")
+      .eq("user_id", data.adminUserId)
+      .eq("role", "admin")
+      .maybeSingle();
+
+    if (roleError || !roleRow) {
+      throw new Error("No tienes permisos de administrador para revisar solicitudes.");
+    }
+
+    // 2. Actualizar membership_status con service role (evita bloqueos RLS)
+    const { data: updated, error: updError } = await (supabaseAdmin.from as any)("profiles")
+      .update({ membership_status: data.nextStatus })
+      .eq("id", data.targetUserId)
+      .select("id, membership_status")
+      .maybeSingle();
+
+    if (updError) {
+      throw new Error(updError.message || "Error al actualizar el perfil.");
+    }
+    if (!updated) {
+      throw new Error("No se encontró el perfil para actualizar.");
+    }
+
+    // 3. Enviar push al usuario (sin romper la aprobación si falla el push)
+    const approved = data.nextStatus === "approved";
+    try {
+      const { data: subs } = await (supabaseAdmin.from as any)("push_subscriptions")
+        .select("endpoint, p256dh, auth")
+        .eq("user_id", data.targetUserId);
+
+      if (subs?.length) {
+        await sendToSubscriptions(subs as SubscriptionRow[], {
+          title: approved ? "¡Solicitud aprobada!" : "Actualización de solicitud",
+          body: approved
+            ? "Tu solicitud de ingreso a la comunidad fue aprobada."
+            : "Tu solicitud de ingreso no fue aprobada.",
+          url: approved ? "/principal" : "/auth",
+        });
+      }
+    } catch (pushErr) {
+      console.warn("[push-server] Error enviando push de membresía:", pushErr);
+    }
+
+    return { ok: true, status: updated.membership_status };
+  });
