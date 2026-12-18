@@ -356,40 +356,35 @@ export function AvisosModal({
   });
 
   const reviewMembership = useMutation({
-    mutationFn: async ({
-      userId,
-      nextStatus,
-    }: {
-      userId: string;
-      nextStatus: "approved" | "rejected";
-    }) => {
-      if (!isAdmin) return;
-      const { error } = await supabase
-        .from("profiles")
-        .update({ membership_status: nextStatus })
-        .eq("id", userId);
-      if (error) throw error;
-    },
-    onSuccess: (_, vars) => {
-      const approved = vars.nextStatus === "approved";
-      toast.success(approved ? "Solicitud aprobada" : "Solicitud rechazada");
-      qc.invalidateQueries({ queryKey: ["pending-membership-requests"] });
-      qc.invalidateQueries({ queryKey: ["pending-count"] });
-
-      void sendPushToUserFn({
-        data: {
-          userId: vars.userId,
-          title: approved ? "¡Solicitud aprobada!" : "Actualización de solicitud",
-          body: approved
-            ? "Tu solicitud de ingreso a la comunidad fue aprobada."
-            : "Tu solicitud de ingreso no fue aprobada.",
-          url: approved ? "/principal" : "/auth",
-        },
-      }).catch((err) => {
-        console.warn("No se pudo enviar push de membresía:", err);
-      });
-    },
-  });
+  mutationFn: async ({
+    userId,
+    nextStatus,
+  }: {
+    userId: string;
+    nextStatus: "approved" | "rejected";
+  }) => {
+    if (!isAdmin || !myId) {
+      throw new Error("Solo los administradores pueden revisar solicitudes.");
+    }
+    return reviewMembershipFn({
+      data: {
+        adminUserId: myId,
+        targetUserId: userId,
+        nextStatus,
+      },
+    });
+  },
+  onSuccess: (_, vars) => {
+    const approved = vars.nextStatus === "approved";
+    toast.success(approved ? "Solicitud aprobada" : "Solicitud rechazada");
+    qc.invalidateQueries({ queryKey: ["pending-membership-requests"] });
+    qc.invalidateQueries({ queryKey: ["pending-count"] });
+  },
+  onError: (err: unknown) => {
+    const msg = err instanceof Error ? err.message : "No se pudo actualizar la solicitud.";
+    toast.error(msg);
+  },
+});
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
