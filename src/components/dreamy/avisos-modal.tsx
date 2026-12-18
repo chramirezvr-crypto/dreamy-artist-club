@@ -15,7 +15,11 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
-import { sendAnnouncementPushFn, sendPushToUserFn } from "@/lib/push.server";
+import {
+  reviewMembershipFn,
+  sendAnnouncementPushFn,
+  sendPushToUserFn,
+} from "@/lib/push.server";
 import { useMe } from "@/lib/session";
 import { formatDate } from "@/lib/dreamy";
 import { Button } from "@/components/ui/button";
@@ -356,35 +360,35 @@ export function AvisosModal({
   });
 
   const reviewMembership = useMutation({
-  mutationFn: async ({
-    userId,
-    nextStatus,
-  }: {
-    userId: string;
-    nextStatus: "approved" | "rejected";
-  }) => {
-    if (!isAdmin || !myId) {
-      throw new Error("Solo los administradores pueden revisar solicitudes.");
-    }
-    return reviewMembershipFn({
-      data: {
-        adminUserId: myId,
-        targetUserId: userId,
-        nextStatus,
-      },
-    });
-  },
-  onSuccess: (_, vars) => {
-    const approved = vars.nextStatus === "approved";
-    toast.success(approved ? "Solicitud aprobada" : "Solicitud rechazada");
-    qc.invalidateQueries({ queryKey: ["pending-membership-requests"] });
-    qc.invalidateQueries({ queryKey: ["pending-count"] });
-  },
-  onError: (err: unknown) => {
-    const msg = err instanceof Error ? err.message : "No se pudo actualizar la solicitud.";
-    toast.error(msg);
-  },
-});
+    mutationFn: async ({
+      userId,
+      nextStatus,
+    }: {
+      userId: string;
+      nextStatus: "approved" | "rejected";
+    }) => {
+      if (!isAdmin || !myId) {
+        throw new Error("Solo los administradores pueden revisar solicitudes.");
+      }
+      return reviewMembershipFn({
+        data: {
+          adminUserId: myId,
+          targetUserId: userId,
+          nextStatus,
+        },
+      });
+    },
+    onSuccess: (_, vars) => {
+      const approved = vars.nextStatus === "approved";
+      toast.success(approved ? "Solicitud aprobada" : "Solicitud rechazada");
+      qc.invalidateQueries({ queryKey: ["pending-membership-requests"] });
+      qc.invalidateQueries({ queryKey: ["pending-count"] });
+    },
+    onError: (err: unknown) => {
+      const msg = err instanceof Error ? err.message : "No se pudo actualizar la solicitud.";
+      toast.error(msg);
+    },
+  });
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -662,6 +666,7 @@ export function AvisosModal({
                     <Button
                       type="button"
                       size="sm"
+                      disabled={reviewMembership.isPending}
                       onClick={() =>
                         reviewMembership.mutate({
                           userId: String(req.id),
@@ -676,6 +681,7 @@ export function AvisosModal({
                       type="button"
                       size="sm"
                       variant="outline"
+                      disabled={reviewMembership.isPending}
                       onClick={() =>
                         reviewMembership.mutate({
                           userId: String(req.id),
