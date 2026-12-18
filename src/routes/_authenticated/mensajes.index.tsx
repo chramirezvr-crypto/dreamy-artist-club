@@ -95,6 +95,7 @@ function MessagesListPage() {
 
   const [contactSearch, setContactSearch] = useState("");
   const [groupTitle, setGroupTitle] = useState("");
+  const [groupDescription, setGroupDescription] = useState("");
   const [groupOnlyAdmins, setGroupOnlyAdmins] = useState(false);
   const [selectedGroupMemberIds, setSelectedGroupMemberIds] = useState<string[]>([]);
   const [retentionLimit, setRetentionLimit] = useState<number>(80);
@@ -304,24 +305,35 @@ function MessagesListPage() {
       const cleanName = groupTitle.trim();
       if (!cleanName) throw new Error("Escribe un nombre para el grupo.");
 
-      const { data: created, error: convErr } = await supabase
+      const basePayload = {
+        type: "group" as const,
+        title: cleanName,
+        only_admins_can_send: groupOnlyAdmins,
+        max_messages_keep: 80,
+        created_by: myId,
+      };
+
+      const attempt = await supabase
         .from("conversations")
         .insert({
-          type: "group",
-          title: cleanName,
-          only_admins_can_send: groupOnlyAdmins,
-          max_messages_keep: 80,
-          created_by: myId,
+          ...basePayload,
+          description: groupDescription.trim() || null,
         })
         .select("id")
         .single();
-      if (convErr || !created) {
-        throw convErr ?? new Error("No se pudo crear el registro del grupo.");
+
+      let created = attempt.data;
+      if (attempt.error) {
+        const fallback = await supabase.from("conversations").insert(basePayload).select("id").single();
+        if (fallback.error || !fallback.data) {
+          throw fallback.error ?? new Error("No se pudo crear el registro del grupo.");
+        }
+        created = fallback.data;
       }
 
       const uniqueIds = Array.from(new Set([myId, ...selectedGroupMemberIds]));
       const rows = uniqueIds.map((uid) => ({
-        conversation_id: created.id,
+        conversation_id: created!.id,
         user_id: uid,
         role: uid === myId ? "admin" : "member",
       }));
@@ -329,11 +341,12 @@ function MessagesListPage() {
       const { error: memErr } = await supabase.from("conversation_members").insert(rows);
       if (memErr) throw memErr;
 
-      return created.id;
+      return created!.id;
     },
     onSuccess: (convId) => {
       toast.success("Grupo creado");
       setGroupTitle("");
+      setGroupDescription("");
       setGroupOnlyAdmins(false);
       setSelectedGroupMemberIds([]);
       closeLayer("newGroup");
@@ -684,6 +697,17 @@ function MessagesListPage() {
                 onChange={(e) => setGroupTitle(e.target.value)}
                 placeholder="Ej. Retos del mes o Bocetos"
                 maxLength={60}
+              />
+            </div>
+
+            <div className="space-y-2">
+              <Label htmlFor="group-desc">Descripción del grupo</Label>
+              <Input
+                id="group-desc"
+                value={groupDescription}
+                onChange={(e) => setGroupDescription(e.target.value)}
+                placeholder="De qué trata este grupo…"
+                maxLength={180}
               />
             </div>
 
