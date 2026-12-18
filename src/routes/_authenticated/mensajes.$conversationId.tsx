@@ -87,38 +87,32 @@ type LayerKind =
 
 const QUICK_REACTIONS = ["👍", "❤️", "😂", "😮", "😢", "🙏"];
 
-const { data: adminThemes = FALLBACK_THEMES } = useQuery({
-  queryKey: ["admin-chat-themes"],
-  queryFn: async () => {
-    const { data, error } = await supabase
-      .from("themes")
-      .select("id, name, primary_color, glow_color, accent_color, background_color, background_url")
-      .order("created_at", { ascending: false });
-
-    if (error || !data?.length) return FALLBACK_THEMES;
-
-    return data.map((row: Record<string, string | null>) => {
-      const bg = row.background_color || "#1a1530";
-      const glow = row.glow_color || "#a9a6f0";
-      const primary = row.primary_color || "#e9a3e0";
-      const accent = row.accent_color || "#f3c27a";
-
-      return {
-        id: String(row.id),
-        name: String(row.name || "Tema"),
-        bgStyle: row.background_url
-          ? `linear-gradient(180deg, rgba(10,12,20,0.45), rgba(10,12,20,0.72)), url("${row.background_url}") center / cover no-repeat`
-          : `radial-gradient(circle at top, ${glow}33, ${bg} 70%)`,
-        mineBubbleClass: "border-white/20 text-white",
-        otherBubbleClass: "border-white/15 text-foreground",
-        capsuleClass: "border-white/15 bg-card/85",
-        mineBgColor: primary,
-        otherBgColor: bg,
-        accentColor: accent,
-      };
-    });
+const FALLBACK_THEMES: ChatThemePreset[] = [
+  {
+    id: "default-dark",
+    name: "Noche Dreamy",
+    bgStyle: "radial-gradient(circle at top, rgba(99,102,241,0.18), transparent 55%)",
+    mineBubbleClass: "border-emerald-700/40 bg-emerald-900/80 text-zinc-50",
+    otherBubbleClass: "border-border/70 bg-card/95 text-foreground",
+    capsuleClass: "bg-card/85 border-border/70",
   },
-});
+  {
+    id: "berry-glass",
+    name: "Baya Neón",
+    bgStyle: "linear-gradient(180deg, rgba(131,24,67,0.28) 0%, rgba(15,23,42,0.95) 100%)",
+    mineBubbleClass: "border-pink-400/40 bg-pink-600/80 text-white",
+    otherBubbleClass: "border-white/15 bg-slate-900/80 text-slate-100",
+    capsuleClass: "bg-slate-900/80 border-pink-400/30",
+  },
+  {
+    id: "ocean-telegram",
+    name: "Cielo Telegram",
+    bgStyle: "linear-gradient(180deg, rgba(14,116,144,0.28) 0%, rgba(15,23,42,0.96) 100%)",
+    mineBubbleClass: "border-sky-400/40 bg-sky-600/85 text-white",
+    otherBubbleClass: "border-white/15 bg-slate-900/80 text-slate-100",
+    capsuleClass: "bg-slate-900/80 border-sky-400/30",
+  },
+];
 
 export const Route = createFileRoute("/_authenticated/mensajes/$conversationId")({
   head: () => ({
