@@ -6,16 +6,18 @@ import {
   Ban,
   Camera,
   Check,
+  ChevronDown,
+  ChevronUp,
   Copy,
   ExternalLink,
   History,
+  Lock,
   MoreVertical,
   Palette,
   Pencil,
   Plus,
   RotateCcw,
   Send,
-  Settings,
   Trash2,
   UserCheck,
   UserPlus,
@@ -55,10 +57,13 @@ type ConversationDetail = {
   id: string;
   type: "notices" | "direct" | "group";
   title?: string | null;
+  description?: string | null;
   avatar_url?: string | null;
   only_admins_can_send: boolean;
   max_messages_keep: number;
   created_by?: string | null;
+  theme_id?: string | null;
+  lock_theme?: boolean | null;
 };
 
 type MemberProfileLite = {
@@ -72,18 +77,20 @@ type ChatThemePreset = {
   id: string;
   name: string;
   bgStyle: string;
-  mineBubbleClass: string;
-  otherBubbleClass: string;
+  mineBgColor: string;
+  otherBgColor: string;
   capsuleClass: string;
 };
 
 type LayerKind =
   | "headerMenu"
   | "messageActionMenu"
+  | "confirmDelete"
   | "editMessage"
   | "miniProfile"
   | "themePicker"
-  | "groupSettings";
+  | "groupSettings"
+  | "addMembers";
 
 const QUICK_REACTIONS = ["👍", "❤️", "😂", "😮", "😢", "🙏"];
 
@@ -91,26 +98,26 @@ const FALLBACK_THEMES: ChatThemePreset[] = [
   {
     id: "default-dark",
     name: "Noche Dreamy",
-    bgStyle: "radial-gradient(circle at top, rgba(99,102,241,0.18), transparent 55%)",
-    mineBubbleClass: "border-emerald-700/40 bg-emerald-900/80 text-zinc-50",
-    otherBubbleClass: "border-border/70 bg-card/95 text-foreground",
+    bgStyle: "radial-gradient(circle at top, rgba(99,102,241,0.22), #0d1117 72%)",
+    mineBgColor: "#14532d",
+    otherBgColor: "#1b1630",
     capsuleClass: "bg-card/85 border-border/70",
   },
   {
     id: "berry-glass",
     name: "Baya Neón",
-    bgStyle: "linear-gradient(180deg, rgba(131,24,67,0.28) 0%, rgba(15,23,42,0.95) 100%)",
-    mineBubbleClass: "border-pink-400/40 bg-pink-600/80 text-white",
-    otherBubbleClass: "border-white/15 bg-slate-900/80 text-slate-100",
-    capsuleClass: "bg-slate-900/80 border-pink-400/30",
+    bgStyle: "linear-gradient(180deg, rgba(131,24,67,0.32) 0%, #0f172a 100%)",
+    mineBgColor: "#be185d",
+    otherBgColor: "#1e1b4b",
+    capsuleClass: "bg-slate-900/85 border-pink-400/30",
   },
   {
     id: "ocean-telegram",
     name: "Cielo Telegram",
-    bgStyle: "linear-gradient(180deg, rgba(14,116,144,0.28) 0%, rgba(15,23,42,0.96) 100%)",
-    mineBubbleClass: "border-sky-400/40 bg-sky-600/85 text-white",
-    otherBubbleClass: "border-white/15 bg-slate-900/80 text-slate-100",
-    capsuleClass: "bg-slate-900/80 border-sky-400/30",
+    bgStyle: "linear-gradient(180deg, rgba(14,116,144,0.32) 0%, #0f172a 100%)",
+    mineBgColor: "#0369a1",
+    otherBgColor: "#111827",
+    capsuleClass: "bg-slate-900/85 border-sky-400/30",
   },
 ];
 
@@ -204,15 +211,14 @@ function ChatRoomPage() {
   const [sendUncompressedHd, setSendUncompressedHd] = useState(false);
   const [hdBounce, setHdBounce] = useState(false);
 
-  // Configurado en Perfil -> Ajustes ("drawers" = Cajón | "bubbles" = Burbuja)
   const [viewMode, setViewMode] = useState<"drawers" | "bubbles">(() => {
     if (typeof window === "undefined") return "bubbles";
     return localStorage.getItem("dreamy_chat_style") === "drawers" ? "drawers" : "bubbles";
   });
 
-  // Capas navegables con botón Atrás del móvil
   const [menuOpen, setMenuOpen] = useState(false);
   const [messageMenuOpen, setMessageMenuOpen] = useState(false);
+  const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
   const [selectedMessage, setSelectedMessage] = useState<MessageRow | null>(null);
   const [floatingAnchor, setFloatingAnchor] = useState<{ top: number; left: number } | null>(null);
   const [editModalOpen, setEditModalOpen] = useState(false);
@@ -221,12 +227,17 @@ function ChatRoomPage() {
   const [miniTargetUserId, setMiniTargetUserId] = useState<string | null>(null);
   const [themePickerOpen, setThemePickerOpen] = useState(false);
   const [groupSettingsOpen, setGroupSettingsOpen] = useState(false);
+  const [addMembersOpen, setAddMembersOpen] = useState(false);
 
   const [groupNameInput, setGroupNameInput] = useState("");
+  const [groupDescInput, setGroupDescInput] = useState("");
   const [onlyAdminsInput, setOnlyAdminsInput] = useState(false);
+  const [lockThemeInput, setLockThemeInput] = useState(false);
+  const [groupThemeInput, setGroupThemeInput] = useState<string>("default-dark");
   const [uploadingGroupAvatar, setUploadingGroupAvatar] = useState(false);
+  const [showAllMembers, setShowAllMembers] = useState(false);
+  const [membersToAddIds, setMembersToAddIds] = useState<string[]>([]);
 
-  // Preferencias locales por conversación (apodo, tema, retención 20/100)
   const [nickname, setNickname] = useState("");
   const [selectedThemeId, setSelectedThemeId] = useState<string>("default-dark");
   const [retentionLimit, setRetentionLimit] = useState<20 | 100>(100);
@@ -242,13 +253,14 @@ function ChatRoomPage() {
     if (layer === "headerMenu") setMenuOpen(false);
     if (layer === "messageActionMenu") {
       setMessageMenuOpen(false);
-      setSelectedMessage(null);
       setFloatingAnchor(null);
     }
+    if (layer === "confirmDelete") setConfirmDeleteOpen(false);
     if (layer === "editMessage") setEditModalOpen(false);
     if (layer === "miniProfile") setMiniProfileOpen(false);
     if (layer === "themePicker") setThemePickerOpen(false);
     if (layer === "groupSettings") setGroupSettingsOpen(false);
+    if (layer === "addMembers") setAddMembersOpen(false);
   }, []);
 
   const openLayer = useCallback((layer: LayerKind) => {
@@ -260,10 +272,12 @@ function ChatRoomPage() {
     }
     if (layer === "headerMenu") setMenuOpen(true);
     if (layer === "messageActionMenu") setMessageMenuOpen(true);
+    if (layer === "confirmDelete") setConfirmDeleteOpen(true);
     if (layer === "editMessage") setEditModalOpen(true);
     if (layer === "miniProfile") setMiniProfileOpen(true);
     if (layer === "themePicker") setThemePickerOpen(true);
     if (layer === "groupSettings") setGroupSettingsOpen(true);
+    if (layer === "addMembers") setAddMembersOpen(true);
   }, []);
 
   const closeLayer = useCallback(
@@ -343,32 +357,48 @@ function ChatRoomPage() {
   useEffect(() => {
     if (conversation) {
       setGroupNameInput(conversation.title ?? "");
+      setGroupDescInput(conversation.description ?? "");
       setOnlyAdminsInput(Boolean(conversation.only_admins_can_send));
+      setLockThemeInput(Boolean(conversation.lock_theme));
+      if (conversation.theme_id) {
+        setGroupThemeInput(conversation.theme_id);
+      }
     }
   }, [conversation]);
 
   const { data: adminThemes = FALLBACK_THEMES } = useQuery({
-    queryKey: ["admin-chat-themes"],
+    queryKey: ["public-chat-themes"],
     queryFn: async () => {
       const { data, error } = await supabase
-        .from("app_themes")
-        .select("id, name, bg_css, mine_bubble_class, other_bubble_class, capsule_class")
+        .from("themes")
+        .select("id, name, primary_color, glow_color, accent_color, background_color, background_url")
         .order("created_at", { ascending: false });
       if (error || !data?.length) return FALLBACK_THEMES;
-      return data.map((row: Record<string, unknown>) => ({
-        id: String(row.id),
-        name: String(row.name || "Tema"),
-        bgStyle: String(row.bg_css || FALLBACK_THEMES[0].bgStyle),
-        mineBubbleClass: String(row.mine_bubble_class || FALLBACK_THEMES[0].mineBubbleClass),
-        otherBubbleClass: String(row.other_bubble_class || FALLBACK_THEMES[0].otherBubbleClass),
-        capsuleClass: String(row.capsule_class || FALLBACK_THEMES[0].capsuleClass),
-      })) as ChatThemePreset[];
+      return data.map((row: Record<string, string | null>) => {
+        const bg = row.background_color || "#1a1530";
+        const glow = row.glow_color || "#a9a6f0";
+        const primary = row.primary_color || "#14532d";
+        return {
+          id: String(row.id),
+          name: String(row.name || "Tema"),
+          bgStyle: row.background_url
+            ? `linear-gradient(180deg, rgba(10,12,20,0.45), rgba(10,12,20,0.75)), url("${row.background_url}") center / cover no-repeat`
+            : `radial-gradient(circle at top, ${glow}38, ${bg} 72%)`,
+          mineBgColor: primary,
+          otherBgColor: bg,
+          capsuleClass: "bg-card/85 border-border/70",
+        } as ChatThemePreset;
+      });
     },
   });
 
+  const themeLockedByAdmin = Boolean(conversation?.type === "group" && conversation?.lock_theme);
+  const effectiveThemeId =
+    themeLockedByAdmin && conversation?.theme_id ? conversation.theme_id : selectedThemeId;
+
   const activeTheme = useMemo(
-    () => adminThemes.find((t) => t.id === selectedThemeId) ?? FALLBACK_THEMES[0],
-    [adminThemes, selectedThemeId],
+    () => adminThemes.find((t) => t.id === effectiveThemeId) ?? FALLBACK_THEMES[0],
+    [adminThemes, effectiveThemeId],
   );
 
   const { data: members = [] } = useQuery({
@@ -383,7 +413,7 @@ function ChatRoomPage() {
     },
   });
 
-  const { data: convMemberIds = [] } = useQuery({
+  const { data: convMemberIds = [], refetch: refetchConvMembers } = useQuery({
     queryKey: ["conversation-member-ids", conversationId],
     queryFn: async () => {
       const { data, error } = await supabase
@@ -394,6 +424,16 @@ function ChatRoomPage() {
       return (data ?? []).map((r) => r.user_id);
     },
   });
+
+  const groupMembers = useMemo(
+    () => members.filter((m) => convMemberIds.includes(m.id)),
+    [members, convMemberIds],
+  );
+
+  const availableToAddMembers = useMemo(
+    () => members.filter((m) => !convMemberIds.includes(m.id)),
+    [members, convMemberIds],
+  );
 
   const otherUserId = useMemo(
     () => convMemberIds.find((id) => id !== myId) ?? null,
@@ -424,10 +464,12 @@ function ChatRoomPage() {
   const hasOpenOverlay =
     menuOpen ||
     messageMenuOpen ||
+    confirmDeleteOpen ||
     editModalOpen ||
     miniProfileOpen ||
     themePickerOpen ||
-    groupSettingsOpen;
+    groupSettingsOpen ||
+    addMembersOpen;
 
   const {
     data: messages = [],
@@ -588,6 +630,7 @@ function ChatRoomPage() {
       toast.success("Mensaje editado");
       closeLayer("editMessage");
       closeLayer("messageActionMenu");
+      setSelectedMessage(null);
       qc.invalidateQueries({ queryKey: ["messages", conversationId, retentionLimit] });
     },
     onError: (err: unknown) => {
@@ -612,6 +655,7 @@ function ChatRoomPage() {
     },
     onSuccess: () => {
       closeLayer("messageActionMenu");
+      setSelectedMessage(null);
       qc.invalidateQueries({ queryKey: ["messages", conversationId, retentionLimit] });
     },
     onError: () => toast.error("No se pudo guardar la reacción."),
@@ -626,7 +670,9 @@ function ChatRoomPage() {
     },
     onSuccess: () => {
       toast.success("Mensaje eliminado");
+      closeLayer("confirmDelete");
       closeLayer("messageActionMenu");
+      setSelectedMessage(null);
       qc.invalidateQueries({ queryKey: ["messages", conversationId, retentionLimit] });
       qc.invalidateQueries({ queryKey: ["latest-messages-preview"] });
     },
@@ -690,14 +736,24 @@ function ChatRoomPage() {
       if (!isAdmin || conversation?.type !== "group") {
         throw new Error("Solo los administradores pueden editar ajustes del grupo.");
       }
-      const { error } = await supabase
-        .from("conversations")
-        .update({
-          title: groupNameInput.trim() || conversation.title || "Grupo",
-          only_admins_can_send: onlyAdminsInput,
-        })
-        .eq("id", conversationId);
-      if (error) throw error;
+      const payload = {
+        title: groupNameInput.trim() || conversation.title || "Grupo",
+        description: groupDescInput.trim() || null,
+        only_admins_can_send: onlyAdminsInput,
+        theme_id: groupThemeInput,
+        lock_theme: lockThemeInput,
+      };
+      const attempt = await supabase.from("conversations").update(payload).eq("id", conversationId);
+      if (attempt.error) {
+        const fallback = await supabase
+          .from("conversations")
+          .update({
+            title: payload.title,
+            only_admins_can_send: payload.only_admins_can_send,
+          })
+          .eq("id", conversationId);
+        if (fallback.error) throw fallback.error;
+      }
     },
     onSuccess: () => {
       toast.success("Ajustes del grupo guardados");
@@ -710,6 +766,31 @@ function ChatRoomPage() {
     },
   });
 
+  const addMembersMutation = useMutation({
+    mutationFn: async (userIds: string[]) => {
+      if (!isAdmin || conversation?.type !== "group") {
+        throw new Error("Solo los administradores pueden añadir miembros.");
+      }
+      if (userIds.length === 0) return;
+      const rows = userIds.map((uid) => ({
+        conversation_id: conversationId,
+        user_id: uid,
+        role: "member",
+      }));
+      const { error } = await supabase.from("conversation_members").insert(rows);
+      if (error) throw error;
+    },
+    onSuccess: () => {
+      toast.success("Miembros añadidos al grupo");
+      setMembersToAddIds([]);
+      closeLayer("addMembers");
+      void refetchConvMembers();
+    },
+    onError: (err: unknown) => {
+      toast.error(err instanceof Error ? err.message : "No se pudieron añadir los miembros.");
+    },
+  });
+
   async function handleGroupAvatarUpload(file: File) {
     if (!isAdmin || conversation?.type !== "group") return;
     if (!file.type.startsWith("image/")) {
@@ -718,11 +799,11 @@ function ChatRoomPage() {
     }
     setUploadingGroupAvatar(true);
     try {
-      const ext = (file.name.split(".").pop() || "jpg").toLowerCase().replace(/[^a-z0-9]/g, "");
-      const path = `groups/${conversationId}/avatar-${Date.now()}.${ext || "jpg"}`;
+      const compressed = await compressChatImage(file);
+      const path = `groups/${conversationId}/avatar-${Date.now()}.${compressed.ext}`;
       const { error: upErr } = await supabase.storage
         .from("chat-media")
-        .upload(path, file, { upsert: true, contentType: file.type });
+        .upload(path, compressed.blob, { upsert: true, contentType: compressed.mime });
       if (upErr) throw upErr;
 
       const { data: pub } = supabase.storage.from("chat-media").getPublicUrl(path);
@@ -798,6 +879,10 @@ function ChatRoomPage() {
   })();
 
   const isBubbles = viewMode === "bubbles";
+  const visibleMembers = showAllMembers ? groupMembers : groupMembers.slice(0, 5);
+  const allAvailableSelected =
+    availableToAddMembers.length > 0 &&
+    availableToAddMembers.every((m) => membersToAddIds.includes(m.id));
 
   return (
     <>
@@ -813,7 +898,7 @@ function ChatRoomPage() {
         >
           <DialogTitle className="sr-only">{headerMeta.title}</DialogTitle>
 
-          {/* Encabezado: bloque presionable (avatar + nombre) + 3 puntos verticales */}
+          {/* Encabezado */}
           {messageMenuOpen && selectedMessage ? (
             <header className="flex shrink-0 items-center justify-between gap-2 border-b bg-card/95 px-2 py-2.5 backdrop-blur">
               <div className="flex min-w-0 items-center gap-2">
@@ -822,7 +907,10 @@ function ChatRoomPage() {
                   variant="ghost"
                   size="icon"
                   aria-label="Cancelar selección"
-                  onClick={() => closeLayer("messageActionMenu")}
+                  onClick={() => {
+                    closeLayer("messageActionMenu");
+                    setSelectedMessage(null);
+                  }}
                 >
                   <X className="size-5" />
                 </Button>
@@ -840,6 +928,7 @@ function ChatRoomPage() {
                       void navigator.clipboard?.writeText(selectedMessage.body ?? "");
                       toast.success("Copiado");
                       closeLayer("messageActionMenu");
+                      setSelectedMessage(null);
                     }}
                   >
                     <Copy className="size-4" />
@@ -861,21 +950,17 @@ function ChatRoomPage() {
                   </Button>
                 )}
 
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon"
-                  aria-label="Más opciones del mensaje"
-                  onClick={() => {
-                    if (selectedMessage.sender_id === myId || isAdmin) {
-                      deleteMessage.mutate(selectedMessage);
-                    } else {
-                      toast.info("Solo puedes eliminar tus propios mensajes.");
-                    }
-                  }}
-                >
-                  <MoreVertical className="size-4" />
-                </Button>
+                {(selectedMessage.sender_id === myId || isAdmin) && (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon"
+                    aria-label="Eliminar mensaje"
+                    onClick={() => openLayer("confirmDelete")}
+                  >
+                    <Trash2 className="size-4 text-red-500" />
+                  </Button>
+                )}
               </div>
             </header>
           ) : (
@@ -904,7 +989,8 @@ function ChatRoomPage() {
                     if (conversation?.type === "direct" && otherUserId) {
                       setMiniTargetUserId(otherUserId);
                       openLayer("miniProfile");
-                    } else if (conversation?.type === "group" && isAdmin) {
+                    } else if (conversation?.type === "group") {
+                      setShowAllMembers(false);
                       openLayer("groupSettings");
                     }
                   }}
@@ -921,109 +1007,120 @@ function ChatRoomPage() {
                 </button>
               </div>
 
-              <div className="relative">
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon"
-                  aria-label="Opciones del chat"
-                  onClick={() => (menuOpen ? closeLayer("headerMenu") : openLayer("headerMenu"))}
-                >
-                  <MoreVertical className="size-5" />
-                </Button>
+              <div className="flex items-center gap-1">
+                {conversation?.type === "group" && (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon"
+                    aria-label="Configurar grupo"
+                    onClick={() => {
+                      setShowAllMembers(false);
+                      openLayer("groupSettings");
+                    }}
+                  >
+                    <Pencil className="size-4" />
+                  </Button>
+                )}
 
-                {menuOpen && (
-                  <div className="absolute right-0 z-30 mt-1.5 w-56 rounded-2xl border bg-card p-1.5 shadow-xl">
-                    {isAdmin && conversation?.type === "group" && (
+                <div className="relative">
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon"
+                    aria-label="Opciones del chat"
+                    onClick={() => (menuOpen ? closeLayer("headerMenu") : openLayer("headerMenu"))}
+                  >
+                    <MoreVertical className="size-5" />
+                  </Button>
+
+                  {menuOpen && (
+                    <div className="absolute right-0 z-50 mt-1.5 w-56 rounded-2xl border bg-card p-1.5 shadow-2xl">
+                      {conversation?.type === "direct" && otherUserId && (
+                        <button
+                          type="button"
+                          disabled={friendshipStatus !== "none" || addFriendMutation.isPending}
+                          onClick={() => {
+                            setMiniTargetUserId(otherUserId);
+                            closeLayer("headerMenu");
+                            addFriendMutation.mutate();
+                          }}
+                          className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-sm hover:bg-secondary disabled:opacity-60"
+                        >
+                          {friendshipStatus === "accepted" ? (
+                            <UserCheck className="size-4 text-emerald-400" />
+                          ) : (
+                            <UserPlus className="size-4 text-muted-foreground" />
+                          )}
+                          {friendshipStatus === "accepted"
+                            ? "Ya son amigos"
+                            : friendshipStatus === "pending"
+                              ? "Solicitud enviada"
+                              : "Añadir amigo"}
+                        </button>
+                      )}
+
                       <button
                         type="button"
                         onClick={() => {
                           closeLayer("headerMenu");
-                          openLayer("groupSettings");
+                          if (themeLockedByAdmin) {
+                            toast.info("El administrador fijó el tema de este grupo.");
+                            return;
+                          }
+                          openLayer("themePicker");
                         }}
                         className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-sm hover:bg-secondary"
                       >
-                        <Settings className="size-4 text-muted-foreground" />
-                        Ajustes del grupo
-                      </button>
-                    )}
-
-                    {conversation?.type === "direct" && otherUserId && (
-                      <button
-                        type="button"
-                        disabled={friendshipStatus !== "none" || addFriendMutation.isPending}
-                        onClick={() => {
-                          setMiniTargetUserId(otherUserId);
-                          closeLayer("headerMenu");
-                          addFriendMutation.mutate();
-                        }}
-                        className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-sm hover:bg-secondary disabled:opacity-60"
-                      >
-                        {friendshipStatus === "accepted" ? (
-                          <UserCheck className="size-4 text-emerald-400" />
+                        {themeLockedByAdmin ? (
+                          <Lock className="size-4 text-muted-foreground" />
                         ) : (
-                          <UserPlus className="size-4 text-muted-foreground" />
+                          <Palette className="size-4 text-muted-foreground" />
                         )}
-                        {friendshipStatus === "accepted"
-                          ? "Ya son amigos"
-                          : friendshipStatus === "pending"
-                            ? "Solicitud enviada"
-                            : "Añadir amigo"}
+                        {themeLockedByAdmin ? "Tema fijado por admin" : "Modificar tema de chat"}
                       </button>
-                    )}
 
-                    <button
-                      type="button"
-                      onClick={() => {
-                        closeLayer("headerMenu");
-                        openLayer("themePicker");
-                      }}
-                      className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-sm hover:bg-secondary"
-                    >
-                      <Palette className="size-4 text-muted-foreground" />
-                      Modificar tema de chat
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => {
-                        closeLayer("headerMenu");
-                        void refetchMessages();
-                        toast.success("Chat actualizado");
-                      }}
-                      className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-sm hover:bg-secondary"
-                    >
-                      <RotateCcw className="size-4 text-muted-foreground" />
-                      Actualizar chat
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => {
-                        closeLayer("headerMenu");
-                        resetChatMutation.mutate();
-                      }}
-                      className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-sm hover:bg-secondary"
-                    >
-                      <Trash2 className="size-4 text-muted-foreground" />
-                      Reiniciar chat
-                    </button>
-
-                    {conversation?.type === "direct" && otherUserId && (
                       <button
                         type="button"
                         onClick={() => {
                           closeLayer("headerMenu");
-                          blockUserMutation.mutate();
+                          void refetchMessages();
+                          toast.success("Chat actualizado");
                         }}
-                        className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-sm text-destructive hover:bg-destructive/10"
+                        className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-sm hover:bg-secondary"
                       >
-                        <Ban className="size-4" />
-                        Bloquear
+                        <RotateCcw className="size-4 text-muted-foreground" />
+                        Actualizar chat
                       </button>
-                    )}
-                  </div>
-                )}
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          closeLayer("headerMenu");
+                          resetChatMutation.mutate();
+                        }}
+                        className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-sm hover:bg-secondary"
+                      >
+                        <Trash2 className="size-4 text-muted-foreground" />
+                        Reiniciar chat
+                      </button>
+
+                      {conversation?.type === "direct" && otherUserId && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            closeLayer("headerMenu");
+                            blockUserMutation.mutate();
+                          }}
+                          className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-sm text-destructive hover:bg-destructive/10"
+                        >
+                          <Ban className="size-4" />
+                          Bloquear
+                        </button>
+                      )}
+                    </div>
+                  )}
+                </div>
               </div>
             </header>
           )}
@@ -1069,10 +1166,7 @@ function ChatRoomPage() {
                 return (
                   <div
                     key={msg.id}
-                    className={cn(
-                      "flex items-end gap-1.5",
-                      mine ? "justify-end" : "justify-start",
-                    )}
+                    className={cn("flex items-end gap-1.5", mine ? "justify-end" : "justify-start")}
                   >
                     {!mine && conversation?.type === "group" && (
                       <button
@@ -1094,16 +1188,17 @@ function ChatRoomPage() {
 
                     <div
                       onPointerUp={(e) => handleDoubleTapMessage(msg, e)}
+                      style={{
+                        backgroundColor: mine ? activeTheme.mineBgColor : activeTheme.otherBgColor,
+                      }}
                       className={cn(
-                        "relative max-w-[82%] touch-manipulation select-none px-3.5 py-2 text-sm shadow-sm transition-transform",
+                        "relative max-w-[82%] touch-manipulation select-none px-3.5 py-2 text-sm text-zinc-50 shadow-sm transition-transform",
                         isSelected && "ring-2 ring-primary",
                         isBubbles
                           ? mine
-                            ? cn("rounded-3xl rounded-br-md border", activeTheme.mineBubbleClass)
-                            : cn("rounded-3xl rounded-bl-md border", activeTheme.otherBubbleClass)
-                          : mine
-                            ? "rounded-xl border border-emerald-700/40 bg-emerald-900/75 text-zinc-50"
-                            : "rounded-xl border border-border/70 bg-card text-foreground",
+                            ? "rounded-3xl rounded-br-md border border-white/15"
+                            : "rounded-3xl rounded-bl-md border border-white/10"
+                          : "rounded-xl border border-white/10",
                       )}
                     >
                       {!mine && conversation?.type !== "direct" && (
@@ -1113,7 +1208,7 @@ function ChatRoomPage() {
                             setMiniTargetUserId(msg.sender_id);
                             openLayer("miniProfile");
                           }}
-                          className="mb-0.5 block text-left text-[11px] font-semibold text-primary hover:underline"
+                          className="mb-0.5 block text-left text-[11px] font-semibold text-amber-200 hover:underline"
                         >
                           {senderName}
                         </button>
@@ -1142,7 +1237,7 @@ function ChatRoomPage() {
                           </span>
                         )}
 
-                        <span className="ml-auto inline-flex shrink-0 items-center gap-1 text-[10px] opacity-75">
+                        <span className="ml-auto inline-flex shrink-0 items-center gap-1 text-[10px] opacity-80">
                           {msg.edited_at && <span>editado</span>}
                           {msg.status === "failed" && mine && (
                             <button
@@ -1308,6 +1403,42 @@ function ChatRoomPage() {
         </DialogContent>
       </Dialog>
 
+      {/* Confirmación para eliminar mensaje */}
+      <Dialog
+        open={confirmDeleteOpen}
+        onOpenChange={(o) => {
+          if (!o) closeLayer("confirmDelete");
+        }}
+      >
+        <DialogContent className="max-w-xs rounded-3xl">
+          <DialogHeader>
+            <DialogTitle>Eliminar este mensaje</DialogTitle>
+          </DialogHeader>
+          <p className="text-sm text-muted-foreground">
+            Esta acción eliminará el mensaje de la conversación.
+          </p>
+          <div className="grid grid-cols-2 gap-2 pt-2">
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => closeLayer("confirmDelete")}
+              className="rounded-full"
+            >
+              Cancelar
+            </Button>
+            <Button
+              type="button"
+              variant="destructive"
+              disabled={!selectedMessage || deleteMessage.isPending}
+              onClick={() => selectedMessage && deleteMessage.mutate(selectedMessage)}
+              className="rounded-full"
+            >
+              Eliminar
+            </Button>
+          </div>
+        </DialogContent>
+      </Dialog>
+
       {/* Editar mensaje */}
       <Dialog
         open={editModalOpen}
@@ -1336,7 +1467,7 @@ function ChatRoomPage() {
         </DialogContent>
       </Dialog>
 
-      {/* Mini-perfil al tocar la foto del miembro (directo o grupo) */}
+      {/* Mini-perfil */}
       <Dialog
         open={miniProfileOpen}
         onOpenChange={(o) => {
@@ -1449,18 +1580,22 @@ function ChatRoomPage() {
               variant="outline"
               onClick={() => {
                 closeLayer("miniProfile");
+                if (themeLockedByAdmin) {
+                  toast.info("El administrador fijó el tema de este grupo.");
+                  return;
+                }
                 openLayer("themePicker");
               }}
               className="w-full rounded-full"
             >
               <Palette className="mr-1.5 size-4" />
-              Personalizar tema del chat
+              {themeLockedByAdmin ? "Tema fijado por admin" : "Personalizar tema del chat"}
             </Button>
           </div>
         </DialogContent>
       </Dialog>
 
-      {/* Selector de temas globales creados por admins */}
+      {/* Selector de temas desde public.themes */}
       <Dialog
         open={themePickerOpen}
         onOpenChange={(o) => {
@@ -1471,7 +1606,7 @@ function ChatRoomPage() {
           <DialogHeader>
             <DialogTitle>Tema de este chat</DialogTitle>
           </DialogHeader>
-          <div className="space-y-2">
+          <div className="max-h-72 space-y-2 overflow-y-auto">
             {adminThemes.map((t) => {
               const active = t.id === activeTheme.id;
               return (
@@ -1489,7 +1624,13 @@ function ChatRoomPage() {
                     active ? "border-primary bg-primary/15" : "bg-secondary/40",
                   )}
                 >
-                  <span>{t.name}</span>
+                  <span className="flex items-center gap-2.5">
+                    <span
+                      style={{ backgroundColor: t.mineBgColor }}
+                      className="inline-block size-4 rounded-full border border-white/25"
+                    />
+                    {t.name}
+                  </span>
                   {active && <Check className="size-4 text-primary" />}
                 </button>
               );
@@ -1498,76 +1639,307 @@ function ChatRoomPage() {
         </DialogContent>
       </Dialog>
 
-      {/* Ajustes del grupo (solo admins en grupos) */}
+      {/* Ajustes del grupo a pantalla completa */}
       <Dialog
         open={groupSettingsOpen}
         onOpenChange={(o) => {
           if (!o) closeLayer("groupSettings");
         }}
       >
-        <DialogContent className="rounded-3xl">
-          <DialogHeader>
-            <DialogTitle>Ajustes del grupo</DialogTitle>
-          </DialogHeader>
-
-          <div className="space-y-4">
-            <div className="flex items-center gap-3">
-              <UserAvatar
-                url={conversation?.avatar_url}
-                name={conversation?.title || "Grupo"}
-                className="size-14"
-              />
-              <div>
-                <input
-                  ref={groupAvatarInputRef}
-                  type="file"
-                  accept="image/*"
-                  className="hidden"
-                  onChange={(e) =>
-                    e.target.files?.[0] && handleGroupAvatarUpload(e.target.files[0])
-                  }
-                />
+        <DialogContent className="flex h-[100dvh] w-[100vw] max-w-none flex-col overflow-y-auto rounded-none border-0 bg-background p-4 [&>button]:hidden">
+          <div className="flex items-center justify-between border-b pb-3">
+            <DialogTitle className="text-base font-bold">Ajustes del grupo</DialogTitle>
+            <div className="flex items-center gap-1.5">
+              {isAdmin && (
                 <Button
                   type="button"
                   variant="outline"
                   size="sm"
-                  disabled={uploadingGroupAvatar}
-                  onClick={() => groupAvatarInputRef.current?.click()}
+                  onClick={() => {
+                    setMembersToAddIds([]);
+                    openLayer("addMembers");
+                  }}
                   className="rounded-full"
                 >
-                  <Camera className="mr-1.5 size-3.5" />
-                  {uploadingGroupAvatar ? "Subiendo…" : "Cambiar foto"}
+                  <UserPlus className="mr-1.5 size-3.5" />
+                  Añadir miembros
+                </Button>
+              )}
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon"
+                aria-label="Cerrar ajustes del grupo"
+                onClick={() => closeLayer("groupSettings")}
+              >
+                <X className="size-5" />
+              </Button>
+            </div>
+          </div>
+
+          <div className="mx-auto w-full max-w-lg space-y-5 py-4">
+            {/* Avatar con cámara estilo Perfil */}
+            <div className="flex flex-col items-center gap-2">
+              <div className="relative">
+                <UserAvatar
+                  url={conversation?.avatar_url}
+                  name={conversation?.title || "Grupo"}
+                  className="size-24 text-2xl"
+                />
+                {isAdmin && (
+                  <>
+                    <input
+                      ref={groupAvatarInputRef}
+                      type="file"
+                      accept="image/*"
+                      className="hidden"
+                      onChange={(e) =>
+                        e.target.files?.[0] && handleGroupAvatarUpload(e.target.files[0])
+                      }
+                    />
+                    <button
+                      type="button"
+                      aria-label="Cambiar foto del grupo"
+                      disabled={uploadingGroupAvatar}
+                      onClick={() => groupAvatarInputRef.current?.click()}
+                      className="absolute bottom-0 right-0 grid size-9 place-items-center rounded-full border-2 border-background bg-primary text-primary-foreground shadow-md"
+                    >
+                      <Camera className="size-4" />
+                    </button>
+                  </>
+                )}
+              </div>
+              <p className="text-xs text-muted-foreground">
+                {groupMembers.length} miembros
+              </p>
+            </div>
+
+            {isAdmin ? (
+              <div className="space-y-4">
+                <div className="space-y-1.5">
+                  <Label htmlFor="edit-group-name">Nombre del grupo</Label>
+                  <Input
+                    id="edit-group-name"
+                    value={groupNameInput}
+                    onChange={(e) => setGroupNameInput(e.target.value)}
+                    maxLength={60}
+                  />
+                </div>
+
+                <div className="space-y-1.5">
+                  <Label htmlFor="edit-group-desc">Descripción del grupo</Label>
+                  <Input
+                    id="edit-group-desc"
+                    value={groupDescInput}
+                    onChange={(e) => setGroupDescInput(e.target.value)}
+                    placeholder="Descripción o reglas del grupo…"
+                    maxLength={180}
+                  />
+                </div>
+
+                <div className="space-y-1.5">
+                  <Label htmlFor="group-theme-select">Tema del grupo</Label>
+                  <select
+                    id="group-theme-select"
+                    value={groupThemeInput}
+                    onChange={(e) => setGroupThemeInput(e.target.value)}
+                    className="w-full rounded-xl border bg-card px-3 py-2.5 text-sm"
+                  >
+                    {adminThemes.map((t) => (
+                      <option key={t.id} value={t.id}>
+                        {t.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <label className="flex items-center justify-between gap-3 rounded-2xl border p-3 text-sm">
+                  <span>Fijar tema (bloquear cambio a miembros)</span>
+                  <input
+                    type="checkbox"
+                    checked={lockThemeInput}
+                    onChange={(e) => setLockThemeInput(e.target.checked)}
+                    className="size-4 accent-primary"
+                  />
+                </label>
+
+                <label className="flex items-center justify-between gap-3 rounded-2xl border p-3 text-sm">
+                  <span>Solo admins pueden enviar mensaje</span>
+                  <input
+                    type="checkbox"
+                    checked={onlyAdminsInput}
+                    onChange={(e) => setOnlyAdminsInput(e.target.checked)}
+                    className="size-4 accent-primary"
+                  />
+                </label>
+
+                <Button
+                  type="button"
+                  disabled={saveGroupSettings.isPending}
+                  onClick={() => saveGroupSettings.mutate()}
+                  className="w-full rounded-full bg-dream"
+                >
+                  Guardar cambios
                 </Button>
               </div>
-            </div>
+            ) : (
+              <div className="space-y-4">
+                {conversation?.description && (
+                  <div className="rounded-2xl border bg-card/70 p-3.5 text-sm">
+                    <p className="mb-1 text-xs font-semibold text-muted-foreground">Descripción</p>
+                    <p>{conversation.description}</p>
+                  </div>
+                )}
 
-            <div className="space-y-2">
-              <Label htmlFor="edit-group-name">Nombre del grupo</Label>
-              <Input
-                id="edit-group-name"
-                value={groupNameInput}
-                onChange={(e) => setGroupNameInput(e.target.value)}
-                maxLength={60}
-              />
-            </div>
+                <div className="space-y-1.5">
+                  <Label htmlFor="member-group-nick">Tu apodo en este grupo</Label>
+                  <Input
+                    id="member-group-nick"
+                    value={nickname}
+                    onChange={(e) => {
+                      const v = e.target.value;
+                      setNickname(v);
+                      localStorage.setItem(`dreamy_chat_nick_${conversationId}`, v);
+                    }}
+                    placeholder="Apodo personal…"
+                  />
+                </div>
 
-            <label className="flex items-center justify-between gap-3 rounded-2xl border p-3 text-sm">
-              <span>Solo admins pueden enviar mensaje</span>
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => {
+                    if (themeLockedByAdmin) {
+                      toast.info("El administrador fijó el tema de este grupo.");
+                      return;
+                    }
+                    openLayer("themePicker");
+                  }}
+                  className="w-full rounded-full"
+                >
+                  <Palette className="mr-1.5 size-4" />
+                  {themeLockedByAdmin ? "Tema fijado por admin" : "Cambiar tema del chat"}
+                </Button>
+              </div>
+            )}
+
+            {/* Lista de miembros (mínimo 5 visibles + despliegue vertical) */}
+            <div className="space-y-2 rounded-2xl border bg-card/60 p-3">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-semibold text-muted-foreground">
+                  Miembros ({groupMembers.length})
+                </span>
+                {groupMembers.length > 5 && (
+                  <button
+                    type="button"
+                    onClick={() => setShowAllMembers((prev) => !prev)}
+                    className="inline-flex items-center gap-1 text-xs font-semibold text-primary"
+                  >
+                    {showAllMembers ? (
+                      <>
+                        Mostrar menos <ChevronUp className="size-3.5" />
+                      </>
+                    ) : (
+                      <>
+                        Ver todos <ChevronDown className="size-3.5" />
+                      </>
+                    )}
+                  </button>
+                )}
+              </div>
+
+              <div className="max-h-72 space-y-1.5 overflow-y-auto">
+                {visibleMembers.map((m) => (
+                  <button
+                    key={m.id}
+                    type="button"
+                    onClick={() => {
+                      setMiniTargetUserId(m.id);
+                      openLayer("miniProfile");
+                    }}
+                    className="flex w-full items-center gap-3 rounded-xl px-2 py-1.5 text-left hover:bg-secondary/60"
+                  >
+                    <UserAvatar url={m.avatar_url} name={cleanDisplayName(m)} className="size-9" />
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate text-sm font-medium">{cleanDisplayName(m)}</p>
+                      <p className="truncate text-xs text-muted-foreground">@{m.username}</p>
+                    </div>
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+        </DialogContent>
+      </Dialog>
+
+      {/* Modal: Añadir miembros al grupo */}
+      <Dialog
+        open={addMembersOpen}
+        onOpenChange={(o) => {
+          if (!o) closeLayer("addMembers");
+        }}
+      >
+        <DialogContent className="max-w-sm rounded-3xl">
+          <DialogHeader>
+            <DialogTitle>Añadir miembros</DialogTitle>
+          </DialogHeader>
+
+          <div className="space-y-3">
+            <label className="flex items-center justify-between rounded-2xl border p-3 text-sm font-medium">
+              <span>Añadir todos</span>
               <input
                 type="checkbox"
-                checked={onlyAdminsInput}
-                onChange={(e) => setOnlyAdminsInput(e.target.checked)}
+                checked={allAvailableSelected}
+                onChange={(e) => {
+                  if (e.target.checked) {
+                    setMembersToAddIds(availableToAddMembers.map((m) => m.id));
+                  } else {
+                    setMembersToAddIds([]);
+                  }
+                }}
                 className="size-4 accent-primary"
               />
             </label>
 
+            <div className="max-h-60 space-y-1 overflow-y-auto rounded-2xl border p-2">
+              {availableToAddMembers.length === 0 ? (
+                <p className="py-6 text-center text-xs text-muted-foreground">
+                  Todos los miembros ya están en el grupo.
+                </p>
+              ) : (
+                availableToAddMembers.map((m) => {
+                  const checked = membersToAddIds.includes(m.id);
+                  return (
+                    <button
+                      key={m.id}
+                      type="button"
+                      onClick={() =>
+                        setMembersToAddIds((prev) =>
+                          prev.includes(m.id) ? prev.filter((id) => id !== m.id) : [...prev, m.id],
+                        )
+                      }
+                      className={cn(
+                        "flex w-full items-center justify-between rounded-xl px-2.5 py-2 text-left text-sm",
+                        checked ? "bg-primary/15 font-medium text-primary" : "hover:bg-secondary",
+                      )}
+                    >
+                      <span className="truncate">{cleanDisplayName(m)}</span>
+                      <span className="text-xs">{checked ? "Listo" : "Añadir"}</span>
+                    </button>
+                  );
+                })
+              )}
+            </div>
+
             <Button
               type="button"
-              disabled={saveGroupSettings.isPending}
-              onClick={() => saveGroupSettings.mutate()}
+              disabled={membersToAddIds.length === 0 || addMembersMutation.isPending}
+              onClick={() => addMembersMutation.mutate(membersToAddIds)}
               className="w-full rounded-full bg-dream"
             >
-              Guardar cambios
+              {addMembersMutation.isPending
+                ? "Añadiendo…"
+                : `Añadir (${membersToAddIds.length})`}
             </Button>
           </div>
         </DialogContent>
