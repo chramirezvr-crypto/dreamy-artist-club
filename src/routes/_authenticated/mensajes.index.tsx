@@ -455,23 +455,7 @@ function MessagesListPage() {
   const isBubbles = chatStyle === "bubbles";
 
   return (
-    <div className="relative min-h-[70vh] space-y-4 pb-20">
-      <div className="flex items-center justify-end">
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          onClick={() => {
-            void Promise.all([refetchConversations(), refetchLatestMessages()]);
-            toast.success("Chats actualizados");
-          }}
-          className="rounded-full"
-        >
-          <RotateCcw className="mr-1.5 size-3.5" />
-          Actualizar
-        </Button>
-      </div>
-
+    <div className="relative min-h-[70vh] space-y-4 pb-24">
       {/* Carrusel superior de miembros/contactos */}
       <div className="flex items-start gap-3.5 overflow-x-auto pb-1 no-scrollbar" data-no-swipe="true">
         {members
@@ -568,13 +552,26 @@ function MessagesListPage() {
         </div>
       )}
 
-      {/* Botón flotante (+) */}
+      {/* Botón flotante (+) fijo sin moverse con el scroll */}
       <div
-        className="fixed bottom-24 right-4 z-30 flex flex-col items-end gap-2.5 sm:bottom-8"
+        className="pointer-events-none fixed bottom-24 right-4 z-40 flex flex-col items-end gap-2.5 transform-gpu sm:bottom-8"
         data-no-swipe="true"
       >
         {fabOpen && (
-          <div className="flex flex-col items-end gap-2">
+          <div className="pointer-events-auto flex flex-col items-end gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                setFabOpen(false);
+                void Promise.all([refetchConversations(), refetchLatestMessages()]);
+                toast.success("Chats actualizados");
+              }}
+              className="inline-flex items-center gap-2 rounded-full border bg-card px-4 py-2.5 text-sm font-semibold shadow-lg transition-transform active:scale-95"
+            >
+              <RotateCcw className="size-4 text-primary" />
+              Actualizar
+            </button>
+
             <button
               type="button"
               onClick={() => {
@@ -625,7 +622,7 @@ function MessagesListPage() {
           aria-label={fabOpen ? "Cerrar menú de mensajería" : "Abrir opciones de mensajería"}
           onClick={() => setFabOpen((prev) => !prev)}
           className={cn(
-            "grid size-14 place-items-center rounded-full bg-dream text-primary-foreground shadow-xl transition-transform active:scale-95",
+            "pointer-events-auto grid size-14 place-items-center rounded-full bg-dream text-primary-foreground shadow-xl transition-transform active:scale-95",
             fabOpen && "rotate-45",
           )}
         >
