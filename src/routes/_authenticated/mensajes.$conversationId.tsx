@@ -1,15 +1,24 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ArrowLeft,
+  Ban,
   Camera,
+  Check,
+  Copy,
+  ExternalLink,
+  History,
   MoreVertical,
+  Palette,
+  Pencil,
   Plus,
   RotateCcw,
   Send,
   Settings,
   Trash2,
+  UserCheck,
+  UserPlus,
   X,
 } from "lucide-react";
 import { toast } from "sonner";
@@ -32,6 +41,8 @@ type MessageRow = {
   image_url?: string | null;
   is_hd_original: boolean;
   status: MessageStatus;
+  edited_at?: string | null;
+  reactions?: Record<string, string[]> | null;
   created_at: string;
   profiles?: {
     username?: string | null;
@@ -56,6 +67,52 @@ type MemberProfileLite = {
   display_name?: string | null;
   avatar_url?: string | null;
 };
+
+type ChatThemePreset = {
+  id: string;
+  name: string;
+  bgStyle: string;
+  mineBubbleClass: string;
+  otherBubbleClass: string;
+  capsuleClass: string;
+};
+
+type LayerKind =
+  | "headerMenu"
+  | "messageActionMenu"
+  | "editMessage"
+  | "miniProfile"
+  | "themePicker"
+  | "groupSettings";
+
+const QUICK_REACTIONS = ["👍", "❤️", "😂", "😮", "😢", "🙏"];
+
+const FALLBACK_THEMES: ChatThemePreset[] = [
+  {
+    id: "default-dark",
+    name: "Noche Dreamy",
+    bgStyle: "radial-gradient(circle at top, rgba(99,102,241,0.18), transparent 55%)",
+    mineBubbleClass: "border-emerald-700/40 bg-emerald-900/80 text-zinc-50",
+    otherBubbleClass: "border-border/70 bg-card/95 text-foreground",
+    capsuleClass: "bg-card/85 border-border/70",
+  },
+  {
+    id: "berry-glass",
+    name: "Baya Neón",
+    bgStyle: "linear-gradient(180deg, rgba(131,24,67,0.28) 0%, rgba(15,23,42,0.95) 100%)",
+    mineBubbleClass: "border-pink-400/40 bg-pink-600/80 text-white",
+    otherBubbleClass: "border-white/15 bg-slate-900/80 text-slate-100",
+    capsuleClass: "bg-slate-900/80 border-pink-400/30",
+  },
+  {
+    id: "ocean-telegram",
+    name: "Cielo Telegram",
+    bgStyle: "linear-gradient(180deg, rgba(14,116,144,0.28) 0%, rgba(15,23,42,0.96) 100%)",
+    mineBubbleClass: "border-sky-400/40 bg-sky-600/85 text-white",
+    otherBubbleClass: "border-white/15 bg-slate-900/80 text-slate-100",
+    capsuleClass: "bg-slate-900/80 border-sky-400/30",
+  },
+];
 
 export const Route = createFileRoute("/_authenticated/mensajes/$conversationId")({
   head: () => ({
@@ -147,15 +204,118 @@ function ChatRoomPage() {
   const [sendUncompressedHd, setSendUncompressedHd] = useState(false);
   const [hdBounce, setHdBounce] = useState(false);
 
+  // Estilo global elegido por el usuario en Mensajes ("drawers" = Cajones | "bubbles" = Burbujas)
+  const [viewMode, setViewMode] = useState<"drawers" | "bubbles">(() => {
+    if (typeof window === "undefined") return "bubbles";
+    return localStorage.getItem("dreamy_chat_style") === "drawers" ? "drawers" : "bubbles";
+  });
+
+  // Capas navegables con botón Atrás del móvil
   const [menuOpen, setMenuOpen] = useState(false);
+  const [messageMenuOpen, setMessageMenuOpen] = useState(false);
+  const [selectedMessage, setSelectedMessage] = useState<MessageRow | null>(null);
+  const [editModalOpen, setEditModalOpen] = useState(false);
+  const [editText, setEditText] = useState("");
+  const [miniProfileOpen, setMiniProfileOpen] = useState(false);
+  const [themePickerOpen, setThemePickerOpen] = useState(false);
   const [groupSettingsOpen, setGroupSettingsOpen] = useState(false);
+
   const [groupNameInput, setGroupNameInput] = useState("");
   const [onlyAdminsInput, setOnlyAdminsInput] = useState(false);
   const [uploadingGroupAvatar, setUploadingGroupAvatar] = useState(false);
 
+  // Preferencias locales por conversación (apodo, tema, retención 20/100)
+  const [nickname, setNickname] = useState("");
+  const [selectedThemeId, setSelectedThemeId] = useState<string>("default-dark");
+  const [retentionLimit, setRetentionLimit] = useState<20 | 100>(100);
+
   const galleryInputRef = useRef<HTMLInputElement>(null);
   const groupAvatarInputRef = useRef<HTMLInputElement>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
+  const longPressTimerRef = useRef<number | null>(null);
+  const pointerStartRef = useRef<{ x: number; y: number } | null>(null);
+  const layerStackRef = useRef<LayerKind[]>([]);
+  const ignoringPopRef = useRef(false);
+
+  const closeLayerLocal = useCallback((layer: LayerKind) => {
+    if (layer === "headerMenu") setMenuOpen(false);
+    if (layer === "messageActionMenu") {
+      setMessageMenuOpen(false);
+      setSelectedMessage(null);
+    }
+    if (layer === "editMessage") setEditModalOpen(false);
+    if (layer === "miniProfile") setMiniProfileOpen(false);
+    if (layer === "themePicker") setThemePickerOpen(false);
+    if (layer === "groupSettings") setGroupSettingsOpen(false);
+  }, []);
+
+  const openLayer = useCallback((layer: LayerKind) => {
+    if (layerStackRef.current[layerStackRef.current.length - 1] !== layer) {
+      layerStackRef.current.push(layer);
+      if (typeof window !== "undefined") {
+        window.history.pushState({ dreamyChatLayer: layer }, "");
+      }
+    }
+    if (layer === "headerMenu") setMenuOpen(true);
+    if (layer === "messageActionMenu") setMessageMenuOpen(true);
+    if (layer === "editMessage") setEditModalOpen(true);
+    if (layer === "miniProfile") setMiniProfileOpen(true);
+    if (layer === "themePicker") setThemePickerOpen(true);
+    if (layer === "groupSettings") setGroupSettingsOpen(true);
+  }, []);
+
+  const closeLayer = useCallback(
+    (layer: LayerKind) => {
+      closeLayerLocal(layer);
+      const idx = layerStackRef.current.lastIndexOf(layer);
+      if (idx !== -1) {
+        layerStackRef.current.splice(idx, 1);
+        if (typeof window !== "undefined" && window.history.state?.dreamyChatLayer) {
+          ignoringPopRef.current = true;
+          window.history.back();
+        }
+      }
+    },
+    [closeLayerLocal],
+  );
+
+  // Intercepta botón Atrás en móvil para cerrar capas antes de salir de /mensajes
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const onPopState = () => {
+      if (ignoringPopRef.current) {
+        ignoringPopRef.current = false;
+        return;
+      }
+      const top = layerStackRef.current.pop();
+      if (top) {
+        closeLayerLocal(top);
+      }
+    };
+    window.addEventListener("popstate", onPopState);
+    return () => window.removeEventListener("popstate", onPopState);
+  }, [closeLayerLocal]);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const savedTheme = localStorage.getItem(`dreamy_chat_theme_${conversationId}`);
+    if (savedTheme) setSelectedThemeId(savedTheme);
+
+    const savedNick = localStorage.getItem(`dreamy_chat_nick_${conversationId}`);
+    if (savedNick) setNickname(savedNick);
+
+    const savedRetention = localStorage.getItem(`dreamy_chat_retention_${conversationId}`);
+    if (savedRetention === "20") setRetentionLimit(20);
+  }, [conversationId]);
+
+  useEffect(() => {
+    const syncStyle = () => {
+      const next = localStorage.getItem("dreamy_chat_style") === "drawers" ? "drawers" : "bubbles";
+      setViewMode(next);
+    };
+    window.addEventListener("storage", syncStyle);
+    return () => window.removeEventListener("storage", syncStyle);
+  }, []);
 
   useEffect(() => {
     if (!selectedFile) {
@@ -188,6 +348,31 @@ function ChatRoomPage() {
     }
   }, [conversation]);
 
+  // Temas globales creados por admins (con fallback a presets si la tabla aún no existe)
+  const { data: adminThemes = FALLBACK_THEMES } = useQuery({
+    queryKey: ["admin-chat-themes"],
+    queryFn: async () => {
+      const { data, error } = await supabase
+        .from("app_themes")
+        .select("id, name, bg_css, mine_bubble_class, other_bubble_class, capsule_class")
+        .order("created_at", { ascending: false });
+      if (error || !data?.length) return FALLBACK_THEMES;
+      return data.map((row: Record<string, unknown>) => ({
+        id: String(row.id),
+        name: String(row.name || "Tema"),
+        bgStyle: String(row.bg_css || FALLBACK_THEMES[0].bgStyle),
+        mineBubbleClass: String(row.mine_bubble_class || FALLBACK_THEMES[0].mineBubbleClass),
+        otherBubbleClass: String(row.other_bubble_class || FALLBACK_THEMES[0].otherBubbleClass),
+        capsuleClass: String(row.capsule_class || FALLBACK_THEMES[0].capsuleClass),
+      })) as ChatThemePreset[];
+    },
+  });
+
+  const activeTheme = useMemo(
+    () => adminThemes.find((t) => t.id === selectedThemeId) ?? FALLBACK_THEMES[0],
+    [adminThemes, selectedThemeId],
+  );
+
   const { data: members = [] } = useQuery({
     queryKey: ["chat-room-members"],
     queryFn: async () => {
@@ -212,22 +397,81 @@ function ChatRoomPage() {
     },
   });
 
+  const otherUserId = useMemo(
+    () => convMemberIds.find((id) => id !== myId) ?? null,
+    [convMemberIds, myId],
+  );
+
+  const otherMember = useMemo(
+    () => members.find((m) => m.id === otherUserId) ?? null,
+    [members, otherUserId],
+  );
+
+  const { data: friendshipStatus, refetch: refetchFriendship } = useQuery({
+    queryKey: ["friendship-status", myId, otherUserId],
+    enabled: Boolean(myId && otherUserId && conversation?.type === "direct"),
+    queryFn: async () => {
+      const { data } = await supabase
+        .from("friendships")
+        .select("status")
+        .or(
+          `and(user_id.eq.${myId},friend_id.eq.${otherUserId}),and(user_id.eq.${otherUserId},friend_id.eq.${myId})`,
+        )
+        .maybeSingle();
+      return (data?.status as string | undefined) ?? "none";
+    },
+  });
+
+  const hasOpenOverlay =
+    menuOpen ||
+    messageMenuOpen ||
+    editModalOpen ||
+    miniProfileOpen ||
+    themePickerOpen ||
+    groupSettingsOpen;
+
   const {
     data: messages = [],
     isLoading,
     refetch: refetchMessages,
   } = useQuery({
-    queryKey: ["messages", conversationId],
+    queryKey: ["messages", conversationId, retentionLimit],
+    refetchInterval: hasOpenOverlay ? false : 1000,
+    refetchIntervalInBackground: false,
     queryFn: async () => {
       const { data, error } = await supabase
         .from("messages")
         .select("*, profiles(username, display_name, avatar_url)")
         .eq("conversation_id", conversationId)
-        .order("created_at", { ascending: true });
+        .order("created_at", { ascending: false })
+        .limit(retentionLimit);
       if (error) throw error;
-      return (data ?? []) as MessageRow[];
+      return ((data ?? []) as MessageRow[]).reverse();
     },
   });
+
+  // Realtime para entrega instantánea sin depender solo del polling
+  useEffect(() => {
+    const channel = supabase
+      .channel(`room-${conversationId}`)
+      .on(
+        "postgres_changes",
+        {
+          event: "*",
+          schema: "public",
+          table: "messages",
+          filter: `conversation_id=eq.${conversationId}`,
+        },
+        () => {
+          qc.invalidateQueries({ queryKey: ["messages", conversationId, retentionLimit] });
+        },
+      )
+      .subscribe();
+
+    return () => {
+      void supabase.removeChannel(channel);
+    };
+  }, [conversationId, retentionLimit, qc]);
 
   // Marca como leídos los mensajes de otras personas al abrir el chat
   useEffect(() => {
@@ -242,10 +486,10 @@ function ChatRoomPage() {
         .update({ status: "read" })
         .in("id", unreadFromOthers)
         .then(() => {
-          qc.invalidateQueries({ queryKey: ["messages", conversationId] });
+          qc.invalidateQueries({ queryKey: ["messages", conversationId, retentionLimit] });
         });
     }
-  }, [messages, myId, conversationId, qc]);
+  }, [messages, myId, conversationId, retentionLimit, qc]);
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: "smooth" });
@@ -310,16 +554,14 @@ function ChatRoomPage() {
       });
 
       if (insErr) {
-        if (cleanBody || uploadedUrl) {
-          await supabase.from("messages").insert({
-            conversation_id: conversationId,
-            sender_id: myId,
-            body: cleanBody || null,
-            image_url: uploadedUrl,
-            is_hd_original: isHd,
-            status: "failed",
-          });
-        }
+        await supabase.from("messages").insert({
+          conversation_id: conversationId,
+          sender_id: myId,
+          body: cleanBody || null,
+          image_url: uploadedUrl,
+          is_hd_original: isHd,
+          status: "failed",
+        });
         throw insErr;
       }
     },
@@ -327,32 +569,121 @@ function ChatRoomPage() {
       setText("");
       setSelectedFile(null);
       setSendUncompressedHd(false);
-      qc.invalidateQueries({ queryKey: ["messages", conversationId] });
+      qc.invalidateQueries({ queryKey: ["messages", conversationId, retentionLimit] });
       qc.invalidateQueries({ queryKey: ["latest-messages-preview"] });
     },
     onError: () => {
       toast.error("No se pudo enviar el mensaje.");
-      qc.invalidateQueries({ queryKey: ["messages", conversationId] });
+      qc.invalidateQueries({ queryKey: ["messages", conversationId, retentionLimit] });
     },
+  });
+
+  const editMessageMutation = useMutation({
+    mutationFn: async ({ msg, nextBody }: { msg: MessageRow; nextBody: string }) => {
+      if (msg.sender_id !== myId) throw new Error("Solo puedes editar tus mensajes.");
+      const { error } = await supabase
+        .from("messages")
+        .update({ body: nextBody.trim(), edited_at: new Date().toISOString() })
+        .eq("id", msg.id);
+      if (error) throw error;
+    },
+    onSuccess: () => {
+      toast.success("Mensaje editado");
+      closeLayer("editMessage");
+      closeLayer("messageActionMenu");
+      qc.invalidateQueries({ queryKey: ["messages", conversationId, retentionLimit] });
+    },
+    onError: (err: unknown) => {
+      toast.error(err instanceof Error ? err.message : "No se pudo editar.");
+    },
+  });
+
+  const reactMessageMutation = useMutation({
+    mutationFn: async ({ msg, emoji }: { msg: MessageRow; emoji: string }) => {
+      if (!myId) return;
+      const current = { ...(msg.reactions ?? {}) };
+      const users = new Set(current[emoji] ?? []);
+      if (users.has(myId)) users.delete(myId);
+      else users.add(myId);
+      current[emoji] = Array.from(users);
+
+      const { error } = await supabase
+        .from("messages")
+        .update({ reactions: current })
+        .eq("id", msg.id);
+      if (error) throw error;
+    },
+    onSuccess: () => {
+      closeLayer("messageActionMenu");
+      qc.invalidateQueries({ queryKey: ["messages", conversationId, retentionLimit] });
+    },
+    onError: () => toast.error("No se pudo guardar la reacción."),
   });
 
   const deleteMessage = useMutation({
     mutationFn: async (msg: MessageRow) => {
       const canDelete = msg.sender_id === myId || isAdmin;
-      if (!canDelete) {
-        throw new Error("Solo puedes eliminar tus propios mensajes.");
-      }
+      if (!canDelete) throw new Error("Solo puedes eliminar tus propios mensajes.");
       const { error } = await supabase.from("messages").delete().eq("id", msg.id);
       if (error) throw error;
     },
     onSuccess: () => {
       toast.success("Mensaje eliminado");
-      qc.invalidateQueries({ queryKey: ["messages", conversationId] });
+      closeLayer("messageActionMenu");
+      qc.invalidateQueries({ queryKey: ["messages", conversationId, retentionLimit] });
       qc.invalidateQueries({ queryKey: ["latest-messages-preview"] });
     },
     onError: (err: unknown) => {
       toast.error(err instanceof Error ? err.message : "No se pudo eliminar el mensaje.");
     },
+  });
+
+  const resetChatMutation = useMutation({
+    mutationFn: async () => {
+      const { error } = await supabase
+        .from("messages")
+        .delete()
+        .eq("conversation_id", conversationId);
+      if (error) throw error;
+    },
+    onSuccess: () => {
+      toast.success("Chat reiniciado");
+      qc.invalidateQueries({ queryKey: ["messages", conversationId, retentionLimit] });
+    },
+    onError: () => toast.error("No se pudo reiniciar el chat."),
+  });
+
+  const addFriendMutation = useMutation({
+    mutationFn: async () => {
+      if (!myId || !otherUserId) throw new Error("Usuario no disponible.");
+      const { error } = await supabase.from("friendships").insert({
+        user_id: myId,
+        friend_id: otherUserId,
+        status: "pending",
+      });
+      if (error) throw error;
+    },
+    onSuccess: () => {
+      toast.success("Solicitud de amistad enviada");
+      void refetchFriendship();
+    },
+    onError: () => toast.error("No se pudo enviar la solicitud."),
+  });
+
+  const blockUserMutation = useMutation({
+    mutationFn: async () => {
+      if (!myId || !otherUserId) throw new Error("Usuario no disponible.");
+      const { error } = await supabase.from("blocked_users").insert({
+        user_id: myId,
+        blocked_user_id: otherUserId,
+      });
+      if (error) throw error;
+    },
+    onSuccess: () => {
+      toast.success("Usuario bloqueado");
+      navigate({ to: "/mensajes" });
+    },
+    onError: () => toast.error("No se pudo bloquear al usuario."),
   });
 
   const saveGroupSettings = useMutation({
@@ -371,7 +702,7 @@ function ChatRoomPage() {
     },
     onSuccess: () => {
       toast.success("Ajustes del grupo guardados");
-      setGroupSettingsOpen(false);
+      closeLayer("groupSettings");
       qc.invalidateQueries({ queryKey: ["conversation", conversationId] });
       qc.invalidateQueries({ queryKey: ["conversations", myId] });
     },
@@ -420,7 +751,29 @@ function ChatRoomPage() {
   }
 
   function handleBackToMessages() {
+    layerStackRef.current = [];
     navigate({ to: "/mensajes" });
+  }
+
+  function startLongPress(msg: MessageRow, e: React.PointerEvent) {
+    pointerStartRef.current = { x: e.clientX, y: e.clientY };
+    if (longPressTimerRef.current) window.clearTimeout(longPressTimerRef.current);
+    longPressTimerRef.current = window.setTimeout(() => {
+      setSelectedMessage(msg);
+      openLayer("messageActionMenu");
+    }, 450);
+  }
+
+  function cancelLongPress(e?: React.PointerEvent) {
+    if (e && pointerStartRef.current) {
+      const dx = Math.abs(e.clientX - pointerStartRef.current.x);
+      const dy = Math.abs(e.clientY - pointerStartRef.current.y);
+      if (dx < 8 && dy < 8) return;
+    }
+    if (longPressTimerRef.current) {
+      window.clearTimeout(longPressTimerRef.current);
+      longPressTimerRef.current = null;
+    }
   }
 
   const headerMeta = (() => {
@@ -434,11 +787,10 @@ function ChatRoomPage() {
         avatarUrl: conversation.avatar_url ?? null,
       };
     }
-    const otherId = convMemberIds.find((id) => id !== myId);
-    const other = members.find((m) => m.id === otherId);
+    const baseName = cleanDisplayName(otherMember);
     return {
-      title: cleanDisplayName(other),
-      avatarUrl: other?.avatar_url ?? null,
+      title: nickname.trim() ? `${nickname.trim()} (${baseName})` : baseName,
+      avatarUrl: otherMember?.avatar_url ?? null,
     };
   })();
 
@@ -449,6 +801,8 @@ function ChatRoomPage() {
     return true;
   })();
 
+  const isBubbles = viewMode === "bubbles";
+
   return (
     <>
       <Dialog
@@ -457,77 +811,236 @@ function ChatRoomPage() {
           if (!open) handleBackToMessages();
         }}
       >
-        <DialogContent className="flex h-[100dvh] w-[100vw] max-w-none flex-col overflow-hidden rounded-none border-0 bg-background p-0 text-foreground shadow-none [&>button]:hidden">
+        <DialogContent
+          style={{ backgroundImage: isBubbles ? activeTheme.bgStyle : undefined }}
+          className="flex h-[100dvh] w-[100vw] max-w-none flex-col overflow-hidden rounded-none border-0 bg-background p-0 text-foreground shadow-none [&>button]:hidden"
+        >
           <DialogTitle className="sr-only">{headerMeta.title}</DialogTitle>
 
-          {/* Encabezado propio de la sala */}
-          <header className="flex shrink-0 items-center justify-between gap-2 border-b bg-card/80 px-2 py-2.5 backdrop-blur">
-            <div className="flex min-w-0 items-center gap-2">
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon"
-                aria-label="Volver a mensajes"
-                onClick={handleBackToMessages}
-              >
-                <ArrowLeft className="size-5" />
-              </Button>
+          {/* Encabezado: normal o contextual tipo WhatsApp al mantener presionado un mensaje */}
+          {messageMenuOpen && selectedMessage ? (
+            <header className="flex shrink-0 items-center justify-between gap-2 border-b bg-card/95 px-2 py-2.5 backdrop-blur">
+              <div className="flex min-w-0 items-center gap-2">
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon"
+                  aria-label="Cancelar selección"
+                  onClick={() => closeLayer("messageActionMenu")}
+                >
+                  <X className="size-5" />
+                </Button>
+                <span className="truncate text-sm font-semibold">Mensaje seleccionado</span>
+              </div>
 
-              <UserAvatar
-                url={headerMeta.avatarUrl}
-                name={headerMeta.title}
-                className="size-9 shrink-0"
-              />
+              <div className="flex items-center gap-1">
+                {selectedMessage.body && (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon"
+                    aria-label="Copiar mensaje"
+                    onClick={() => {
+                      void navigator.clipboard?.writeText(selectedMessage.body ?? "");
+                      toast.success("Copiado");
+                      closeLayer("messageActionMenu");
+                    }}
+                  >
+                    <Copy className="size-4" />
+                  </Button>
+                )}
 
-              <h1 className="truncate text-sm font-bold text-foreground sm:text-base">
-                {headerMeta.title}
-              </h1>
-            </div>
+                {selectedMessage.sender_id === myId && selectedMessage.body && (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon"
+                    aria-label="Editar mensaje"
+                    onClick={() => {
+                      setEditText(selectedMessage.body ?? "");
+                      openLayer("editMessage");
+                    }}
+                  >
+                    <Pencil className="size-4" />
+                  </Button>
+                )}
 
-            <div className="relative">
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon"
-                aria-label="Opciones del chat"
-                onClick={() => setMenuOpen((prev) => !prev)}
-              >
-                <MoreVertical className="size-5" />
-              </Button>
+                {(selectedMessage.sender_id === myId || isAdmin) && (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon"
+                    aria-label="Eliminar mensaje"
+                    onClick={() => deleteMessage.mutate(selectedMessage)}
+                  >
+                    <Trash2 className="size-4 text-destructive" />
+                  </Button>
+                )}
+              </div>
+            </header>
+          ) : (
+            <header
+              className={cn(
+                "flex shrink-0 items-center justify-between gap-2 px-2 py-2.5 backdrop-blur",
+                isBubbles
+                  ? cn("mx-2 mt-2 rounded-full border px-3 shadow-sm", activeTheme.capsuleClass)
+                  : "border-b bg-card/85",
+              )}
+            >
+              <div className="flex min-w-0 items-center gap-2">
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon"
+                  aria-label="Volver a mensajes"
+                  onClick={handleBackToMessages}
+                >
+                  <ArrowLeft className="size-5" />
+                </Button>
 
-              {menuOpen && (
-                <div className="absolute right-0 z-30 mt-1.5 w-52 rounded-2xl border bg-card p-1.5 shadow-lg">
-                  {isAdmin && conversation?.type === "group" && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (conversation?.type === "direct" && otherUserId) {
+                      openLayer("miniProfile");
+                    }
+                  }}
+                  className="flex min-w-0 items-center gap-2 text-left"
+                >
+                  <UserAvatar
+                    url={headerMeta.avatarUrl}
+                    name={headerMeta.title}
+                    className="size-9 shrink-0"
+                  />
+                  <h1 className="truncate text-sm font-bold text-foreground sm:text-base">
+                    {headerMeta.title}
+                  </h1>
+                </button>
+              </div>
+
+              <div className="relative">
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon"
+                  aria-label="Opciones del chat"
+                  onClick={() => (menuOpen ? closeLayer("headerMenu") : openLayer("headerMenu"))}
+                >
+                  <MoreVertical className="size-5" />
+                </Button>
+
+                {menuOpen && (
+                  <div className="absolute right-0 z-30 mt-1.5 w-56 rounded-2xl border bg-card p-1.5 shadow-xl">
+                    {isAdmin && conversation?.type === "group" && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          closeLayer("headerMenu");
+                          openLayer("groupSettings");
+                        }}
+                        className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-sm hover:bg-secondary"
+                      >
+                        <Settings className="size-4 text-muted-foreground" />
+                        Ajustes del grupo
+                      </button>
+                    )}
+
+                    {conversation?.type === "direct" && otherUserId && (
+                      <button
+                        type="button"
+                        disabled={friendshipStatus !== "none" || addFriendMutation.isPending}
+                        onClick={() => {
+                          closeLayer("headerMenu");
+                          addFriendMutation.mutate();
+                        }}
+                        className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-sm hover:bg-secondary disabled:opacity-60"
+                      >
+                        {friendshipStatus === "accepted" ? (
+                          <UserCheck className="size-4 text-emerald-400" />
+                        ) : (
+                          <UserPlus className="size-4 text-muted-foreground" />
+                        )}
+                        {friendshipStatus === "accepted"
+                          ? "Ya son amigos"
+                          : friendshipStatus === "pending"
+                            ? "Solicitud enviada"
+                            : "Añadir amigo"}
+                      </button>
+                    )}
+
                     <button
                       type="button"
                       onClick={() => {
-                        setMenuOpen(false);
-                        setGroupSettingsOpen(true);
+                        closeLayer("headerMenu");
+                        openLayer("themePicker");
                       }}
-                      className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-sm transition-colors hover:bg-secondary"
+                      className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-sm hover:bg-secondary"
                     >
-                      <Settings className="size-4 text-muted-foreground" />
-                      Ajustes del grupo
+                      <Palette className="size-4 text-muted-foreground" />
+                      Modificar tema de chat
                     </button>
-                  )}
 
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setMenuOpen(false);
-                      refetchMessages();
-                    }}
-                    className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-sm transition-colors hover:bg-secondary"
-                  >
-                    <RotateCcw className="size-4 text-muted-foreground" />
-                    Actualizar chat
-                  </button>
-                </div>
-              )}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        closeLayer("headerMenu");
+                        void refetchMessages();
+                        toast.success("Chat actualizado");
+                      }}
+                      className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-sm hover:bg-secondary"
+                    >
+                      <RotateCcw className="size-4 text-muted-foreground" />
+                      Actualizar chat
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        closeLayer("headerMenu");
+                        resetChatMutation.mutate();
+                      }}
+                      className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-sm hover:bg-secondary"
+                    >
+                      <Trash2 className="size-4 text-muted-foreground" />
+                      Reiniciar chat
+                    </button>
+
+                    {conversation?.type === "direct" && otherUserId && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          closeLayer("headerMenu");
+                          blockUserMutation.mutate();
+                        }}
+                        className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-sm text-destructive hover:bg-destructive/10"
+                      >
+                        <Ban className="size-4" />
+                        Bloquear
+                      </button>
+                    )}
+                  </div>
+                )}
+              </div>
+            </header>
+          )}
+
+          {/* Barra de reacciones rápidas al mantener presionado un mensaje */}
+          {messageMenuOpen && selectedMessage && (
+            <div className="mx-3 mt-2 flex shrink-0 items-center justify-around rounded-full border bg-card/95 px-2 py-1.5 shadow-lg backdrop-blur">
+              {QUICK_REACTIONS.map((emoji) => (
+                <button
+                  key={emoji}
+                  type="button"
+                  onClick={() => reactMessageMutation.mutate({ msg: selectedMessage, emoji })}
+                  className="grid size-9 place-items-center rounded-full text-lg transition-transform hover:scale-110 active:scale-95"
+                >
+                  {emoji}
+                </button>
+              ))}
             </div>
-          </header>
+          )}
 
-          {/* Área de mensajes desplazable con burbujas estilo WhatsApp */}
+          {/* Área de mensajes: Cajones (bloque) o Burbujas (cápsulas estilo Telegram) */}
           <div className="flex-1 space-y-2 overflow-y-auto px-3 py-3">
             {isLoading ? (
               <p className="py-10 text-center text-sm text-muted-foreground">Cargando mensajes…</p>
@@ -538,35 +1051,39 @@ function ChatRoomPage() {
             ) : (
               messages.map((msg) => {
                 const mine = msg.sender_id === myId;
-                const allowDelete = mine || isAdmin;
                 const senderName = cleanDisplayName(msg.profiles);
                 const timeLabel = formatMessageTime(msg.created_at);
+                const isSelected = messageMenuOpen && selectedMessage?.id === msg.id;
+
+                const reactionEntries = Object.entries(msg.reactions ?? {}).filter(
+                  ([, ids]) => Array.isArray(ids) && ids.length > 0,
+                );
 
                 return (
                   <div
                     key={msg.id}
-                    className={cn(
-                      "group flex items-center gap-1.5",
-                      mine ? "justify-end" : "justify-start",
-                    )}
+                    className={cn("flex", mine ? "justify-end" : "justify-start")}
                   >
-                    {allowDelete && mine && (
-                      <button
-                        type="button"
-                        aria-label="Eliminar mensaje"
-                        onClick={() => deleteMessage.mutate(msg)}
-                        className="rounded-full p-1.5 text-muted-foreground/75 transition-colors hover:bg-destructive/10 hover:text-destructive"
-                      >
-                        <Trash2 className="size-3.5" />
-                      </button>
-                    )}
-
                     <div
+                      onPointerDown={(e) => startLongPress(msg, e)}
+                      onPointerMove={cancelLongPress}
+                      onPointerUp={() => {
+                        if (longPressTimerRef.current) {
+                          window.clearTimeout(longPressTimerRef.current);
+                          longPressTimerRef.current = null;
+                        }
+                      }}
+                      onPointerCancel={() => cancelLongPress()}
                       className={cn(
-                        "relative max-w-[82%] px-3.5 py-2 text-sm shadow-sm",
-                        mine
-                          ? "rounded-2xl rounded-tr-sm border border-emerald-700/40 bg-emerald-900/75 text-zinc-50"
-                          : "rounded-2xl rounded-tl-sm border border-border/70 bg-card text-foreground",
+                        "relative max-w-[82%] select-none px-3.5 py-2 text-sm shadow-sm transition-transform",
+                        isSelected && "ring-2 ring-primary",
+                        isBubbles
+                          ? mine
+                            ? cn("rounded-3xl rounded-br-md border", activeTheme.mineBubbleClass)
+                            : cn("rounded-3xl rounded-bl-md border", activeTheme.otherBubbleClass)
+                          : mine
+                            ? "rounded-xl border border-emerald-700/40 bg-emerald-900/75 text-zinc-50"
+                            : "rounded-xl border border-border/70 bg-card text-foreground",
                       )}
                     >
                       {!mine && conversation?.type !== "direct" && (
@@ -574,7 +1091,7 @@ function ChatRoomPage() {
                       )}
 
                       {msg.image_url && (
-                        <div className="mb-1.5 overflow-hidden rounded-xl">
+                        <div className="mb-1.5 overflow-hidden rounded-2xl">
                           <img
                             src={msg.image_url}
                             alt={msg.body || "Imagen en chat"}
@@ -597,6 +1114,7 @@ function ChatRoomPage() {
                         )}
 
                         <span className="ml-auto inline-flex shrink-0 items-center gap-1 text-[10px] opacity-75">
+                          {msg.edited_at && <span>editado</span>}
                           {msg.status === "failed" && mine && (
                             <button
                               type="button"
@@ -607,35 +1125,40 @@ function ChatRoomPage() {
                             </button>
                           )}
                           {timeLabel && <span>{timeLabel}</span>}
-                          <span
-                            title={
-                              msg.status === "failed"
-                                ? "No enviado"
-                                : msg.status === "read"
-                                  ? "Leído"
-                                  : msg.status === "delivered"
-                                    ? "Entregado"
-                                    : "Enviado"
-                            }
-                            className={cn(
-                              "inline-block size-2 rounded-full",
-                              getStatusDotClass(msg.status),
-                            )}
-                          />
+                          {/* Indicador de recibido visible solo para quien envía el mensaje */}
+                          {mine && (
+                            <span
+                              title={
+                                msg.status === "failed"
+                                  ? "No enviado"
+                                  : msg.status === "read"
+                                    ? "Leído"
+                                    : msg.status === "delivered"
+                                      ? "Entregado"
+                                      : "Enviado"
+                              }
+                              className={cn(
+                                "inline-block size-2 rounded-full",
+                                getStatusDotClass(msg.status),
+                              )}
+                            />
+                          )}
                         </span>
                       </div>
-                    </div>
 
-                    {allowDelete && !mine && (
-                      <button
-                        type="button"
-                        aria-label="Eliminar mensaje de miembro"
-                        onClick={() => deleteMessage.mutate(msg)}
-                        className="rounded-full p-1.5 text-muted-foreground/75 transition-colors hover:bg-destructive/10 hover:text-destructive"
-                      >
-                        <Trash2 className="size-3.5" />
-                      </button>
-                    )}
+                      {reactionEntries.length > 0 && (
+                        <div className="mt-1.5 flex flex-wrap gap-1">
+                          {reactionEntries.map(([emoji, ids]) => (
+                            <span
+                              key={emoji}
+                              className="rounded-full bg-black/35 px-1.5 py-0.5 text-[11px]"
+                            >
+                              {emoji} {ids.length}
+                            </span>
+                          ))}
+                        </div>
+                      )}
+                    </div>
                   </div>
                 );
               })
@@ -643,7 +1166,7 @@ function ChatRoomPage() {
             <div ref={bottomRef} />
           </div>
 
-          {/* Previsualización de imagen seleccionada con botón circular + cuadrado redondeado HD */}
+          {/* Previsualización HD */}
           {previewUrl && selectedFile && (
             <div className="mx-3 mb-2 shrink-0 space-y-2.5 rounded-3xl border bg-card/90 p-3 shadow-lg backdrop-blur">
               <div className="flex items-center justify-between gap-2">
@@ -656,34 +1179,14 @@ function ChatRoomPage() {
                     type="button"
                     aria-pressed={sendUncompressedHd}
                     onClick={handleToggleHdButton}
-                    title={
-                      sendUncompressedHd
-                        ? "HD activo: se enviará sin compresión"
-                        : "Comprimido activo: toca para enviar en HD sin compresión"
-                    }
                     className={cn(
                       "flex items-center gap-1.5 rounded-full border px-2.5 py-1 transition-all duration-200",
                       hdBounce && "scale-110",
                       sendUncompressedHd
-                        ? "border-amber-300 bg-amber-400/20 text-amber-200 shadow-[0_0_16px_rgba(251,191,36,0.75)]"
+                        ? "border-amber-300 bg-amber-400/20 text-amber-200"
                         : "border-border bg-secondary/70 text-muted-foreground",
                     )}
                   >
-                    <span
-                      className={cn(
-                        "grid size-6 place-items-center rounded-full border transition-all duration-200",
-                        sendUncompressedHd
-                          ? "border-amber-300 bg-amber-400/30"
-                          : "border-current/40 bg-background/60",
-                      )}
-                    >
-                      <span
-                        className={cn(
-                          "rounded-[4px] border border-current transition-all duration-200",
-                          sendUncompressedHd ? "size-3.5 scale-110" : "size-2.5 scale-95",
-                        )}
-                      />
-                    </span>
                     <span className="text-[11px] font-bold tracking-wide">HD</span>
                   </button>
 
@@ -706,8 +1209,13 @@ function ChatRoomPage() {
             </div>
           )}
 
-          {/* Compositor inferior fijo de la sala */}
-          <div className="shrink-0 border-t bg-background/95 px-3 py-2.5 backdrop-blur">
+          {/* Compositor inferior */}
+          <div
+            className={cn(
+              "shrink-0 px-3 py-2.5 backdrop-blur",
+              isBubbles ? "mb-2" : "border-t bg-background/95",
+            )}
+          >
             <input
               ref={galleryInputRef}
               type="file"
@@ -728,7 +1236,12 @@ function ChatRoomPage() {
                 }}
                 className="flex items-center gap-2"
               >
-                <div className="flex flex-1 items-center gap-2 rounded-full border bg-secondary/75 px-2 py-1.5">
+                <div
+                  className={cn(
+                    "flex flex-1 items-center gap-2 rounded-full border px-2 py-1.5",
+                    isBubbles ? activeTheme.capsuleClass : "bg-secondary/75",
+                  )}
+                >
                   <button
                     type="button"
                     aria-label="Abrir galería para enviar imagen"
@@ -767,9 +1280,202 @@ function ChatRoomPage() {
         </DialogContent>
       </Dialog>
 
+      {/* Editar mensaje */}
+      <Dialog
+        open={editModalOpen}
+        onOpenChange={(o) => {
+          if (!o) closeLayer("editMessage");
+        }}
+      >
+        <DialogContent className="rounded-3xl">
+          <DialogHeader>
+            <DialogTitle>Editar mensaje</DialogTitle>
+          </DialogHeader>
+          <div className="space-y-3">
+            <Input value={editText} onChange={(e) => setEditText(e.target.value)} />
+            <Button
+              type="button"
+              disabled={!selectedMessage || !editText.trim() || editMessageMutation.isPending}
+              onClick={() =>
+                selectedMessage &&
+                editMessageMutation.mutate({ msg: selectedMessage, nextBody: editText })
+              }
+              className="w-full rounded-full bg-dream"
+            >
+              Guardar cambios
+            </Button>
+          </div>
+        </DialogContent>
+      </Dialog>
+
+      {/* Mini-perfil al tocar la foto del miembro */}
+      <Dialog
+        open={miniProfileOpen}
+        onOpenChange={(o) => {
+          if (!o) closeLayer("miniProfile");
+        }}
+      >
+        <DialogContent className="max-w-sm rounded-3xl">
+          <DialogHeader>
+            <DialogTitle>Perfil del chat</DialogTitle>
+          </DialogHeader>
+
+          <div className="space-y-4">
+            <div className="flex flex-col items-center gap-2 text-center">
+              <UserAvatar
+                url={otherMember?.avatar_url}
+                name={cleanDisplayName(otherMember)}
+                className="size-16"
+              />
+              <div>
+                <p className="font-bold">{cleanDisplayName(otherMember)}</p>
+                <p className="text-xs text-muted-foreground">@{otherMember?.username ?? ""}</p>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2">
+              {otherUserId && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => {
+                    closeLayer("miniProfile");
+                    navigate({ to: "/miembros/$userId", params: { userId: otherUserId } });
+                  }}
+                  className="rounded-full"
+                >
+                  <ExternalLink className="mr-1.5 size-3.5" />
+                  Perfil completo
+                </Button>
+              )}
+
+              <Button
+                type="button"
+                variant="secondary"
+                disabled={friendshipStatus !== "none" || addFriendMutation.isPending}
+                onClick={() => addFriendMutation.mutate()}
+                className="rounded-full"
+              >
+                {friendshipStatus === "accepted" ? (
+                  <>
+                    <Check className="mr-1.5 size-3.5" />
+                    Amigos
+                  </>
+                ) : (
+                  <>
+                    <UserPlus className="mr-1.5 size-3.5" />
+                    {friendshipStatus === "pending" ? "Pendiente" : "Añadir"}
+                  </>
+                )}
+              </Button>
+            </div>
+
+            <div className="space-y-1.5">
+              <Label htmlFor="chat-nickname">Apodo personalizado</Label>
+              <Input
+                id="chat-nickname"
+                value={nickname}
+                onChange={(e) => {
+                  const v = e.target.value;
+                  setNickname(v);
+                  localStorage.setItem(`dreamy_chat_nick_${conversationId}`, v);
+                }}
+                placeholder="Ej. Capi, Mini…"
+              />
+            </div>
+
+            <div className="space-y-1.5">
+              <Label className="flex items-center gap-1.5">
+                <History className="size-3.5" />
+                Mensajes visibles en este chat
+              </Label>
+              <div className="grid grid-cols-2 gap-2">
+                {([20, 100] as const).map((limitVal) => (
+                  <button
+                    key={limitVal}
+                    type="button"
+                    onClick={() => {
+                      setRetentionLimit(limitVal);
+                      localStorage.setItem(
+                        `dreamy_chat_retention_${conversationId}`,
+                        String(limitVal),
+                      );
+                    }}
+                    className={cn(
+                      "rounded-2xl border py-2 text-xs font-semibold",
+                      retentionLimit === limitVal
+                        ? "border-primary bg-primary/15 text-primary"
+                        : "bg-secondary/50 text-muted-foreground",
+                    )}
+                  >
+                    Últimos {limitVal}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => {
+                closeLayer("miniProfile");
+                openLayer("themePicker");
+              }}
+              className="w-full rounded-full"
+            >
+              <Palette className="mr-1.5 size-4" />
+              Personalizar tema del chat
+            </Button>
+          </div>
+        </DialogContent>
+      </Dialog>
+
+      {/* Selector de temas globales creados por admins */}
+      <Dialog
+        open={themePickerOpen}
+        onOpenChange={(o) => {
+          if (!o) closeLayer("themePicker");
+        }}
+      >
+        <DialogContent className="max-w-sm rounded-3xl">
+          <DialogHeader>
+            <DialogTitle>Tema de este chat</DialogTitle>
+          </DialogHeader>
+          <div className="space-y-2">
+            {adminThemes.map((t) => {
+              const active = t.id === activeTheme.id;
+              return (
+                <button
+                  key={t.id}
+                  type="button"
+                  onClick={() => {
+                    setSelectedThemeId(t.id);
+                    localStorage.setItem(`dreamy_chat_theme_${conversationId}`, t.id);
+                    toast.success(`Tema "${t.name}" aplicado`);
+                    closeLayer("themePicker");
+                  }}
+                  className={cn(
+                    "flex w-full items-center justify-between rounded-2xl border px-3.5 py-2.5 text-sm font-medium",
+                    active ? "border-primary bg-primary/15" : "bg-secondary/40",
+                  )}
+                >
+                  <span>{t.name}</span>
+                  {active && <Check className="size-4 text-primary" />}
+                </button>
+              );
+            })}
+          </div>
+        </DialogContent>
+      </Dialog>
+
       {/* Ajustes del grupo (solo admins en grupos) */}
-      <Dialog open={groupSettingsOpen} onOpenChange={(o) => !o && setGroupSettingsOpen(false)}>
-        <DialogContent>
+      <Dialog
+        open={groupSettingsOpen}
+        onOpenChange={(o) => {
+          if (!o) closeLayer("groupSettings");
+        }}
+      >
+        <DialogContent className="rounded-3xl">
           <DialogHeader>
             <DialogTitle>Ajustes del grupo</DialogTitle>
           </DialogHeader>
