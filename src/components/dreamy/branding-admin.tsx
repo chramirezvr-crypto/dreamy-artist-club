@@ -1,9 +1,10 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
-import { ImagePlus, Moon, Palette, Plus, Sun, Trash2, X } from "lucide-react";
+import { ImagePlus, Moon, Palette, Pencil, Plus, Sun, Trash2, X } from "lucide-react";
 import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
 import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import {
@@ -54,12 +55,17 @@ function FilePick({
 
 export function BrandingAdmin() {
   return (
-    <div className="grid gap-4 lg:grid-cols-2">
-      <IdentityCard />
-      <TagsCard />
-      <div className="lg:col-span-2">
-        <ThemesCard />
+    <div className="space-y-4">
+      <div className="grid gap-4 lg:grid-cols-2">
+        <IdentityCard />
+        <TagsCard />
+        <div className="lg:col-span-2">
+          <ThemesCard />
+        </div>
       </div>
+
+      {/* Burbuja separada hasta abajo: colores e imagen de fondo de temas Diurno y Nocturno */}
+      <DefaultDayNightBubbleCard />
     </div>
   );
 }
@@ -258,6 +264,20 @@ type PaletteDraft = {
   surface_color: string;
 };
 
+type EditableThemeRow = {
+  id: string;
+  name: string;
+  primary_color: string;
+  glow_color: string;
+  accent_color: string;
+  background_color: string;
+  surface_color?: string | null;
+  background_url?: string | null;
+  supports_variants?: boolean | null;
+  day_variant?: Partial<PaletteDraft> | null;
+  night_variant?: Partial<PaletteDraft> | null;
+};
+
 const THEME_COLOR_FIELDS: ReadonlyArray<{ key: ThemeColorKey; label: string }> = [
   { key: "primary_color", label: "Principal" },
   { key: "glow_color", label: "Brillo" },
@@ -281,6 +301,32 @@ const DEFAULT_NIGHT_PALETTE: PaletteDraft = {
   background_color: "#0b0b0c",
   surface_color: "#141416",
 };
+
+const DAY_NIGHT_BUBBLE_KEY = "dreamy_day_night_bubble_v1";
+
+type DayNightBubbleConfig = {
+  day: PaletteDraft & { background_url: string | null };
+  night: PaletteDraft & { background_url: string | null };
+};
+
+function readDayNightBubble(): DayNightBubbleConfig {
+  const fallback: DayNightBubbleConfig = {
+    day: { ...DEFAULT_DAY_PALETTE, background_url: null },
+    night: { ...DEFAULT_NIGHT_PALETTE, background_url: null },
+  };
+  if (typeof window === "undefined") return fallback;
+  try {
+    const raw = localStorage.getItem(DAY_NIGHT_BUBBLE_KEY);
+    if (!raw) return fallback;
+    const parsed = JSON.parse(raw) as Partial<DayNightBubbleConfig>;
+    return {
+      day: { ...fallback.day, ...(parsed.day ?? {}) },
+      night: { ...fallback.night, ...(parsed.night ?? {}) },
+    };
+  } catch {
+    return fallback;
+  }
+}
 
 function readDefaultsLocal(): AdminThemeDefaults {
   if (typeof window === "undefined") {
@@ -334,6 +380,17 @@ function ThemesCard() {
   const [bg, setBg] = useState<File | null>(null);
   const [pickerKey, setPickerKey] = useState<ThemeColorKey | null>(null);
 
+  // Estado para editar un tema existente
+  const [editingTheme, setEditingTheme] = useState<EditableThemeRow | null>(null);
+  const [editSupportsVariants, setEditSupportsVariants] = useState(false);
+  const [editVariantTab, setEditVariantTab] = useState<"day" | "night">("night");
+  const [editShared, setEditShared] = useState<PaletteDraft>({ ...DEFAULT_NIGHT_PALETTE });
+  const [editDay, setEditDay] = useState<PaletteDraft>({ ...DEFAULT_DAY_PALETTE });
+  const [editNight, setEditNight] = useState<PaletteDraft>({ ...DEFAULT_NIGHT_PALETTE });
+  const [editBgUrl, setEditBgUrl] = useState<string | null>(null);
+  const [editBgBusy, setEditBgBusy] = useState(false);
+  const [editPickerKey, setEditPickerKey] = useState<ThemeColorKey | null>(null);
+
   const [defaults, setDefaults] = useState<AdminThemeDefaults>(() => readDefaultsLocal());
 
   const activePalette = !supportsVariants
@@ -351,6 +408,87 @@ function ThemesCard() {
       setNightPalette((prev) => ({ ...prev, [key]: hex }));
     }
   };
+
+  function openEditTheme(row: EditableThemeRow) {
+    const base: PaletteDraft = {
+      primary_color: row.primary_color,
+      glow_color: row.glow_color,
+      accent_color: row.accent_color,
+      background_color: row.background_color,
+      surface_color: row.surface_color || row.background_color,
+    };
+    setEditingTheme(row);
+    const hasVar = Boolean(row.supports_variants);
+    setEditSupportsVariants(hasVar);
+    setEditVariantTab("night");
+    setEditShared(base);
+    setEditDay({ ...DEFAULT_DAY_PALETTE, ...(row.day_variant ?? {}) });
+    setEditNight({ ...base, ...(row.night_variant ?? {}) });
+    setEditBgUrl(row.background_url ?? null);
+  }
+
+  const editActivePalette = !editSupportsVariants
+    ? editShared
+    : editVariantTab === "day"
+      ? editDay
+      : editNight;
+
+  const setEditPaletteField = (key: ThemeColorKey, hex: string) => {
+    if (!editSupportsVariants) {
+      setEditShared((prev) => ({ ...prev, [key]: hex }));
+    } else if (editVariantTab === "day") {
+      setEditDay((prev) => ({ ...prev, [key]: hex }));
+    } else {
+      setEditNight((prev) => ({ ...prev, [key]: hex }));
+    }
+  };
+
+  const updateExisting = useMutation({
+    mutationFn: async () => {
+      if (!editingTheme) return;
+      if (!editingTheme.name.trim()) throw new Error("Ponle nombre al tema");
+      const base = editSupportsVariants ? editNight : editShared;
+      const payload: Record<string, unknown> = {
+        name: editingTheme.name.trim(),
+        primary_color: base.primary_color,
+        glow_color: base.glow_color,
+        accent_color: base.accent_color,
+        background_color: base.background_color,
+        surface_color: base.surface_color,
+        background_url: editBgUrl,
+        supports_variants: editSupportsVariants,
+        day_variant: editSupportsVariants ? editDay : null,
+        night_variant: editSupportsVariants ? editNight : null,
+      };
+      const { error } = await supabase
+        .from("themes")
+        .update(payload)
+        .eq("id", editingTheme.id);
+      if (error && /supports_variants|day_variant|night_variant/i.test(error.message)) {
+        const { error: fallbackErr } = await supabase
+          .from("themes")
+          .update({
+            name: editingTheme.name.trim(),
+            primary_color: base.primary_color,
+            glow_color: base.glow_color,
+            accent_color: base.accent_color,
+            background_color: base.background_color,
+            surface_color: base.surface_color,
+            background_url: editBgUrl,
+          })
+          .eq("id", editingTheme.id);
+        if (fallbackErr) throw fallbackErr;
+      } else if (error) {
+        throw error;
+      }
+    },
+    onSuccess: () => {
+      toast.success("Tema actualizado");
+      setEditingTheme(null);
+      qc.invalidateQueries({ queryKey: ["themes"] });
+    },
+    onError: (e) => toast.error(msg(e)),
+  });
 
   const add = useMutation({
     mutationFn: async () => {
@@ -427,12 +565,13 @@ function ThemesCard() {
   });
 
   const activeField = THEME_COLOR_FIELDS.find((item) => item.key === pickerKey) ?? null;
+  const editActiveField = THEME_COLOR_FIELDS.find((item) => item.key === editPickerKey) ?? null;
 
   return (
     <section className={card}>
       <h2 className="text-lg font-semibold">Temas para los miembros</h2>
       <p className="text-sm text-muted-foreground">
-        Crea temas con variante Diurna y Nocturna o sin variante (para ambos), y define los predeterminados.
+        Crea temas con variante Diurna y Nocturna o sin variante (para ambos), edita los existentes y define los predeterminados.
       </p>
 
       {/* Defaults de la comunidad */}
@@ -646,24 +785,24 @@ function ThemesCard() {
         </div>
       </form>
 
+      {/* Lista de temas existentes con botón Editar y Eliminar */}
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
         {themes?.map((t) => {
-          const surfaceHex = (t as { surface_color?: string | null }).surface_color;
-          const hasVar = Boolean((t as { supports_variants?: boolean }).supports_variants);
+          const row = t as EditableThemeRow;
           const swatches = [
-            t.primary_color,
-            t.glow_color,
-            t.accent_color,
-            t.background_color,
-            ...(surfaceHex ? [surfaceHex] : []),
+            row.primary_color,
+            row.glow_color,
+            row.accent_color,
+            row.background_color,
+            ...(row.surface_color ? [row.surface_color] : []),
           ];
           return (
             <div
-              key={t.id}
+              key={row.id}
               className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2 rounded-xl border p-3"
             >
               <div className="min-w-0">
-                <p className="truncate text-sm font-medium">{t.name}</p>
+                <p className="truncate text-sm font-medium">{row.name}</p>
                 <div className="mt-1 flex flex-wrap items-center gap-1">
                   {swatches.map((c, i) => (
                     <span
@@ -673,24 +812,160 @@ function ThemesCard() {
                     />
                   ))}
                   <span className="text-xs text-muted-foreground">
-                    {hasVar ? "· Día/Noche" : "· Ambos"}
+                    {row.supports_variants ? "· Día/Noche" : "· Ambos"}
                   </span>
                 </div>
               </div>
-              <Button
-                size="icon"
-                variant="ghost"
-                aria-label={`Eliminar tema ${t.name}`}
-                onClick={() =>
-                  confirm(`¿Eliminar el tema "${t.name}"?`) && del.mutate(t.id)
-                }
-              >
-                <Trash2 className="size-4 text-destructive" />
-              </Button>
+              <div className="flex items-center gap-1">
+                <Button
+                  size="icon"
+                  variant="ghost"
+                  aria-label={`Editar tema ${row.name}`}
+                  onClick={() => openEditTheme(row)}
+                >
+                  <Pencil className="size-4" />
+                </Button>
+                <Button
+                  size="icon"
+                  variant="ghost"
+                  aria-label={`Eliminar tema ${row.name}`}
+                  onClick={() =>
+                    confirm(`¿Eliminar el tema "${row.name}"?`) && del.mutate(row.id)
+                  }
+                >
+                  <Trash2 className="size-4 text-destructive" />
+                </Button>
+              </div>
             </div>
           );
         })}
       </div>
+
+      {/* Modal para editar colores, variantes e imagen de fondo de un tema existente */}
+      <Dialog open={editingTheme !== null} onOpenChange={(o) => !o && setEditingTheme(null)}>
+        <DialogContent className="max-h-[86dvh] w-[calc(100vw-1.5rem)] max-w-lg overflow-y-auto rounded-3xl">
+          <DialogHeader>
+            <DialogTitle>Editar tema</DialogTitle>
+          </DialogHeader>
+          {editingTheme && (
+            <form
+              className="space-y-4"
+              onSubmit={(e) => {
+                e.preventDefault();
+                updateExisting.mutate();
+              }}
+            >
+              <div className="space-y-1.5">
+                <Label htmlFor="edit-theme-name">Nombre</Label>
+                <Input
+                  id="edit-theme-name"
+                  value={editingTheme.name}
+                  onChange={(e) =>
+                    setEditingTheme((prev) => (prev ? { ...prev, name: e.target.value } : prev))
+                  }
+                />
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setEditSupportsVariants((prev) => !prev)}
+                className={cn(
+                  "inline-flex h-9 items-center gap-2 rounded-full border px-3.5 text-xs font-semibold",
+                  editSupportsVariants
+                    ? "border-primary bg-primary text-primary-foreground"
+                    : "bg-secondary/60",
+                )}
+              >
+                {editSupportsVariants ? "Con variante Diurna / Nocturna" : "Sin variante (Ambos)"}
+              </button>
+
+              {editSupportsVariants && (
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setEditVariantTab("day")}
+                    className={cn(
+                      "inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-semibold",
+                      editVariantTab === "day"
+                        ? "border-amber-400/80 bg-amber-500/20 text-amber-200"
+                        : "bg-secondary/40 text-muted-foreground",
+                    )}
+                  >
+                    <Sun className="size-3.5" /> Diurno
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setEditVariantTab("night")}
+                    className={cn(
+                      "inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-semibold",
+                      editVariantTab === "night"
+                        ? "border-sky-400/80 bg-sky-500/20 text-sky-200"
+                        : "bg-secondary/40 text-muted-foreground",
+                    )}
+                  >
+                    <Moon className="size-3.5" /> Nocturno
+                  </button>
+                </div>
+              )}
+
+              <div className="grid grid-cols-2 gap-2.5">
+                {THEME_COLOR_FIELDS.map(({ key, label }) => {
+                  const hex = editActivePalette[key];
+                  return (
+                    <button
+                      key={key}
+                      type="button"
+                      onClick={() => setEditPickerKey(key)}
+                      className="flex h-11 items-center gap-2 rounded-xl border bg-background/60 px-2.5 text-left hover:border-primary"
+                    >
+                      <span
+                        className="size-5 shrink-0 rounded-md border border-white/20"
+                        style={{ backgroundColor: hex }}
+                      />
+                      <span className="min-w-0 truncate text-xs">
+                        {label} · <span className="font-mono uppercase">{hex}</span>
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <FilePick
+                  label="Cambiar fondo"
+                  busy={editBgBusy}
+                  onFile={async (file) => {
+                    setEditBgBusy(true);
+                    try {
+                      const url = await uploadImage("branding", "backgrounds", file);
+                      setEditBgUrl(url);
+                      toast.success("Fondo actualizado");
+                    } catch (e) {
+                      toast.error(msg(e));
+                    } finally {
+                      setEditBgBusy(false);
+                    }
+                  }}
+                />
+                {editBgUrl && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="ghost"
+                    onClick={() => setEditBgUrl(null)}
+                  >
+                    Quitar imagen
+                  </Button>
+                )}
+              </div>
+
+              <Button type="submit" disabled={updateExisting.isPending} className="w-full bg-dream">
+                {updateExisting.isPending ? "Guardando…" : "Guardar cambios"}
+              </Button>
+            </form>
+          )}
+        </DialogContent>
+      </Dialog>
 
       <IbisColorPickerModal
         open={activeField !== null}
@@ -710,6 +985,186 @@ function ThemesCard() {
         onConfirm={(hex) => {
           if (!activeField) return;
           setActivePaletteField(activeField.key, hex);
+        }}
+      />
+
+      <IbisColorPickerModal
+        open={editActiveField !== null}
+        title={editActiveField ? `Editar ${editActiveField.label}` : "Seleccionar color"}
+        value={editActiveField ? editActivePalette[editActiveField.key] : "#e9a3e0"}
+        onClose={() => setEditPickerKey(null)}
+        onConfirm={(hex) => {
+          if (!editActiveField) return;
+          setEditPaletteField(editActiveField.key, hex);
+        }}
+      />
+    </section>
+  );
+}
+
+/** Burbuja separada hasta abajo: modificar colores e imagen de fondo de temas Diurno y Nocturno */
+function DefaultDayNightBubbleCard() {
+  const [config, setConfig] = useState<DayNightBubbleConfig>(() => readDayNightBubble());
+  const [tab, setTab] = useState<"day" | "night">("day");
+  const [pickerKey, setPickerKey] = useState<ThemeColorKey | null>(null);
+  const [busyBg, setBusyBg] = useState(false);
+
+  const active = config[tab];
+  const activeField = THEME_COLOR_FIELDS.find((f) => f.key === pickerKey) ?? null;
+
+  function persist(next: DayNightBubbleConfig) {
+    setConfig(next);
+    localStorage.setItem(DAY_NIGHT_BUBBLE_KEY, JSON.stringify(next));
+    try {
+      const raw = localStorage.getItem(ADMIN_THEME_DEFAULTS_KEY);
+      const parsed = raw ? JSON.parse(raw) : {};
+      localStorage.setItem(
+        ADMIN_THEME_DEFAULTS_KEY,
+        JSON.stringify({
+          ...parsed,
+          defaultDayPalette: next.day,
+          defaultNightPalette: next.night,
+        }),
+      );
+    } catch {
+      // ignorar
+    }
+  }
+
+  return (
+    <section className="space-y-4 rounded-3xl border bg-card/85 p-5 shadow-lg backdrop-blur">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <h2 className="text-lg font-semibold">Colores y fondo · Diurno y Nocturno</h2>
+          <p className="text-xs text-muted-foreground">
+            Burbuja independiente para ajustar los colores base y la imagen de fondo de ambos modos.
+          </p>
+        </div>
+        <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => setTab("day")}
+            className={cn(
+              "inline-flex items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-xs font-semibold",
+              tab === "day"
+                ? "border-amber-400/80 bg-amber-500/20 text-amber-200"
+                : "bg-secondary/40 text-muted-foreground",
+            )}
+          >
+            <Sun className="size-3.5" /> Diurno
+          </button>
+          <button
+            type="button"
+            onClick={() => setTab("night")}
+            className={cn(
+              "inline-flex items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-xs font-semibold",
+              tab === "night"
+                ? "border-sky-400/80 bg-sky-500/20 text-sky-200"
+                : "bg-secondary/40 text-muted-foreground",
+            )}
+          >
+            <Moon className="size-3.5" /> Nocturno
+          </button>
+        </div>
+      </div>
+
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
+        {THEME_COLOR_FIELDS.map(({ key, label }) => {
+          const hex = active[key];
+          return (
+            <button
+              key={key}
+              type="button"
+              onClick={() => setPickerKey(key)}
+              className="flex h-11 items-center gap-2 rounded-xl border bg-background/60 px-2.5 text-left hover:border-primary"
+            >
+              <span
+                className="size-5 shrink-0 rounded-md border border-white/20"
+                style={{ backgroundColor: hex }}
+              />
+              <span className="min-w-0 truncate text-xs">
+                {label} · <span className="font-mono uppercase">{hex}</span>
+              </span>
+            </button>
+          );
+        })}
+      </div>
+
+      <div className="flex flex-wrap items-center gap-3">
+        <FilePick
+          label={active.background_url ? "Cambiar fondo" : "Añadir imagen de fondo"}
+          busy={busyBg}
+          onFile={async (file) => {
+            setBusyBg(true);
+            try {
+              const url = await uploadImage("branding", `mode-${tab}`, file);
+              persist({
+                ...config,
+                [tab]: { ...config[tab], background_url: url },
+              });
+              toast.success(`Fondo ${tab === "day" ? "diurno" : "nocturno"} actualizado`);
+            } catch (e) {
+              toast.error(msg(e));
+            } finally {
+              setBusyBg(false);
+            }
+          }}
+        />
+        {active.background_url && (
+          <Button
+            type="button"
+            size="sm"
+            variant="ghost"
+            onClick={() =>
+              persist({
+                ...config,
+                [tab]: { ...config[tab], background_url: null },
+              })
+            }
+          >
+            Quitar fondo
+          </Button>
+        )}
+        <Button
+          type="button"
+          size="sm"
+          variant="outline"
+          className="ml-auto rounded-full"
+          onClick={async () => {
+            persist(config);
+            await supabase
+              .from("branding_settings")
+              .upsert(
+                {
+                  id: "global",
+                  default_day_variant: config.day,
+                  default_night_variant: config.night,
+                },
+                { onConflict: "id" },
+              )
+              .then(() => toast.success("Configuración Diurno/Nocturno guardada"))
+              .catch(() => toast.success("Guardado localmente"));
+          }}
+        >
+          Guardar cambios
+        </Button>
+      </div>
+
+      <IbisColorPickerModal
+        open={activeField !== null}
+        title={
+          activeField
+            ? `${tab === "day" ? "Diurno" : "Nocturno"} · ${activeField.label}`
+            : "Seleccionar color"
+        }
+        value={activeField ? active[activeField.key] : "#111113"}
+        onClose={() => setPickerKey(null)}
+        onConfirm={(hex) => {
+          if (!activeField) return;
+          persist({
+            ...config,
+            [tab]: { ...config[tab], [activeField.key]: hex },
+          });
         }}
       />
     </section>
