@@ -3,15 +3,16 @@ package com.dreamyartist.app
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.dreamyartist.app.core.DreamySupabase
+import com.dreamyartist.app.core.FriendshipRow
+import com.dreamyartist.app.core.IdRow
 import com.dreamyartist.app.core.MoorePostDto
 import com.dreamyartist.app.core.ProfileDto
-import io.github.jan.tennert.supabase.postgrest.from
-import io.github.jan.tennert.supabase.postgrest.query.Columns
+import io.github.jan.supabase.postgrest.from
+import io.github.jan.supabase.postgrest.query.Columns
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
-import kotlinx.serialization.Serializable
 
 data class ProfileUiState(
     val isLoading: Boolean = true,
@@ -20,15 +21,6 @@ data class ProfileUiState(
     val friendsCount: Int = 0,
     val likesReceived: Int = 0,
     val errorMessage: String? = null,
-)
-
-@Serializable
-private data class IdRow(val id: String? = null)
-
-@Serializable
-private data class FriendshipRow(
-    val id: String? = null,
-    val status: String? = null,
 )
 
 class ProfileViewModel : ViewModel() {
