@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { createFileRoute } from "@tanstack/react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -22,12 +23,20 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Totems } from "@/components/dreamy/brand";
 import { useMe } from "@/lib/session";
-import { ACTIVITY_TYPES, STATUS_LABEL, TYPE_LABEL, formatDate, type Activity, type ActivityType } from "@/lib/dreamy";
+import {
+  ACTIVITY_TYPES,
+  STATUS_LABEL,
+  TYPE_LABEL,
+  formatDate,
+  type Activity,
+  type ActivityType,
+} from "@/lib/dreamy";
 import { cn } from "@/lib/utils";
 
 type TypeFilter = ActivityType | "all";
 type SectionView = "board" | "confirmed" | "completed" | "expired";
 type SortBy = "default" | "date" | "name" | "totems";
+type RetoLayer = "detail" | "delivery" | "help";
 
 type RetosSearch = {
   tipo?: TypeFilter;
@@ -104,7 +113,12 @@ function getParticipationBadgeText(status: string): string {
   if (status in STATUS_LABEL) {
     return STATUS_LABEL[status as keyof typeof STATUS_LABEL];
   }
-  if (status === "submitted" || status === "pending_review" || status === "in_review" || status === "delivered") {
+  if (
+    status === "submitted" ||
+    status === "pending_review" ||
+    status === "in_review" ||
+    status === "delivered"
+  ) {
     return "Entregado · En revisión";
   }
   return status;
@@ -132,6 +146,87 @@ function Board() {
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const layerStackRef = useRef<RetoLayer[]>([]);
+  const ignoringPopRef = useRef(false);
+
+  const closeLayerLocal = useCallback((layer: RetoLayer) => {
+    if (layer === "delivery") {
+      setDeliveryComposerOpen(false);
+      setSelectedFile(null);
+    }
+    if (layer === "detail") {
+      setDeliveryComposerOpen(false);
+      setSelectedFile(null);
+      setSelectedActivity(null);
+    }
+    if (layer === "help") {
+      setHelpOpen(false);
+    }
+  }, []);
+
+  const openLayer = useCallback((layer: RetoLayer) => {
+    const stack = layerStackRef.current;
+    if (stack[stack.length - 1] !== layer) {
+      stack.push(layer);
+      if (typeof window !== "undefined") {
+        window.history.pushState({ dreamyRetosLayer: layer }, "");
+      }
+    }
+    if (layer === "delivery") setDeliveryComposerOpen(true);
+    if (layer === "help") setHelpOpen(true);
+  }, []);
+
+  const closeLayer = useCallback(
+    (layer: RetoLayer) => {
+      closeLayerLocal(layer);
+      const stack = layerStackRef.current;
+      const idx = stack.lastIndexOf(layer);
+      if (idx !== -1) {
+        stack.splice(idx, 1);
+        if (typeof window !== "undefined" && window.history.state?.dreamyRetosLayer) {
+          ignoringPopRef.current = true;
+          window.history.back();
+        }
+      }
+    },
+    [closeLayerLocal],
+  );
+
+  // Intercepta el botón Atrás del móvil para cerrar capas antes de salir de /retos
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const onPopState = () => {
+      if (ignoringPopRef.current) {
+        ignoringPopRef.current = false;
+        return;
+      }
+      const top = layerStackRef.current.pop();
+      if (top) {
+        closeLayerLocal(top);
+      }
+    };
+    window.addEventListener("popstate", onPopState);
+    return () => window.removeEventListener("popstate", onPopState);
+  }, [closeLayerLocal]);
+
+  // Cierra el diálogo con Escape y bloquea scroll de fondo mientras está abierto
+  useEffect(() => {
+    if (!selectedActivity) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        if (deliveryComposerOpen) closeLayer("delivery");
+        else closeLayer("detail");
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [selectedActivity, deliveryComposerOpen, closeLayer]);
 
   useEffect(() => {
     if (!selectedFile) {
@@ -144,15 +239,24 @@ function Board() {
   }, [selectedFile]);
 
   function openChallengeModal(activity: Activity) {
-    setSelectedActivity(activity);
+    setMenuOpen(false);
+    setFilterMenuOpen(false);
     setDeliveryComposerOpen(false);
     setSelectedFile(null);
+    setSelectedActivity(activity);
+    if (layerStackRef.current[layerStackRef.current.length - 1] !== "detail") {
+      layerStackRef.current.push("detail");
+      if (typeof window !== "undefined") {
+        window.history.pushState({ dreamyRetosLayer: "detail" }, "");
+      }
+    }
   }
 
   function closeChallengeModal() {
-    setSelectedActivity(null);
-    setDeliveryComposerOpen(false);
-    setSelectedFile(null);
+    if (deliveryComposerOpen) {
+      layerStackRef.current = layerStackRef.current.filter((l) => l !== "delivery");
+    }
+    closeLayer("detail");
   }
 
   const join = useMutation({
@@ -189,10 +293,11 @@ function Board() {
         throw new Error("El archivo supera el límite de 25 MB.");
       }
 
-      const safeExt = (file.name.split(".").pop() || "png").toLowerCase().replace(/[^a-z0-9]/g, "");
+      const safeExt = (file.name.split(".").pop() || "png")
+        .toLowerCase()
+        .replace(/[^a-z0-9]/g, "");
       const filePath = `${me.profile.id}/${activity.id}/${Date.now()}.${safeExt || "png"}`;
 
-      // Subida directa del archivo original sin re-compresión ni recorte
       const { error: uploadError } = await supabase.storage
         .from("submissions")
         .upload(filePath, file, {
@@ -231,7 +336,7 @@ function Board() {
       toast.success("¡Entrega enviada sin compresión! En espera de revisión.");
       qc.invalidateQueries({ queryKey: ["board"] });
       setSelectedFile(null);
-      setDeliveryComposerOpen(false);
+      closeLayer("delivery");
     },
     onError: (err: unknown) => {
       toast.error(err instanceof Error ? err.message : "No se pudo subir el archivo.");
@@ -283,7 +388,9 @@ function Board() {
   );
 
   const completedActivityIds = new Set(
-    allParts.filter((p) => p.user_id === myId && p.status === "completed").map((p) => p.activity_id),
+    allParts
+      .filter((p) => p.user_id === myId && p.status === "completed")
+      .map((p) => p.activity_id),
   );
 
   const confirmedActivities = allActivities.filter((a) => confirmedActivityIds.has(a.id));
@@ -344,6 +451,184 @@ function Board() {
     : undefined;
   const modalExpired = selectedActivity ? new Date(selectedActivity.deadline) < now : false;
 
+  const modalPortal =
+    selectedActivity && typeof document !== "undefined"
+      ? createPortal(
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label={selectedActivity.title}
+            onClick={closeChallengeModal}
+            className="fixed inset-0 z-[999] flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm"
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="flex max-h-[82dvh] w-full max-w-xl flex-col overflow-hidden rounded-3xl border bg-card text-card-foreground shadow-2xl"
+            >
+              <div className="flex shrink-0 items-center justify-between gap-3 border-b px-5 py-3.5">
+                <div className="flex min-w-0 items-center gap-2">
+                  <Badge variant="secondary">{TYPE_LABEL[selectedActivity.type]}</Badge>
+                  <span className="truncate text-sm font-medium text-muted-foreground">
+                    Detalle del reto
+                  </span>
+                </div>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon"
+                  aria-label="Cerrar ventana"
+                  onClick={closeChallengeModal}
+                >
+                  <X className="size-5" />
+                </Button>
+              </div>
+
+              <div className="flex-1 space-y-4 overflow-y-auto px-5 py-5">
+                <div className="flex items-start justify-between gap-4">
+                  <h2 className="text-xl font-bold sm:text-2xl">{selectedActivity.title}</h2>
+                  <Totems value={selectedActivity.reward} />
+                </div>
+
+                <p className="whitespace-pre-line text-sm leading-relaxed text-muted-foreground">
+                  {selectedActivity.description}
+                </p>
+
+                <div className="flex flex-wrap items-center gap-x-5 gap-y-2 rounded-2xl border bg-background/50 p-3.5 text-xs text-muted-foreground sm:text-sm">
+                  <span
+                    className={cn(
+                      "inline-flex items-center gap-1.5",
+                      modalExpired && "text-destructive",
+                    )}
+                  >
+                    <CalendarClock className="size-4" />
+                    {modalExpired ? "Cerró" : "Límite"}: {formatDate(selectedActivity.deadline)}
+                  </span>
+                  <span className="inline-flex items-center gap-1.5">
+                    <Users className="size-4" />
+                    {allParts.filter((p) => p.activity_id === selectedActivity.id).length} participantes
+                  </span>
+                  {modalParticipation && (
+                    <Badge className="bg-primary/20 text-primary hover:bg-primary/20">
+                      <Check className="mr-1 size-3.5" />
+                      {getParticipationBadgeText(modalParticipation.status)}
+                    </Badge>
+                  )}
+                </div>
+
+                {modalParticipation?.submission_url && (
+                  <div className="space-y-1.5 rounded-2xl border bg-background/50 p-4">
+                    <p className="text-xs font-medium text-muted-foreground">
+                      Archivo enviado actualmente
+                    </p>
+                    <a
+                      href={modalParticipation.submission_url}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-block text-sm font-medium text-primary underline-offset-2 hover:underline"
+                    >
+                      Ver archivo original sin compresión
+                    </a>
+                  </div>
+                )}
+
+                {deliveryComposerOpen && (
+                  <div className="space-y-4 rounded-2xl border bg-background/70 p-4">
+                    <div className="space-y-1">
+                      <p className="text-sm font-semibold">Subir arte sin compresión</p>
+                      <p className="text-xs text-muted-foreground">
+                        Conserva PNG transparente y resolución completa. Máx. 25 MB.
+                      </p>
+                    </div>
+
+                    <input
+                      ref={fileInputRef}
+                      type="file"
+                      accept="image/png,image/jpeg,image/webp,image/heic,.png,.jpg,.jpeg,.webp"
+                      className="hidden"
+                      onChange={(e) => {
+                        const f = e.target.files?.[0] ?? null;
+                        setSelectedFile(f);
+                      }}
+                    />
+
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Button
+                        type="button"
+                        variant="outline"
+                        onClick={() => fileInputRef.current?.click()}
+                        className="rounded-full"
+                      >
+                        <Upload className="mr-2 size-4" />
+                        {selectedFile ? "Cambiar archivo" : "Elegir imagen"}
+                      </Button>
+
+                      {selectedFile && (
+                        <span className="truncate text-xs text-muted-foreground">
+                          {selectedFile.name} ({(selectedFile.size / (1024 * 1024)).toFixed(2)} MB)
+                        </span>
+                      )}
+                    </div>
+
+                    {previewUrl && (
+                      <div className="overflow-hidden rounded-2xl border bg-secondary/30 p-2">
+                        <img
+                          src={previewUrl}
+                          alt="Vista previa de tu entrega"
+                          className="mx-auto max-h-56 object-contain"
+                        />
+                      </div>
+                    )}
+
+                    {selectedFile && (
+                      <Button
+                        type="button"
+                        disabled={submitArtwork.isPending}
+                        onClick={() =>
+                          submitArtwork.mutate({ activity: selectedActivity, file: selectedFile })
+                        }
+                        className="w-full rounded-full bg-dream"
+                      >
+                        <Send className="mr-2 size-4" />
+                        {submitArtwork.isPending ? "Enviando sin compresión…" : "Enviar entrega"}
+                      </Button>
+                    )}
+                  </div>
+                )}
+
+                <div className="pt-1">
+                  {!modalExpired && modalParticipation?.status !== "completed" ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (deliveryComposerOpen) {
+                          closeLayer("delivery");
+                        } else {
+                          openLayer("delivery");
+                          if (!selectedFile) {
+                            setTimeout(() => fileInputRef.current?.click(), 50);
+                          }
+                        }
+                      }}
+                      className="inline-flex w-full items-center justify-center gap-2 rounded-full bg-dream px-5 py-3 text-sm font-semibold text-primary-foreground shadow-glow transition-transform active:scale-[0.99]"
+                    >
+                      <Upload className="size-4" />
+                      {deliveryComposerOpen ? "Ocultar entrega" : "Entregar"}
+                    </button>
+                  ) : (
+                    <p className="text-center text-xs text-muted-foreground">
+                      {modalParticipation?.status === "completed"
+                        ? "Este reto ya fue marcado como Completado."
+                        : "Este reto ya cerró su fecha límite."}
+                    </p>
+                  )}
+                </div>
+              </div>
+            </div>
+          </div>,
+          document.body,
+        )
+      : null;
+
   return (
     <div>
       {/* Encabezado corto + Menú de 3 puntos con Ayuda */}
@@ -381,7 +666,8 @@ function Board() {
                 type="button"
                 onClick={() => {
                   setMenuOpen(false);
-                  setHelpOpen((prev) => !prev);
+                  if (helpOpen) closeLayer("help");
+                  else openLayer("help");
                 }}
                 className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-sm transition-colors hover:bg-secondary"
               >
@@ -398,7 +684,7 @@ function Board() {
           <p>{helpText}</p>
           <button
             type="button"
-            onClick={() => setHelpOpen(false)}
+            onClick={() => closeLayer("help")}
             className="shrink-0 text-xs text-foreground underline-offset-2 hover:underline"
           >
             Cerrar
@@ -480,7 +766,7 @@ function Board() {
           </button>
         </div>
 
-        {/* Menú desplegable de Filtrar: Diario, Semanal, Mensual + Ordenar por Fecha, Nombre, Totems */}
+        {/* Menú desplegable de Filtrar */}
         {filterMenuOpen && (
           <div className="mt-2 w-64 rounded-2xl border bg-card p-2 shadow-lg">
             <p className="px-2.5 py-1 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
@@ -575,7 +861,8 @@ function Board() {
               <p className="mt-1 flex-1 text-sm text-muted-foreground">{a.description}</p>
               <div className="mt-4 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground">
                 <span className={cn("inline-flex items-center gap-1", expired && "text-destructive")}>
-                  <CalendarClock className="size-3.5" /> {expired ? "Cerró" : "Límite"}: {formatDate(a.deadline)}
+                  <CalendarClock className="size-3.5" /> {expired ? "Cerró" : "Límite"}:{" "}
+                  {formatDate(a.deadline)}
                 </span>
                 <span className="inline-flex items-center gap-1">
                   <Users className="size-3.5" /> {count} participantes
@@ -619,173 +906,7 @@ function Board() {
         })}
       </div>
 
-      {/* Ventana grande al pulsar un reto (estilo Avisos) */}
-      {selectedActivity && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-label={selectedActivity.title}
-          onClick={closeChallengeModal}
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm"
-        >
-          <div
-            onClick={(e) => e.stopPropagation()}
-            className="flex max-h-[88vh] w-full max-w-2xl flex-col overflow-hidden rounded-3xl border bg-card shadow-2xl"
-          >
-            <div className="flex items-center justify-between gap-3 border-b px-5 py-4">
-              <div className="flex min-w-0 items-center gap-2">
-                <Badge variant="secondary">{TYPE_LABEL[selectedActivity.type]}</Badge>
-                <span className="truncate text-sm font-medium text-muted-foreground">
-                  Detalle del reto
-                </span>
-              </div>
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon"
-                aria-label="Cerrar ventana"
-                onClick={closeChallengeModal}
-              >
-                <X className="size-5" />
-              </Button>
-            </div>
-
-            <div className="flex-1 space-y-5 overflow-y-auto px-5 py-5">
-              <div className="flex items-start justify-between gap-4">
-                <h2 className="text-2xl font-bold sm:text-3xl">{selectedActivity.title}</h2>
-                <Totems value={selectedActivity.reward} />
-              </div>
-
-              <p className="whitespace-pre-line text-sm leading-relaxed text-muted-foreground sm:text-base">
-                {selectedActivity.description}
-              </p>
-
-              <div className="flex flex-wrap items-center gap-x-5 gap-y-2 rounded-2xl border bg-background/50 p-3.5 text-xs text-muted-foreground sm:text-sm">
-                <span className={cn("inline-flex items-center gap-1.5", modalExpired && "text-destructive")}>
-                  <CalendarClock className="size-4" />
-                  {modalExpired ? "Cerró" : "Límite"}: {formatDate(selectedActivity.deadline)}
-                </span>
-                <span className="inline-flex items-center gap-1.5">
-                  <Users className="size-4" />
-                  {allParts.filter((p) => p.activity_id === selectedActivity.id).length} participantes
-                </span>
-                {modalParticipation && (
-                  <Badge className="bg-primary/20 text-primary hover:bg-primary/20">
-                    <Check className="mr-1 size-3.5" />
-                    {getParticipationBadgeText(modalParticipation.status)}
-                  </Badge>
-                )}
-              </div>
-
-              {modalParticipation?.submission_url && (
-                <div className="space-y-2 rounded-2xl border bg-background/50 p-4">
-                  <p className="text-xs font-medium text-muted-foreground">Archivo enviado actualmente</p>
-                  <a
-                    href={modalParticipation.submission_url}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="inline-block text-sm font-medium text-primary underline-offset-2 hover:underline"
-                  >
-                    Ver archivo original sin compresión
-                  </a>
-                </div>
-              )}
-
-              {deliveryComposerOpen && (
-                <div className="space-y-4 rounded-2xl border bg-background/70 p-4">
-                  <div className="space-y-1">
-                    <p className="text-sm font-semibold">Subir arte sin compresión</p>
-                    <p className="text-xs text-muted-foreground">
-                      Se sube el archivo original tal como lo elijas (conserva PNG transparente y resolución completa). Máx. 25 MB.
-                    </p>
-                  </div>
-
-                  <input
-                    ref={fileInputRef}
-                    type="file"
-                    accept="image/png,image/jpeg,image/webp,image/heic,.png,.jpg,.jpeg,.webp"
-                    className="hidden"
-                    onChange={(e) => {
-                      const f = e.target.files?.[0] ?? null;
-                      setSelectedFile(f);
-                    }}
-                  />
-
-                  <div className="flex flex-wrap items-center gap-2">
-                    <Button
-                      type="button"
-                      variant="outline"
-                      onClick={() => fileInputRef.current?.click()}
-                      className="rounded-full"
-                    >
-                      <Upload className="mr-2 size-4" />
-                      {selectedFile ? "Cambiar archivo" : "Elegir imagen"}
-                    </Button>
-
-                    {selectedFile && (
-                      <span className="truncate text-xs text-muted-foreground">
-                        {selectedFile.name} ({(selectedFile.size / (1024 * 1024)).toFixed(2)} MB)
-                      </span>
-                    )}
-                  </div>
-
-                  {previewUrl && (
-                    <div className="overflow-hidden rounded-2xl border bg-secondary/30 p-2">
-                      <img
-                        src={previewUrl}
-                        alt="Vista previa de tu entrega"
-                        className="mx-auto max-h-64 object-contain"
-                      />
-                    </div>
-                  )}
-
-                  {selectedFile && (
-                    <Button
-                      type="button"
-                      disabled={submitArtwork.isPending}
-                      onClick={() =>
-                        submitArtwork.mutate({ activity: selectedActivity, file: selectedFile })
-                      }
-                      className="w-full rounded-full bg-dream"
-                    >
-                      <Send className="mr-2 size-4" />
-                      {submitArtwork.isPending ? "Enviando sin compresión…" : "Enviar entrega"}
-                    </Button>
-                  )}
-                </div>
-              )}
-
-              {/* Al deslizar hasta abajo: cápsula Entregar */}
-              <div className="pt-2">
-                {!modalExpired && modalParticipation?.status !== "completed" ? (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setDeliveryComposerOpen((prev) => {
-                        const next = !prev;
-                        if (next && !selectedFile) {
-                          setTimeout(() => fileInputRef.current?.click(), 50);
-                        }
-                        return next;
-                      });
-                    }}
-                    className="inline-flex w-full items-center justify-center gap-2 rounded-full bg-dream px-5 py-3 text-sm font-semibold text-primary-foreground shadow-glow transition-transform active:scale-[0.99]"
-                  >
-                    <Upload className="size-4" />
-                    Entregar
-                  </button>
-                ) : (
-                  <p className="text-center text-xs text-muted-foreground">
-                    {modalParticipation?.status === "completed"
-                      ? "Este reto ya fue marcado como Completado."
-                      : "Este reto ya cerró su fecha límite."}
-                  </p>
-                )}
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
+      {modalPortal}
     </div>
   );
 }
