@@ -23,9 +23,6 @@ jobs:
           distribution: temurin
           java-version: "17"
 
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
-
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
@@ -34,7 +31,8 @@ jobs:
       - name: Write local.properties from secrets
         shell: bash
         run: |
-          SDK_DIR="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-}}"
+          SDK_DIR="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
+          yes | "${SDK_DIR}/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
           cat <<EOF > android/local.properties
           sdk.dir=${SDK_DIR}
           SUPABASE_URL=${{ secrets.SUPABASE_URL }}
