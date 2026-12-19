@@ -74,6 +74,9 @@
   --border: color-mix(in oklab, var(--foreground) 14%, transparent);
   --input: color-mix(in oklab, var(--foreground) 18%, transparent);
   --ring: var(--primary);
+  --totem-bg: #2a2416;
+  --totem-fg: #fde68a;
+  --totem-border: #a16207;
   --chart-1: var(--primary);
   --chart-2: var(--primary-glow);
   --chart-3: var(--accent);
@@ -88,12 +91,16 @@
   --sidebar-border: var(--border);
   --sidebar-ring: var(--primary);
   --gradient-dream: linear-gradient(135deg, var(--primary), var(--primary-glow));
-  --gradient-sky:
-    radial-gradient(ellipse at 20% 0%, color-mix(in oklab, var(--primary) 28%, transparent), transparent 55%),
-    radial-gradient(ellipse at 90% 20%, color-mix(in oklab, var(--dream-surface) 55%, transparent), transparent 55%),
-    radial-gradient(ellipse at 50% 100%, color-mix(in oklab, var(--accent) 18%, transparent), transparent 65%);
+  --gradient-sky: none;
   --shadow-glow: 0 10px 40px -12px color-mix(in oklab, var(--primary) 55%, transparent);
   color-scheme: dark;
+}
+
+:root[data-theme-mode="light"] {
+  --totem-bg: #fef3c7;
+  --totem-fg: #78350f;
+  --totem-border: #d97706;
+  --shadow-glow: 0 10px 30px -14px color-mix(in oklab, var(--foreground) 22%, transparent);
 }
 
 @utility bg-dream {
@@ -110,15 +117,27 @@
   * {
     border-color: var(--color-border);
   }
+  #root {
+    position: relative;
+    z-index: 1;
+    min-height: 100dvh;
+  }
   body {
     background-color: var(--background);
     color: var(--foreground);
     font-family: var(--font-sans);
     background-image: var(--gradient-sky);
     background-attachment: fixed;
-    min-height: 100vh;
+    min-height: 100dvh;
   }
   h1, h2, h3 {
     font-family: var(--font-display);
   }
+}
+
+.totem-pill,
+[data-totem-badge="true"] {
+  background-color: var(--totem-bg);
+  color: var(--totem-fg);
+  border-color: var(--totem-border);
 }
