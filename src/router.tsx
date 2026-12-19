@@ -1,10 +1,15 @@
 import { QueryClient } from "@tanstack/react-query";
 import { createRouter } from "@tanstack/react-router";
 import { routeTree } from "./routeTree.gen";
+import { installGlobalThemeListener } from "@/lib/theme-engine";
 
 export const getRouter = () => {
   // One client per request: a module-level QueryClient leaks cached data between SSR requests.
   const queryClient = new QueryClient();
+
+  if (typeof window !== "undefined") {
+    installGlobalThemeListener();
+  }
 
   const router = createRouter({
     routeTree,
