@@ -337,6 +337,7 @@ function ActivitiesAdmin() {
   const qc = useQueryClient();
   const [subTab, setSubTab] = useState<RetosSubTab>("active");
   const [editing, setEditing] = useState<Activity | "new" | null>(null);
+  const [pendingDelete, setPendingDelete] = useState<Activity | null>(null);
 
   const { data: activities = [] } = useQuery({
     queryKey: ["admin-activities"],
@@ -351,6 +352,7 @@ function ActivitiesAdmin() {
     },
     onSuccess: () => {
       toast.success("Reto eliminado");
+      setPendingDelete(null);
       qc.invalidateQueries();
     },
     onError: (e) => toast.error(errMsg(e)),
@@ -454,7 +456,7 @@ function ActivitiesAdmin() {
                     size="icon"
                     variant="ghost"
                     aria-label="Eliminar"
-                    onClick={() => confirm(`¿Eliminar "${a.title}"?`) && del.mutate(a.id)}
+                    onClick={() => setPendingDelete(a)}
                   >
                     <Trash2 className="size-4 text-destructive" />
                   </Button>
@@ -466,7 +468,7 @@ function ActivitiesAdmin() {
       )}
 
       <Dialog open={editing !== null} onOpenChange={(o) => !o && setEditing(null)}>
-        <DialogContent>
+        <DialogContent className="max-h-[86dvh] w-[calc(100vw-1.5rem)] max-w-md overflow-y-auto rounded-3xl">
           <DialogHeader>
             <DialogTitle>{editing === "new" ? "Nuevo reto" : "Editar reto"}</DialogTitle>
           </DialogHeader>
@@ -476,6 +478,30 @@ function ActivitiesAdmin() {
               onDone={() => setEditing(null)}
             />
           )}
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={pendingDelete !== null} onOpenChange={(o) => !o && setPendingDelete(null)}>
+        <DialogContent className="w-[calc(100vw-1.5rem)] max-w-sm rounded-3xl">
+          <DialogHeader>
+            <DialogTitle>Eliminar reto</DialogTitle>
+          </DialogHeader>
+          <p className="text-sm text-muted-foreground">
+            ¿Eliminar “{pendingDelete?.title}”? Esta acción no se puede deshacer.
+          </p>
+          <div className="mt-2 flex justify-end gap-2">
+            <Button type="button" variant="ghost" onClick={() => setPendingDelete(null)}>
+              Cancelar
+            </Button>
+            <Button
+              type="button"
+              variant="destructive"
+              disabled={del.isPending}
+              onClick={() => pendingDelete && del.mutate(pendingDelete.id)}
+            >
+              {del.isPending ? "Eliminando…" : "Eliminar"}
+            </Button>
+          </div>
         </DialogContent>
       </Dialog>
     </div>
@@ -632,7 +658,7 @@ function ParticipationsAdmin() {
   const [selectedStatusKey, setSelectedStatusKey] = useState<string | null>(null);
   const [fullscreenUrl, setFullscreenUrl] = useState<string | null>(null);
 
-  const historyStackRef = useRef<Array<"review" | "fullscreen">>([])
+  const historyStackRef = useRef<Array<"review" | "fullscreen">>([]);
   const ignoringPopRef = useRef(false);
 
   const closeLayerLocal = useCallback((layer: "review" | "fullscreen") => {
@@ -774,11 +800,11 @@ function ParticipationsAdmin() {
             role="dialog"
             aria-modal="true"
             onClick={() => closeLayer("review")}
-            className="fixed inset-0 z-[999] flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm"
+            className="fixed inset-0 z-[1050] flex items-center justify-center bg-black/75 p-3 backdrop-blur-sm"
           >
             <div
               onClick={(e) => e.stopPropagation()}
-              className="flex max-h-[82dvh] w-full max-w-md flex-col overflow-hidden rounded-3xl border bg-card text-card-foreground shadow-2xl"
+              className="flex max-h-[86dvh] w-full max-w-md flex-col overflow-hidden rounded-3xl border bg-card text-card-foreground shadow-2xl"
             >
               <div className="flex shrink-0 items-start justify-between gap-3 border-b bg-card/95 px-4 py-3.5">
                 <div className="min-w-0">
@@ -902,7 +928,7 @@ function ParticipationsAdmin() {
             role="dialog"
             aria-modal="true"
             onClick={() => closeLayer("fullscreen")}
-            className="fixed inset-0 z-[1050] flex items-center justify-center bg-black/95 p-3"
+            className="fixed inset-0 z-[1100] flex items-center justify-center bg-black/95 p-3"
           >
             <button
               type="button"
@@ -1220,7 +1246,7 @@ function MembersAdmin({ myId, banned }: { myId: string; banned: boolean }) {
         </div>
       ))}
       <Dialog open={target !== null} onOpenChange={(o) => !o && setTarget(null)}>
-        <DialogContent>
+        <DialogContent className="w-[calc(100vw-1.5rem)] max-w-md rounded-3xl">
           <DialogHeader>
             <DialogTitle>Ajustar totems de @{target?.username}</DialogTitle>
           </DialogHeader>
@@ -1228,7 +1254,7 @@ function MembersAdmin({ myId, banned }: { myId: string; banned: boolean }) {
         </DialogContent>
       </Dialog>
       <Dialog open={banTarget !== null} onOpenChange={(o) => !o && setBanTarget(null)}>
-        <DialogContent>
+        <DialogContent className="w-[calc(100vw-1.5rem)] max-w-md rounded-3xl">
           <DialogHeader>
             <DialogTitle>Banear a @{banTarget?.username}</DialogTitle>
           </DialogHeader>
