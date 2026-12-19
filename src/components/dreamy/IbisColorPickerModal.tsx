@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { Check, Minus, Plus, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -96,7 +97,6 @@ export function IbisColorPickerModal({
     setHexInput(currentHex);
   }, [currentHex]);
 
-  // Dibuja rueda H + rombo SV estilo ibisPaint
   useEffect(() => {
     if (!open) return;
     const canvas = canvasRef.current;
@@ -117,7 +117,6 @@ export function IbisColorPickerModal({
 
     ctx.clearRect(0, 0, size, size);
 
-    // Anillo de tono
     for (let deg = 0; deg < 360; deg += 1) {
       const a0 = ((deg - 0.8) * Math.PI) / 180;
       const a1 = ((deg + 0.8) * Math.PI) / 180;
@@ -130,7 +129,6 @@ export function IbisColorPickerModal({
       ctx.fill();
     }
 
-    // Rombo interior (S en X, V en Y rotado 45°)
     const boxR = innerR - 12;
     ctx.save();
     ctx.translate(cx, cy);
@@ -149,7 +147,6 @@ export function IbisColorPickerModal({
     ctx.fillStyle = gradV;
     ctx.fillRect(-half, -half, half * 2, half * 2);
 
-    // Cursor en rombo
     const px = -half + (sat / 100) * half * 2;
     const py = half - (val / 100) * half * 2;
     ctx.beginPath();
@@ -159,7 +156,6 @@ export function IbisColorPickerModal({
     ctx.stroke();
     ctx.restore();
 
-    // Cursor en anillo
     const rad = (hue * Math.PI) / 180;
     const midR = (outerR + innerR) / 2;
     const rx = cx + Math.cos(rad) * midR;
@@ -195,145 +191,141 @@ export function IbisColorPickerModal({
       const sin = Math.sin(-Math.PI / 4);
       const rx = x * cos - y * sin;
       const ry = x * sin + y * cos;
-      const half = ((innerR - 12) * 0.72);
+      const half = (innerR - 12) * 0.72;
       setSat(clamp(((rx + half) / (half * 2)) * 100, 0, 100));
       setVal(clamp(((half - ry) / (half * 2)) * 100, 0, 100));
     }
   }
 
-  if (!open) return null;
+  if (!open || typeof document === "undefined") return null;
 
-  return (
+  return createPortal(
     <div
       role="dialog"
       aria-modal="true"
       onClick={onClose}
-      className="fixed inset-0 z-[1100] flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm"
+      className="fixed inset-0 z-[1100] flex items-center justify-center bg-black/75 px-3 pt-3 pb-[calc(env(safe-area-inset-bottom)+5.25rem)] backdrop-blur-sm"
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="max-h-[90dvh] w-full max-w-sm space-y-4 overflow-y-auto rounded-3xl border bg-card p-5 text-card-foreground shadow-2xl"
+        className="flex max-h-full w-full max-w-sm flex-col overflow-hidden rounded-3xl border bg-card text-card-foreground shadow-2xl"
       >
-        <div className="flex items-center justify-between">
+        <div className="flex shrink-0 items-center justify-between border-b px-4 py-3">
           <h3 className="text-base font-bold">{title}</h3>
           <Button type="button" variant="ghost" size="icon" onClick={onClose}>
             <X className="size-4" />
           </Button>
         </div>
 
-        {/* Vista previa Actual / Nuevo */}
-        <div className="grid grid-cols-2 overflow-hidden rounded-2xl border">
-          <div className="h-9" style={{ backgroundColor: value }} title="Actual" />
-          <div className="h-9" style={{ backgroundColor: currentHex }} title="Nuevo" />
-        </div>
+        <div className="flex-1 space-y-3 overflow-y-auto px-4 py-3">
+          <div className="grid grid-cols-2 overflow-hidden rounded-2xl border">
+            <div className="h-8" style={{ backgroundColor: value }} title="Actual" />
+            <div className="h-8" style={{ backgroundColor: currentHex }} title="Nuevo" />
+          </div>
 
-        {/* Rueda + Rombo */}
-        <div className="flex justify-center">
-          <canvas
-            ref={canvasRef}
-            onPointerDown={(e) => {
-              e.currentTarget.setPointerCapture(e.pointerId);
-              updateFromPointer(e, true);
-            }}
-            onPointerMove={(e) => {
-              if (modeRef.current) updateFromPointer(e, false);
-            }}
-            onPointerUp={() => {
-              modeRef.current = null;
-            }}
-            className="size-[260px] touch-none select-none rounded-full"
-          />
-        </div>
+          <div className="flex justify-center">
+            <canvas
+              ref={canvasRef}
+              onPointerDown={(e) => {
+                e.currentTarget.setPointerCapture(e.pointerId);
+                updateFromPointer(e, true);
+              }}
+              onPointerMove={(e) => {
+                if (modeRef.current) updateFromPointer(e, false);
+              }}
+              onPointerUp={() => {
+                modeRef.current = null;
+              }}
+              className="size-[min(56vw,210px)] touch-none select-none rounded-full"
+            />
+          </div>
 
-        {/* Barras Tono, Saturación, Luminosidad/Valor */}
-        <div className="space-y-2.5">
-          {[
-            {
-              label: "Tono",
-              val: Math.round(hue),
-              max: 360,
-              unit: "°",
-              bg: "linear-gradient(90deg,red,#ff0,#0f0,#0ff,#00f,#f0f,red)",
-              onChange: (n: number) => setHue(clamp(n, 0, 360)),
-            },
-            {
-              label: "Saturación",
-              val: Math.round(sat),
-              max: 100,
-              unit: "%",
-              bg: `linear-gradient(90deg, ${hsvToHex(hue, 0, val)}, ${hsvToHex(hue, 100, val)})`,
-              onChange: (n: number) => setSat(clamp(n, 0, 100)),
-            },
-            {
-              label: "Luminosidad",
-              val: Math.round(val),
-              max: 100,
-              unit: "%",
-              bg: `linear-gradient(90deg, #000000, ${hsvToHex(hue, sat, 100)})`,
-              onChange: (n: number) => setVal(clamp(n, 0, 100)),
-            },
-          ].map((bar) => (
-            <div key={bar.label} className="space-y-1">
-              <div className="flex items-center justify-between text-xs text-muted-foreground">
-                <span>{bar.label}</span>
-                <span>
-                  {bar.val}
-                  {bar.unit}
-                </span>
+          <div className="space-y-2">
+            {[
+              {
+                label: "Tono",
+                val: Math.round(hue),
+                max: 360,
+                unit: "°",
+                bg: "linear-gradient(90deg,red,#ff0,#0f0,#0ff,#00f,#f0f,red)",
+                onChange: (n: number) => setHue(clamp(n, 0, 360)),
+              },
+              {
+                label: "Saturación",
+                val: Math.round(sat),
+                max: 100,
+                unit: "%",
+                bg: `linear-gradient(90deg, ${hsvToHex(hue, 0, val)}, ${hsvToHex(hue, 100, val)})`,
+                onChange: (n: number) => setSat(clamp(n, 0, 100)),
+              },
+              {
+                label: "Luminosidad",
+                val: Math.round(val),
+                max: 100,
+                unit: "%",
+                bg: `linear-gradient(90deg, #000000, ${hsvToHex(hue, sat, 100)})`,
+                onChange: (n: number) => setVal(clamp(n, 0, 100)),
+              },
+            ].map((bar) => (
+              <div key={bar.label} className="space-y-1">
+                <div className="flex items-center justify-between text-xs text-muted-foreground">
+                  <span>{bar.label}</span>
+                  <span>
+                    {bar.val}
+                    {bar.unit}
+                  </span>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => bar.onChange(bar.val - 1)}
+                    className="grid size-7 place-items-center rounded-full border bg-secondary/60"
+                  >
+                    <Minus className="size-3.5" />
+                  </button>
+                  <input
+                    type="range"
+                    min={0}
+                    max={bar.max}
+                    value={bar.val}
+                    onChange={(e) => bar.onChange(Number(e.target.value))}
+                    style={{ background: bar.bg }}
+                    className={cn("h-3 flex-1 cursor-pointer appearance-none rounded-full border")}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => bar.onChange(bar.val + 1)}
+                    className="grid size-7 place-items-center rounded-full border bg-secondary/60"
+                  >
+                    <Plus className="size-3.5" />
+                  </button>
+                </div>
               </div>
-              <div className="flex items-center gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => bar.onChange(bar.val - 1)}
-                  className="grid size-7 place-items-center rounded-full border bg-secondary/60"
-                >
-                  <Minus className="size-3.5" />
-                </button>
-                <input
-                  type="range"
-                  min={0}
-                  max={bar.max}
-                  value={bar.val}
-                  onChange={(e) => bar.onChange(Number(e.target.value))}
-                  style={{ background: bar.bg }}
-                  className={cn(
-                    "h-3 flex-1 cursor-pointer appearance-none rounded-full border",
-                  )}
-                />
-                <button
-                  type="button"
-                  onClick={() => bar.onChange(bar.val + 1)}
-                  className="grid size-7 place-items-center rounded-full border bg-secondary/60"
-                >
-                  <Plus className="size-3.5" />
-                </button>
-              </div>
-            </div>
-          ))}
+            ))}
+          </div>
+
+          <div className="space-y-1">
+            <label className="text-xs font-medium text-muted-foreground">Código HEX</label>
+            <Input
+              value={hexInput}
+              onChange={(e) => {
+                const next = e.target.value.toUpperCase();
+                setHexInput(next);
+                const parsed = hexToHsv(next);
+                if (parsed) {
+                  setHue(parsed.h);
+                  setSat(parsed.s);
+                  setVal(parsed.v);
+                }
+              }}
+              placeholder="#7C3AED"
+              maxLength={7}
+              className="font-mono uppercase"
+            />
+          </div>
         </div>
 
-        {/* Código HEX */}
-        <div className="space-y-1">
-          <label className="text-xs font-medium text-muted-foreground">Código HEX</label>
-          <Input
-            value={hexInput}
-            onChange={(e) => {
-              const next = e.target.value.toUpperCase();
-              setHexInput(next);
-              const parsed = hexToHsv(next);
-              if (parsed) {
-                setHue(parsed.h);
-                setSat(parsed.s);
-                setVal(parsed.v);
-              }
-            }}
-            placeholder="#7C3AED"
-            maxLength={7}
-            className="font-mono uppercase"
-          />
-        </div>
-
-        <div className="grid grid-cols-2 gap-2">
+        <div className="grid shrink-0 grid-cols-2 gap-2 border-t bg-card/95 px-4 py-3">
           <Button type="button" variant="outline" onClick={onClose} className="rounded-full">
             Cancelar
           </Button>
@@ -350,6 +342,7 @@ export function IbisColorPickerModal({
           </Button>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }
