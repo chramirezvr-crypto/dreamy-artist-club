@@ -7,6 +7,7 @@ import {
   ChevronDown,
   Download,
   FileCheck2,
+  FolderKanban,
   HelpCircle,
   Maximize2,
   MoreVertical,
@@ -42,12 +43,40 @@ import {
 } from "@/lib/dreamy";
 import { cn } from "@/lib/utils";
 
+export type ActivityRepository = {
+  id: string;
+  label: string;
+};
+
 type ActivityEditable = Activity & {
   external_url?: string | null;
   image_url?: string | null;
+  repositories?: ActivityRepository[] | null;
 };
 
 const MIN_HD_SIDE = 1080;
+const REPO_STORAGE_PREFIX = "dreamy_activity_repos_";
+
+export function readStoredRepositories(activityId: string): ActivityRepository[] {
+  if (typeof window === "undefined") return [];
+  try {
+    const raw = localStorage.getItem(`${REPO_STORAGE_PREFIX}${activityId}`);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+export function writeStoredRepositories(activityId: string, repos: ActivityRepository[]) {
+  if (typeof window === "undefined") return;
+  try {
+    localStorage.setItem(`${REPO_STORAGE_PREFIX}${activityId}`, JSON.stringify(repos));
+  } catch {
+    // Ignorar errores de cuota
+  }
+}
 
 async function resizeImageToMinHD(file: File): Promise<{ blob: Blob; ext: string; mime: string }> {
   if (!file.type.startsWith("image/")) {
@@ -176,7 +205,7 @@ function AdminPage() {
       {helpOpen && (
         <div className="mt-3 flex items-start justify-between gap-3 rounded-2xl border bg-card/60 px-4 py-3 text-sm text-muted-foreground">
           <p>
-            Gestiona retos, participaciones, solicitudes, miembros, baneos e identidad de la comunidad.
+            Gestiona retos, repositorios, participaciones, solicitudes, miembros, baneos e identidad de la comunidad.
           </p>
           <button
             type="button"
@@ -407,9 +436,17 @@ function ActivitiesAdmin() {
 
   const { data: activities = [] } = useQuery({
     queryKey: ["admin-activities"],
-    queryFn: async () =>
-      ((await supabase.from("activities").select("*").order("deadline")).data ??
-        []) as ActivityEditable[],
+    queryFn: async () => {
+      const rows = ((await supabase.from("activities").select("*").order("deadline")).data ??
+        []) as ActivityEditable[];
+      return rows.map((a) => ({
+        ...a,
+        repositories:
+          Array.isArray(a.repositories) && a.repositories.length > 0
+            ? a.repositories
+            : readStoredRepositories(a.id),
+      }));
+    },
   });
 
   const del = useMutation({
@@ -492,54 +529,62 @@ function ActivitiesAdmin() {
                 : "No hay retos caducados."}
             </p>
           ) : (
-            listToShow.map((a) => (
-              <div
-                key={a.id}
-                className={`${card} grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3`}
-              >
-                <div className="min-w-0">
-                  <div className="flex items-center gap-2">
-                    <p className="truncate font-semibold">{a.title}</p>
-                    {a.external_url && (
-                      <Badge variant="secondary" className="shrink-0 text-[10px]">
-                        Enlace
-                      </Badge>
-                    )}
-                    {a.image_url && (
-                      <Badge variant="outline" className="shrink-0 text-[10px]">
-                        Imagen HD
-                      </Badge>
-                    )}
-                    {subTab === "expired" && (
-                      <Badge variant="outline" className="shrink-0 text-[10px] text-muted-foreground">
-                        Caducado
-                      </Badge>
-                    )}
+            listToShow.map((a) => {
+              const repoCount = a.repositories?.length ?? 0;
+              return (
+                <div
+                  key={a.id}
+                  className={`${card} grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3`}
+                >
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <p className="truncate font-semibold">{a.title}</p>
+                      {a.external_url && (
+                        <Badge variant="secondary" className="shrink-0 text-[10px]">
+                          Enlace
+                        </Badge>
+                      )}
+                      {a.image_url && (
+                        <Badge variant="outline" className="shrink-0 text-[10px]">
+                          Imagen HD
+                        </Badge>
+                      )}
+                      {repoCount > 0 && (
+                        <Badge variant="secondary" className="shrink-0 text-[10px]">
+                          {repoCount} repositorios
+                        </Badge>
+                      )}
+                      {subTab === "expired" && (
+                        <Badge variant="outline" className="shrink-0 text-[10px] text-muted-foreground">
+                          Caducado
+                        </Badge>
+                      )}
+                    </div>
+                    <p className="text-xs text-muted-foreground">
+                      {TYPE_LABEL[a.type]} · {formatDate(a.deadline)} · <TotemIcon /> {a.reward}
+                    </p>
                   </div>
-                  <p className="text-xs text-muted-foreground">
-                    {TYPE_LABEL[a.type]} · {formatDate(a.deadline)} · <TotemIcon /> {a.reward}
-                  </p>
+                  <div className="flex gap-1">
+                    <Button
+                      size="icon"
+                      variant="ghost"
+                      aria-label="Editar"
+                      onClick={() => setEditing(a)}
+                    >
+                      <Pencil className="size-4" />
+                    </Button>
+                    <Button
+                      size="icon"
+                      variant="ghost"
+                      aria-label="Eliminar"
+                      onClick={() => setPendingDelete(a)}
+                    >
+                      <Trash2 className="size-4 text-destructive" />
+                    </Button>
+                  </div>
                 </div>
-                <div className="flex gap-1">
-                  <Button
-                    size="icon"
-                    variant="ghost"
-                    aria-label="Editar"
-                    onClick={() => setEditing(a)}
-                  >
-                    <Pencil className="size-4" />
-                  </Button>
-                  <Button
-                    size="icon"
-                    variant="ghost"
-                    aria-label="Eliminar"
-                    onClick={() => setPendingDelete(a)}
-                  >
-                    <Trash2 className="size-4 text-destructive" />
-                  </Button>
-                </div>
-              </div>
-            ))
+              );
+            })
           )}
         </div>
       )}
@@ -607,6 +652,35 @@ function ActivityForm({
   const [imageUrl, setImageUrl] = useState<string | null>(activity?.image_url ?? null);
   const [uploadingImg, setUploadingImg] = useState(false);
 
+  const initialRepos = activity
+    ? Array.isArray(activity.repositories) && activity.repositories.length > 0
+      ? activity.repositories
+      : readStoredRepositories(activity.id)
+    : [];
+  const [repositories, setRepositories] = useState<ActivityRepository[]>(initialRepos);
+  const [repoName, setRepoName] = useState("");
+  const [batchPrefix, setBatchPrefix] = useState("Día");
+  const [batchCount, setBatchCount] = useState("30");
+
+  function addSingleRepo() {
+    const clean = repoName.trim();
+    if (!clean) return;
+    const id = `${clean.toLowerCase().replace(/[^a-z0-9]+/g, "-")}-${Date.now().toString(36)}`;
+    setRepositories((prev) => [...prev, { id, label: clean }]);
+    setRepoName("");
+  }
+
+  function generateBatchRepos() {
+    const total = Math.max(1, Math.min(100, Number(batchCount) || 0));
+    const prefix = batchPrefix.trim() || "Día";
+    const generated: ActivityRepository[] = Array.from({ length: total }, (_, idx) => {
+      const n = idx + 1;
+      return { id: `${prefix.toLowerCase().replace(/[^a-z0-9]+/g, "-")}-${n}`, label: `${prefix} ${n}` };
+    });
+    setRepositories(generated);
+    toast.success(`Se generaron ${generated.length} repositorios.`);
+  }
+
   const save = useMutation({
     mutationFn: async () => {
       if (!title.trim()) throw new Error("El título es obligatorio");
@@ -629,7 +703,7 @@ function ActivityForm({
         }
       }
 
-      const row = {
+      const baseRow = {
         title: title.trim(),
         description: description.trim(),
         type,
@@ -638,10 +712,42 @@ function ActivityForm({
         external_url: cleanExternalUrl,
         image_url: finalImageUrl,
       };
-      const { error } = activity
-        ? await supabase.from("activities").update(row).eq("id", activity.id)
-        : await supabase.from("activities").insert(row);
-      if (error) throw error;
+
+      let savedId = activity?.id ?? null;
+
+      const { data: upserted, error } = activity
+        ? await supabase
+            .from("activities")
+            .update({ ...baseRow, repositories })
+            .eq("id", activity.id)
+            .select("id")
+            .maybeSingle()
+        : await supabase
+            .from("activities")
+            .insert({ ...baseRow, repositories })
+            .select("id")
+            .maybeSingle();
+
+      if (error && /repositories/i.test(error.message)) {
+        const { data: fallbackData, error: fallbackErr } = activity
+          ? await supabase
+              .from("activities")
+              .update(baseRow)
+              .eq("id", activity.id)
+              .select("id")
+              .maybeSingle()
+          : await supabase.from("activities").insert(baseRow).select("id").maybeSingle();
+        if (fallbackErr) throw fallbackErr;
+        savedId = fallbackData?.id ?? savedId;
+      } else if (error) {
+        throw error;
+      } else {
+        savedId = upserted?.id ?? savedId;
+      }
+
+      if (savedId) {
+        writeStoredRepositories(savedId, repositories);
+      }
     },
     onSuccess: () => {
       toast.success("Reto guardado");
@@ -731,6 +837,95 @@ function ActivityForm({
           </div>
         )}
       </div>
+
+      {/* Repositorios opcionales para entregas múltiples (ej. 30 lunas pose diaria) */}
+      <div className="space-y-3 rounded-2xl border bg-background/60 p-3.5">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <FolderKanban className="size-4 text-primary" />
+            <Label className="text-sm font-semibold">Repositorios (opcional)</Label>
+          </div>
+          {repositories.length > 0 && (
+            <button
+              type="button"
+              onClick={() => setRepositories([])}
+              className="text-xs text-destructive hover:underline"
+            >
+              Limpiar ({repositories.length})
+            </button>
+          )}
+        </div>
+        <p className="text-[11px] text-muted-foreground">
+          Útil para retos por día o por pose. Si agregas repositorios, al entregar se abrirá la tira para elegir cuál entregar.
+        </p>
+
+        <div className="flex gap-2">
+          <Input
+            value={repoName}
+            onChange={(e) => setRepoName(e.target.value)}
+            placeholder="Ej. Pose 1 / Día 1"
+            onKeyDown={(e) => {
+              if (e.key === "Enter") {
+                e.preventDefault();
+                addSingleRepo();
+              }
+            }}
+          />
+          <Button type="button" variant="outline" onClick={addSingleRepo} className="shrink-0">
+            Agregar
+          </Button>
+        </div>
+
+        <div className="flex items-center gap-2">
+          <Input
+            value={batchPrefix}
+            onChange={(e) => setBatchPrefix(e.target.value)}
+            placeholder="Prefijo (Día)"
+            className="h-9 text-xs"
+          />
+          <Input
+            type="number"
+            min={1}
+            max={100}
+            value={batchCount}
+            onChange={(e) => setBatchCount(e.target.value)}
+            className="h-9 w-20 text-xs"
+          />
+          <Button
+            type="button"
+            size="sm"
+            variant="secondary"
+            onClick={generateBatchRepos}
+            className="shrink-0 rounded-full text-xs"
+          >
+            Generar lote
+          </Button>
+        </div>
+
+        {repositories.length > 0 && (
+          <div className="max-h-36 space-y-1.5 overflow-y-auto pr-1">
+            {repositories.map((r, i) => (
+              <div
+                key={r.id}
+                className="flex items-center justify-between gap-2 rounded-xl border bg-card/80 px-3 py-1.5 text-xs"
+              >
+                <span className="truncate">
+                  {i + 1}. {r.label}
+                </span>
+                <button
+                  type="button"
+                  aria-label={`Quitar ${r.label}`}
+                  onClick={() => setRepositories((prev) => prev.filter((item) => item.id !== r.id))}
+                  className="text-muted-foreground hover:text-destructive"
+                >
+                  <X className="size-3.5" />
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+
       <Button
         type="submit"
         disabled={save.isPending || uploadingImg}
