@@ -254,6 +254,7 @@ export type Database = {
           id: string
           name: string
           primary_color: string
+          surface_color: string | null
         }
         ComputedFields: never
         Insert: {
@@ -265,6 +266,7 @@ export type Database = {
           id?: string
           name: string
           primary_color?: string
+          surface_color?: string | null
         }
         Update: {
           accent_color?: string
@@ -275,6 +277,7 @@ export type Database = {
           id?: string
           name?: string
           primary_color?: string
+          surface_color?: string | null
         }
         Relationships: []
       }
