@@ -20,8 +20,8 @@ import com.dreamyartist.app.core.DreamySupabase
 import com.dreamyartist.app.ui.screens.LoginScreen
 import com.dreamyartist.app.ui.screens.ProfileScreen
 import com.dreamyartist.app.ui.theme.DreamyArtistTheme
-import io.github.jan.supabase.auth.SessionStatus
 import io.github.jan.supabase.auth.auth
+import io.github.jan.supabase.auth.status.SessionStatus
 
 class MainActivity : ComponentActivity() {
 
