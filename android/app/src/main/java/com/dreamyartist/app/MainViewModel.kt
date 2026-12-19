@@ -23,10 +23,10 @@ data class MainUiState(
 )
 
 @Serializable
-private data class IdRow(val id: String? = null)
+data class IdRow(val id: String? = null)
 
 @Serializable
-private data class FriendshipRow(
+data class FriendshipRow(
     val id: String? = null,
     val status: String? = null,
 )
