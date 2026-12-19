@@ -77,9 +77,9 @@ export function applyTheme(t: Theme | null | undefined) {
 
   const surfaceHex = t.surface_color?.trim();
   if (surfaceHex) {
-    root.setProperty("--dream-surface", surfaceHex);
-    root.setProperty("--card", `color-mix(in oklab, ${surfaceHex} 78%, transparent)`);
-    root.setProperty("--popover", `color-mix(in oklab, ${surfaceHex} 88%, transparent)`);
+    root.setProperty("--secondary", `color-mix(in oklab, ${surfaceHex} 75%, ${t.primary_color} 12%)`);
+root.setProperty("--muted", `color-mix(in oklab, ${surfaceHex} 68%, ${t.background_color})`);
+root.setProperty("--sidebar", surfaceHex);
   } else {
     root.removeProperty("--dream-surface");
     root.removeProperty("--card");
