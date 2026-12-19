@@ -9,6 +9,7 @@ import {
   Check,
   CheckCircle2,
   Clock,
+  ExternalLink,
   HelpCircle,
   MoreVertical,
   Send,
@@ -42,6 +43,11 @@ type RetosSearch = {
   tipo?: TypeFilter;
   vista?: "confirmed" | "completed" | "expired";
   orden?: Exclude<SortBy, "default">;
+};
+
+type ActivityWithMedia = Activity & {
+  external_url?: string | null;
+  image_url?: string | null;
 };
 
 type ParticipationRow = {
@@ -95,7 +101,7 @@ export const boardQuery = {
     ]);
     if (error) throw error;
     return {
-      activities: (activities ?? []) as Activity[],
+      activities: (activities ?? []) as ActivityWithMedia[],
       parts: (parts ?? []) as ParticipationRow[],
     };
   },
@@ -140,14 +146,17 @@ function Board() {
   const [menuOpen, setMenuOpen] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
   const [filterMenuOpen, setFilterMenuOpen] = useState(false);
-  const [selectedActivity, setSelectedActivity] = useState<Activity | null>(null);
+  const [selectedActivity, setSelectedActivity] = useState<ActivityWithMedia | null>(null);
   const [deliveryComposerOpen, setDeliveryComposerOpen] = useState(false);
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const iframeRef = useRef<HTMLIFrameElement>(null);
   const layerStackRef = useRef<RetoLayer[]>([]);
   const ignoringPopRef = useRef(false);
+
+  const myId = me?.profile.id;
 
   const closeLayerLocal = useCallback((layer: RetoLayer) => {
     if (layer === "delivery") {
@@ -238,7 +247,54 @@ function Board() {
     return () => URL.revokeObjectURL(objectUrl);
   }, [selectedFile]);
 
-  function openChallengeModal(activity: Activity) {
+  // Rehidrata y guarda el progreso de la web externa (ej. Calendario de Adviento)
+  useEffect(() => {
+    const extUrl = selectedActivity?.external_url?.trim();
+    if (!selectedActivity || !extUrl || !myId) return;
+
+    let cancelled = false;
+
+    (async () => {
+      const { data: saved } = await supabase
+        .from("activity_web_progress")
+        .select("progress")
+        .eq("activity_id", selectedActivity.id)
+        .eq("user_id", myId)
+        .maybeSingle();
+
+      if (cancelled || !saved?.progress) return;
+      iframeRef.current?.contentWindow?.postMessage(
+        {
+          type: "DREAMY_WEB_PROGRESS_HYDRATE",
+          activityId: selectedActivity.id,
+          payload: saved.progress,
+        },
+        "*",
+      );
+    })();
+
+    const onMessage = async (event: MessageEvent) => {
+      const payloadMsg = event.data;
+      if (!payloadMsg || payloadMsg.type !== "DREAMY_WEB_PROGRESS") return;
+      await supabase.from("activity_web_progress").upsert(
+        {
+          activity_id: selectedActivity.id,
+          user_id: myId,
+          progress: payloadMsg.payload ?? {},
+          updated_at: new Date().toISOString(),
+        },
+        { onConflict: "activity_id,user_id" },
+      );
+    };
+
+    window.addEventListener("message", onMessage);
+    return () => {
+      cancelled = true;
+      window.removeEventListener("message", onMessage);
+    };
+  }, [selectedActivity, myId]);
+
+  function openChallengeModal(activity: ActivityWithMedia) {
     setMenuOpen(false);
     setFilterMenuOpen(false);
     setDeliveryComposerOpen(false);
@@ -379,7 +435,6 @@ function Board() {
   const now = new Date();
   const allActivities = data?.activities ?? [];
   const allParts = data?.parts ?? [];
-  const myId = me?.profile.id;
 
   const confirmedActivityIds = new Set(
     allParts
@@ -450,188 +505,258 @@ function Board() {
     ? allParts.find((p) => p.activity_id === selectedActivity.id && p.user_id === myId)
     : undefined;
   const modalExpired = selectedActivity ? new Date(selectedActivity.deadline) < now : false;
+  const hasExternalUrl = Boolean(selectedActivity?.external_url?.trim());
+  const hasImage = Boolean(selectedActivity?.image_url?.trim());
 
   const modalPortal =
     selectedActivity && typeof document !== "undefined"
       ? createPortal(
-          <div
-            role="dialog"
-            aria-modal="true"
-            aria-label={selectedActivity.title}
-            onClick={closeChallengeModal}
-            className="fixed inset-0 z-[999] flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm"
-          >
+          hasExternalUrl ? (
             <div
-              onClick={(e) => e.stopPropagation()}
-              className="flex max-h-[82dvh] w-full max-w-xl flex-col overflow-hidden rounded-3xl border bg-card text-card-foreground shadow-2xl"
+              role="dialog"
+              aria-modal="true"
+              aria-label={selectedActivity.title}
+              className="fixed inset-0 z-[1050] flex h-dvh w-screen flex-col bg-background text-foreground"
             >
-              <div className="flex shrink-0 items-center justify-between gap-3 border-b px-5 py-3.5">
+              <div className="flex shrink-0 items-center justify-between gap-2 border-b bg-card/95 px-3 py-2.5 backdrop-blur">
                 <div className="flex min-w-0 items-center gap-2">
-                  <Badge variant="secondary">{TYPE_LABEL[selectedActivity.type]}</Badge>
-                  <span className="truncate text-sm font-medium text-muted-foreground">
-                    Detalle del reto
-                  </span>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon"
+                    aria-label="Cerrar pantalla completa"
+                    onClick={closeChallengeModal}
+                  >
+                    <ArrowLeft className="size-5" />
+                  </Button>
+                  <div className="min-w-0">
+                    <p className="truncate text-sm font-bold">{selectedActivity.title}</p>
+                    <p className="truncate text-[11px] text-muted-foreground">
+                      {TYPE_LABEL[selectedActivity.type]} · <Totems value={selectedActivity.reward} />
+                    </p>
+                  </div>
                 </div>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon"
-                  aria-label="Cerrar ventana"
-                  onClick={closeChallengeModal}
-                >
-                  <X className="size-5" />
-                </Button>
+
+                <div className="flex shrink-0 items-center gap-1.5">
+                  <a
+                    href={selectedActivity.external_url!}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex items-center gap-1.5 rounded-full border bg-secondary/70 px-3 py-1.5 text-xs font-semibold hover:bg-secondary"
+                  >
+                    <ExternalLink className="size-3.5" />
+                    Abrir en grande
+                  </a>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon"
+                    aria-label="Cerrar ventana"
+                    onClick={closeChallengeModal}
+                  >
+                    <X className="size-5" />
+                  </Button>
+                </div>
               </div>
 
-              <div className="flex-1 space-y-4 overflow-y-auto px-5 py-5">
-                <div className="flex items-start justify-between gap-4">
-                  <h2 className="text-xl font-bold sm:text-2xl">{selectedActivity.title}</h2>
-                  <Totems value={selectedActivity.reward} />
-                </div>
-
-                <p className="whitespace-pre-line text-sm leading-relaxed text-muted-foreground">
-                  {selectedActivity.description}
-                </p>
-
-                <div className="flex flex-wrap items-center gap-x-5 gap-y-2 rounded-2xl border bg-background/50 p-3.5 text-xs text-muted-foreground sm:text-sm">
-                  <span
-                    className={cn(
-                      "inline-flex items-center gap-1.5",
-                      modalExpired && "text-destructive",
-                    )}
-                  >
-                    <CalendarClock className="size-4" />
-                    {modalExpired ? "Cerró" : "Límite"}: {formatDate(selectedActivity.deadline)}
-                  </span>
-                  <span className="inline-flex items-center gap-1.5">
-                    <Users className="size-4" />
-                    {allParts.filter((p) => p.activity_id === selectedActivity.id).length} participantes
-                  </span>
-                  {modalParticipation && (
-                    <Badge className="bg-primary/20 text-primary hover:bg-primary/20">
-                      <Check className="mr-1 size-3.5" />
-                      {getParticipationBadgeText(modalParticipation.status)}
-                    </Badge>
-                  )}
-                </div>
-
-                {modalParticipation?.submission_url && (
-                  <div className="space-y-1.5 rounded-2xl border bg-background/50 p-4">
-                    <p className="text-xs font-medium text-muted-foreground">
-                      Archivo enviado actualmente
-                    </p>
-                    <a
-                      href={modalParticipation.submission_url}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="inline-block text-sm font-medium text-primary underline-offset-2 hover:underline"
-                    >
-                      Ver archivo original sin compresión
-                    </a>
+              <iframe
+                ref={iframeRef}
+                src={selectedActivity.external_url!}
+                title={selectedActivity.title}
+                className="h-full w-full flex-1 border-0 bg-background"
+                allow="clipboard-write; encrypted-media; fullscreen"
+                sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-modals"
+              />
+            </div>
+          ) : (
+            <div
+              role="dialog"
+              aria-modal="true"
+              aria-label={selectedActivity.title}
+              onClick={closeChallengeModal}
+              className="fixed inset-0 z-[999] flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm"
+            >
+              <div
+                onClick={(e) => e.stopPropagation()}
+                className="flex max-h-[82dvh] w-full max-w-xl flex-col overflow-hidden rounded-3xl border bg-card text-card-foreground shadow-2xl"
+              >
+                <div className="flex shrink-0 items-center justify-between gap-3 border-b px-5 py-3.5">
+                  <div className="flex min-w-0 items-center gap-2">
+                    <Badge variant="secondary">{TYPE_LABEL[selectedActivity.type]}</Badge>
+                    <span className="truncate text-sm font-medium text-muted-foreground">
+                      Detalle del reto
+                    </span>
                   </div>
-                )}
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon"
+                    aria-label="Cerrar ventana"
+                    onClick={closeChallengeModal}
+                  >
+                    <X className="size-5" />
+                  </Button>
+                </div>
 
-                {deliveryComposerOpen && (
-                  <div className="space-y-4 rounded-2xl border bg-background/70 p-4">
-                    <div className="space-y-1">
-                      <p className="text-sm font-semibold">Subir arte sin compresión</p>
-                      <p className="text-xs text-muted-foreground">
-                        Conserva PNG transparente y resolución completa. Máx. 25 MB.
-                      </p>
+                <div className="flex-1 space-y-4 overflow-y-auto px-5 py-5">
+                  {hasImage && (
+                    <div className="overflow-hidden rounded-2xl border bg-black/30">
+                      <img
+                        src={selectedActivity.image_url!}
+                        alt={selectedActivity.title}
+                        className="max-h-72 w-full object-contain"
+                      />
                     </div>
+                  )}
 
-                    <input
-                      ref={fileInputRef}
-                      type="file"
-                      accept="image/png,image/jpeg,image/webp,image/heic,.png,.jpg,.jpeg,.webp"
-                      className="hidden"
-                      onChange={(e) => {
-                        const f = e.target.files?.[0] ?? null;
-                        setSelectedFile(f);
-                      }}
-                    />
+                  <div className="flex items-start justify-between gap-4">
+                    <h2 className="text-xl font-bold sm:text-2xl">{selectedActivity.title}</h2>
+                    <Totems value={selectedActivity.reward} />
+                  </div>
 
-                    <div className="flex flex-wrap items-center gap-2">
-                      <Button
-                        type="button"
-                        variant="outline"
-                        onClick={() => fileInputRef.current?.click()}
-                        className="rounded-full"
+                  <p className="whitespace-pre-line text-sm leading-relaxed text-muted-foreground">
+                    {selectedActivity.description}
+                  </p>
+
+                  <div className="flex flex-wrap items-center gap-x-5 gap-y-2 rounded-2xl border bg-background/50 p-3.5 text-xs text-muted-foreground sm:text-sm">
+                    <span
+                      className={cn(
+                        "inline-flex items-center gap-1.5",
+                        modalExpired && "text-destructive",
+                      )}
+                    >
+                      <CalendarClock className="size-4" />
+                      {modalExpired ? "Cerró" : "Límite"}: {formatDate(selectedActivity.deadline)}
+                    </span>
+                    <span className="inline-flex items-center gap-1.5">
+                      <Users className="size-4" />
+                      {allParts.filter((p) => p.activity_id === selectedActivity.id).length} participantes
+                    </span>
+                    {modalParticipation && (
+                      <Badge className="bg-primary/20 text-primary hover:bg-primary/20">
+                        <Check className="mr-1 size-3.5" />
+                        {getParticipationBadgeText(modalParticipation.status)}
+                      </Badge>
+                    )}
+                  </div>
+
+                  {modalParticipation?.submission_url && (
+                    <div className="space-y-1.5 rounded-2xl border bg-background/50 p-4">
+                      <p className="text-xs font-medium text-muted-foreground">
+                        Archivo enviado actualmente
+                      </p>
+                      <a
+                        href={modalParticipation.submission_url}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="inline-block text-sm font-medium text-primary underline-offset-2 hover:underline"
                       >
-                        <Upload className="mr-2 size-4" />
-                        {selectedFile ? "Cambiar archivo" : "Elegir imagen"}
-                      </Button>
+                        Ver archivo original sin compresión
+                      </a>
+                    </div>
+                  )}
+
+                  {deliveryComposerOpen && (
+                    <div className="space-y-4 rounded-2xl border bg-background/70 p-4">
+                      <div className="space-y-1">
+                        <p className="text-sm font-semibold">Subir arte sin compresión</p>
+                        <p className="text-xs text-muted-foreground">
+                          Conserva PNG transparente y resolución completa. Máx. 25 MB.
+                        </p>
+                      </div>
+
+                      <input
+                        ref={fileInputRef}
+                        type="file"
+                        accept="image/png,image/jpeg,image/webp,image/heic,.png,.jpg,.jpeg,.webp"
+                        className="hidden"
+                        onChange={(e) => {
+                          const f = e.target.files?.[0] ?? null;
+                          setSelectedFile(f);
+                        }}
+                      />
+
+                      <div className="flex flex-wrap items-center gap-2">
+                        <Button
+                          type="button"
+                          variant="outline"
+                          onClick={() => fileInputRef.current?.click()}
+                          className="rounded-full"
+                        >
+                          <Upload className="mr-2 size-4" />
+                          {selectedFile ? "Cambiar archivo" : "Elegir imagen"}
+                        </Button>
+
+                        {selectedFile && (
+                          <span className="truncate text-xs text-muted-foreground">
+                            {selectedFile.name} ({(selectedFile.size / (1024 * 1024)).toFixed(2)} MB)
+                          </span>
+                        )}
+                      </div>
+
+                      {previewUrl && (
+                        <div className="overflow-hidden rounded-2xl border bg-secondary/30 p-2">
+                          <img
+                            src={previewUrl}
+                            alt="Vista previa de tu entrega"
+                            className="mx-auto max-h-56 object-contain"
+                          />
+                        </div>
+                      )}
 
                       {selectedFile && (
-                        <span className="truncate text-xs text-muted-foreground">
-                          {selectedFile.name} ({(selectedFile.size / (1024 * 1024)).toFixed(2)} MB)
-                        </span>
+                        <Button
+                          type="button"
+                          disabled={submitArtwork.isPending}
+                          onClick={() =>
+                            submitArtwork.mutate({ activity: selectedActivity, file: selectedFile })
+                          }
+                          className="w-full rounded-full bg-dream"
+                        >
+                          <Send className="mr-2 size-4" />
+                          {submitArtwork.isPending ? "Enviando sin compresión…" : "Enviar entrega"}
+                        </Button>
                       )}
                     </div>
+                  )}
 
-                    {previewUrl && (
-                      <div className="overflow-hidden rounded-2xl border bg-secondary/30 p-2">
-                        <img
-                          src={previewUrl}
-                          alt="Vista previa de tu entrega"
-                          className="mx-auto max-h-56 object-contain"
-                        />
-                      </div>
-                    )}
-
-                    {selectedFile && (
-                      <Button
+                  <div className="pt-1">
+                    {!modalExpired && modalParticipation?.status !== "completed" ? (
+                      <button
                         type="button"
-                        disabled={submitArtwork.isPending}
-                        onClick={() =>
-                          submitArtwork.mutate({ activity: selectedActivity, file: selectedFile })
-                        }
-                        className="w-full rounded-full bg-dream"
+                        onClick={() => {
+                          if (deliveryComposerOpen) {
+                            closeLayer("delivery");
+                          } else {
+                            openLayer("delivery");
+                            if (!selectedFile) {
+                              setTimeout(() => fileInputRef.current?.click(), 50);
+                            }
+                          }
+                        }}
+                        className="inline-flex w-full items-center justify-center gap-2 rounded-full bg-dream px-5 py-3 text-sm font-semibold text-primary-foreground shadow-glow transition-transform active:scale-[0.99]"
                       >
-                        <Send className="mr-2 size-4" />
-                        {submitArtwork.isPending ? "Enviando sin compresión…" : "Enviar entrega"}
-                      </Button>
+                        <Upload className="size-4" />
+                        {deliveryComposerOpen ? "Ocultar entrega" : "Entregar"}
+                      </button>
+                    ) : (
+                      <p className="text-center text-xs text-muted-foreground">
+                        {modalParticipation?.status === "completed"
+                          ? "Este reto ya fue marcado como Completado."
+                          : "Este reto ya cerró su fecha límite."}
+                      </p>
                     )}
                   </div>
-                )}
-
-                <div className="pt-1">
-                  {!modalExpired && modalParticipation?.status !== "completed" ? (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        if (deliveryComposerOpen) {
-                          closeLayer("delivery");
-                        } else {
-                          openLayer("delivery");
-                          if (!selectedFile) {
-                            setTimeout(() => fileInputRef.current?.click(), 50);
-                          }
-                        }
-                      }}
-                      className="inline-flex w-full items-center justify-center gap-2 rounded-full bg-dream px-5 py-3 text-sm font-semibold text-primary-foreground shadow-glow transition-transform active:scale-[0.99]"
-                    >
-                      <Upload className="size-4" />
-                      {deliveryComposerOpen ? "Ocultar entrega" : "Entregar"}
-                    </button>
-                  ) : (
-                    <p className="text-center text-xs text-muted-foreground">
-                      {modalParticipation?.status === "completed"
-                        ? "Este reto ya fue marcado como Completado."
-                        : "Este reto ya cerró su fecha límite."}
-                    </p>
-                  )}
                 </div>
               </div>
             </div>
-          </div>,
+          ),
           document.body,
         )
       : null;
 
   return (
     <div>
-      {/* Encabezado corto + Menú de 3 puntos con Ayuda */}
       <div className="relative flex items-center justify-between gap-2">
         <div className="flex items-center gap-2">
           {section !== "board" && (
@@ -692,7 +817,6 @@ function Board() {
         </div>
       )}
 
-      {/* Barra deslizante: Filtrar + Cápsula dinámica + Confirmado + Completado + Caducados */}
       <div className="relative mt-4">
         <div className="flex items-center gap-2 overflow-x-auto pb-1 no-scrollbar">
           <button
@@ -766,7 +890,6 @@ function Board() {
           </button>
         </div>
 
-        {/* Menú desplegable de Filtrar */}
         {filterMenuOpen && (
           <div className="mt-2 w-64 rounded-2xl border bg-card p-2 shadow-lg">
             <p className="px-2.5 py-1 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
@@ -857,6 +980,16 @@ function Board() {
                 </div>
                 <Totems value={a.reward} />
               </div>
+              {a.image_url && (
+                <div className="mt-3 overflow-hidden rounded-xl border bg-black/25">
+                  <img
+                    src={a.image_url}
+                    alt={a.title}
+                    loading="lazy"
+                    className="h-40 w-full object-cover"
+                  />
+                </div>
+              )}
               <h2 className="mt-3 text-xl font-semibold">{a.title}</h2>
               <p className="mt-1 flex-1 text-sm text-muted-foreground">{a.description}</p>
               <div className="mt-4 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground">
