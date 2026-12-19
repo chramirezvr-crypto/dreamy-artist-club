@@ -88,7 +88,6 @@ function Layout() {
     };
   }, []);
 
-  // Consulta ligera de solicitudes pendientes para administradores
   const { data: pendingCount = 0 } = useQuery({
     queryKey: ["pending-count"],
     queryFn: async () => {
@@ -103,7 +102,6 @@ function Layout() {
     refetchInterval: 30000,
   });
 
-  // Consulta de la fecha del aviso más reciente para detectar novedades
   const { data: latestAnnouncement } = useQuery({
     queryKey: ["latest-announcement-date"],
     queryFn: async () => {
@@ -119,7 +117,6 @@ function Layout() {
     refetchInterval: 30000,
   });
 
-  // Detecta si hay avisos sin leer comparando con localStorage
   useEffect(() => {
     if (!latestAnnouncement) return;
     const lastSeen = Number(localStorage.getItem("dreamy_last_seen_aviso") || "0");
@@ -128,7 +125,6 @@ function Layout() {
     }
   }, [latestAnnouncement]);
 
-  // Suaviza la entrada al cambiar de ruta
   useEffect(() => {
     setRouteAnim((prev) => (prev === "exit-left" ? "enter-right" : prev === "exit-right" ? "enter-left" : "idle"));
     const timer = setTimeout(() => setRouteAnim("idle"), 190);
@@ -155,7 +151,6 @@ function Layout() {
     navigate({ to: "/auth", replace: true });
   }
 
-  // Dentro de una conversación específica (/mensajes/:conversationId) se oculta el layout global y se desactiva el swipe lateral
   const isInsideChatRoom = /^\/mensajes\/[^/]+/.test(pathname);
 
   function getAdjacentRoute(direction: -1 | 1) {
@@ -243,7 +238,6 @@ function Layout() {
     }
   }
 
-  // 1. Bloqueo por baneo
   if (me?.profile.is_banned) {
     return (
       <div className="flex min-h-screen items-center justify-center px-5">
@@ -256,7 +250,6 @@ function Layout() {
     );
   }
 
-  // 2. Bloqueo por solicitud rechazada
   if ((me?.profile as any)?.membership_status === "rejected") {
     return (
       <div className="flex min-h-screen items-center justify-center px-5">
@@ -271,7 +264,6 @@ function Layout() {
     );
   }
 
-  // 3. Bloqueo por solicitud en revisión
   if ((me?.profile as any)?.membership_status === "pending" && !me?.isAdmin) {
     return (
       <div className="flex min-h-screen items-center justify-center px-5">
@@ -286,23 +278,8 @@ function Layout() {
     );
   }
 
-  // 4. Bloqueo por falta de Instagram
   if (me && !me.profile.instagram_handle) {
     return <InstagramRequired userId={me.profile.id} onSignOut={signOut} />;
-  }
-
-  // Vista dedicada sin barra superior ni barra inferior cuando se abre un chat individual/grupal/avisos
-  if (isInsideChatRoom) {
-    return (
-      <div className="min-h-dvh bg-background text-foreground">
-        <Outlet />
-        <AvisosModal
-          open={avisosOpen}
-          onOpenChange={setAvisosOpen}
-          isAdmin={me?.isAdmin}
-        />
-      </div>
-    );
   }
 
   const showNotificationDot = hasUnreadAvisos || (Boolean(me?.isAdmin) && pendingCount > 0);
@@ -341,7 +318,6 @@ function Layout() {
             ))}
           </nav>
           <div className="flex items-center gap-2">
-            {/* Botón de Megáfono con punto rojo si hay mensajes o solicitudes nuevas */}
             <Button
               variant="ghost"
               size="icon"
