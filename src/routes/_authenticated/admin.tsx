@@ -42,6 +42,72 @@ import {
 } from "@/lib/dreamy";
 import { cn } from "@/lib/utils";
 
+type ActivityEditable = Activity & {
+  external_url?: string | null;
+  image_url?: string | null;
+};
+
+const MIN_HD_SIDE = 1080;
+
+async function resizeImageToMinHD(file: File): Promise<{ blob: Blob; ext: string; mime: string }> {
+  if (!file.type.startsWith("image/")) {
+    throw new Error("Selecciona una imagen válida.");
+  }
+
+  const bitmap = await createImageBitmap(file);
+  const { width, height } = bitmap;
+  const maxSide = Math.max(width, height);
+
+  let targetWidth = width;
+  let targetHeight = height;
+
+  if (maxSide < MIN_HD_SIDE) {
+    const scale = MIN_HD_SIDE / maxSide;
+    targetWidth = Math.round(width * scale);
+    targetHeight = Math.round(height * scale);
+  } else if (maxSide > 1920) {
+    const scale = 1920 / maxSide;
+    targetWidth = Math.max(MIN_HD_SIDE, Math.round(width * scale));
+    targetHeight = Math.max(MIN_HD_SIDE, Math.round(height * scale));
+  }
+
+  const canvas = document.createElement("canvas");
+  canvas.width = targetWidth;
+  canvas.height = targetHeight;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) {
+    bitmap.close();
+    throw new Error("No se pudo redimensionar la imagen.");
+  }
+
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = "high";
+  ctx.drawImage(bitmap, 0, 0, targetWidth, targetHeight);
+  bitmap.close();
+
+  const usePng = file.type === "image/png";
+  const mime = usePng ? "image/png" : "image/jpeg";
+  const ext = usePng ? "png" : "jpg";
+
+  const blob = await new Promise<Blob | null>((resolve) => {
+    canvas.toBlob(resolve, mime, usePng ? undefined : 0.88);
+  });
+  if (!blob) throw new Error("No se pudo exportar la imagen.");
+
+  return { blob, ext, mime };
+}
+
+function normalizeExternalUrl(raw: string): string | null {
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  const withProto = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
+  const parsed = new URL(withProto);
+  if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
+    throw new Error("El enlace debe usar http:// o https://");
+  }
+  return parsed.toString();
+}
+
 export const Route = createFileRoute("/_authenticated/admin")({
   head: () => ({
     meta: [
@@ -336,13 +402,14 @@ type RetosSubTab = "active" | "expired" | "participations";
 function ActivitiesAdmin() {
   const qc = useQueryClient();
   const [subTab, setSubTab] = useState<RetosSubTab>("active");
-  const [editing, setEditing] = useState<Activity | "new" | null>(null);
-  const [pendingDelete, setPendingDelete] = useState<Activity | null>(null);
+  const [editing, setEditing] = useState<ActivityEditable | "new" | null>(null);
+  const [pendingDelete, setPendingDelete] = useState<ActivityEditable | null>(null);
 
   const { data: activities = [] } = useQuery({
     queryKey: ["admin-activities"],
     queryFn: async () =>
-      ((await supabase.from("activities").select("*").order("deadline")).data ?? []) as Activity[],
+      ((await supabase.from("activities").select("*").order("deadline")).data ??
+        []) as ActivityEditable[],
   });
 
   const del = useMutation({
@@ -433,6 +500,16 @@ function ActivitiesAdmin() {
                 <div className="min-w-0">
                   <div className="flex items-center gap-2">
                     <p className="truncate font-semibold">{a.title}</p>
+                    {a.external_url && (
+                      <Badge variant="secondary" className="shrink-0 text-[10px]">
+                        Enlace
+                      </Badge>
+                    )}
+                    {a.image_url && (
+                      <Badge variant="outline" className="shrink-0 text-[10px]">
+                        Imagen HD
+                      </Badge>
+                    )}
                     {subTab === "expired" && (
                       <Badge variant="outline" className="shrink-0 text-[10px] text-muted-foreground">
                         Caducado
@@ -508,7 +585,13 @@ function ActivitiesAdmin() {
   );
 }
 
-function ActivityForm({ activity, onDone }: { activity: Activity | null; onDone: () => void }) {
+function ActivityForm({
+  activity,
+  onDone,
+}: {
+  activity: ActivityEditable | null;
+  onDone: () => void;
+}) {
   const qc = useQueryClient();
   const [title, setTitle] = useState(activity?.title ?? "");
   const [description, setDescription] = useState(activity?.description ?? "");
@@ -519,16 +602,41 @@ function ActivityForm({ activity, onDone }: { activity: Activity | null; onDone:
       : toLocalInput(new Date(Date.now() + 86400000).toISOString()),
   );
   const [reward, setReward] = useState(String(activity?.reward ?? 10));
+  const [externalUrl, setExternalUrl] = useState(activity?.external_url ?? "");
+  const [imageFile, setImageFile] = useState<File | null>(null);
+  const [imageUrl, setImageUrl] = useState<string | null>(activity?.image_url ?? null);
+  const [uploadingImg, setUploadingImg] = useState(false);
 
   const save = useMutation({
     mutationFn: async () => {
       if (!title.trim()) throw new Error("El título es obligatorio");
+      const cleanExternalUrl = externalUrl.trim() ? normalizeExternalUrl(externalUrl) : null;
+
+      let finalImageUrl = imageUrl;
+      if (imageFile) {
+        setUploadingImg(true);
+        try {
+          const hd = await resizeImageToMinHD(imageFile);
+          const path = `activities/${Date.now()}.${hd.ext}`;
+          const { error: upErr } = await supabase.storage
+            .from("branding")
+            .upload(path, hd.blob, { contentType: hd.mime, upsert: false });
+          if (upErr) throw upErr;
+          const { data: pub } = supabase.storage.from("branding").getPublicUrl(path);
+          finalImageUrl = pub.publicUrl;
+        } finally {
+          setUploadingImg(false);
+        }
+      }
+
       const row = {
         title: title.trim(),
         description: description.trim(),
         type,
         deadline: new Date(deadline).toISOString(),
         reward: Number(reward) || 0,
+        external_url: cleanExternalUrl,
+        image_url: finalImageUrl,
       };
       const { error } = activity
         ? await supabase.from("activities").update(row).eq("id", activity.id)
@@ -589,8 +697,46 @@ function ActivityForm({ activity, onDone }: { activity: Activity | null; onDone:
           onChange={(e) => setDeadline(e.target.value)}
         />
       </div>
-      <Button type="submit" disabled={save.isPending} className="w-full rounded-full bg-dream">
-        Guardar
+      <div className="space-y-2">
+        <Label htmlFor="ext-url">Importar enlace (opcional)</Label>
+        <Input
+          id="ext-url"
+          type="url"
+          value={externalUrl}
+          onChange={(e) => setExternalUrl(e.target.value)}
+          placeholder="https://tu-calendario.netlify.app"
+        />
+        <p className="text-[11px] text-muted-foreground">
+          Si incluyes un enlace, los usuarios lo verán en pantalla completa dentro de la app.
+        </p>
+      </div>
+      <div className="space-y-2">
+        <Label htmlFor="act-img">Insertar imagen (opcional, mínimo HD)</Label>
+        <Input
+          id="act-img"
+          type="file"
+          accept="image/*"
+          onChange={(e) => setImageFile(e.target.files?.[0] ?? null)}
+        />
+        {imageUrl && !imageFile && (
+          <div className="flex items-center justify-between rounded-xl border px-3 py-2 text-xs">
+            <span className="truncate text-muted-foreground">Imagen actual guardada</span>
+            <button
+              type="button"
+              onClick={() => setImageUrl(null)}
+              className="text-destructive hover:underline"
+            >
+              Quitar
+            </button>
+          </div>
+        )}
+      </div>
+      <Button
+        type="submit"
+        disabled={save.isPending || uploadingImg}
+        className="w-full rounded-full bg-dream"
+      >
+        {uploadingImg ? "Optimizando a HD…" : save.isPending ? "Guardando…" : "Guardar"}
       </Button>
     </form>
   );
