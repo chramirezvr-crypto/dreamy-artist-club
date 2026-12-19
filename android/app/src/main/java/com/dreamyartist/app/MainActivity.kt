@@ -1,111 +1,112 @@
-package com.dreamyartist.app.ui.screens
+package com.dreamyartist.app
 
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.viewModels
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.Button
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.input.PasswordVisualTransformation
-import androidx.compose.ui.unit.dp
 import com.dreamyartist.app.core.DreamySupabase
+import com.dreamyartist.app.ui.screens.LoginScreen
+import com.dreamyartist.app.ui.screens.ProfileScreen
+import com.dreamyartist.app.ui.theme.DreamyArtistTheme
+import io.github.jan.supabase.auth.SessionStatus
 import io.github.jan.supabase.auth.auth
-import io.github.jan.supabase.auth.providers.builtin.Email
-import kotlinx.coroutines.launch
+
+class MainActivity : ComponentActivity() {
+
+    private val viewModel: MainViewModel by viewModels()
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+
+        val fallbackUserId = intent.getStringExtra("user_id") ?: ""
+
+        setContent {
+            DreamyArtistTheme {
+                val state by viewModel.uiState.collectAsState()
+                val sessionStatus by DreamySupabase.client.auth.sessionStatus.collectAsState()
+
+                val sessionUserId = when (val status = sessionStatus) {
+                    is SessionStatus.Authenticated -> status.session.user?.id.orEmpty()
+                    else -> DreamySupabase.client.auth.currentSessionOrNull()?.user?.id.orEmpty()
+                }
+
+                val activeUserId = sessionUserId.ifBlank { fallbackUserId }
+
+                LaunchedEffect(activeUserId) {
+                    if (activeUserId.isNotBlank()) {
+                        viewModel.loadProfile(activeUserId)
+                    }
+                }
+
+                Scaffold(
+                    modifier = Modifier.fillMaxSize(),
+                ) { innerPadding ->
+                    when {
+                        sessionStatus is SessionStatus.Initializing -> {
+                            LoadingScreen(
+                                modifier = Modifier.padding(innerPadding),
+                            )
+                        }
+
+                        activeUserId.isBlank() -> {
+                            LoginScreen(
+                                modifier = Modifier.padding(innerPadding),
+                            )
+                        }
+
+                        state.isLoading -> {
+                            LoadingScreen(
+                                modifier = Modifier.padding(innerPadding),
+                            )
+                        }
+
+                        state.errorMessage != null -> {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(innerPadding),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(state.errorMessage ?: "No se pudo cargar tu perfil.")
+                            }
+                        }
+
+                        state.profile != null -> {
+                            ProfileScreen(
+                                profile = state.profile!!,
+                                friendsCount = state.friendsCount,
+                                likesReceived = state.likesReceived,
+                                posts = state.posts,
+                                modifier = Modifier.padding(innerPadding),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
 
 @Composable
-fun LoginScreen(
+private fun LoadingScreen(
     modifier: Modifier = Modifier,
 ) {
-    var username by remember { mutableStateOf("") }
-    var password by remember { mutableStateOf("") }
-    var isSigningIn by remember { mutableStateOf(false) }
-    var authError by remember { mutableStateOf<String?>(null) }
-    val scope = rememberCoroutineScope()
-
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .padding(24.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically),
-        horizontalAlignment = Alignment.CenterHorizontally,
+    Box(
+        modifier = modifier.fillMaxSize(),
+        contentAlignment = Alignment.Center,
     ) {
-        Text(
-            text = "Dreamy & Artist",
-            style = MaterialTheme.typography.headlineMedium,
-        )
-
-        Text(
-            text = "Inicia sesión con tu nombre de usuario",
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-
-        OutlinedTextField(
-            value = username,
-            onValueChange = { 
-                username = it
-                authError = null
-            },
-            label = { Text("Usuario") },
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth(),
-        )
-
-        OutlinedTextField(
-            value = password,
-            onValueChange = { 
-                password = it
-                authError = null
-            },
-            label = { Text("Contraseña") },
-            singleLine = true,
-            visualTransformation = PasswordVisualTransformation(),
-            modifier = Modifier.fillMaxWidth(),
-        )
-
-        if (authError != null) {
-            Text(
-                text = authError.orEmpty(),
-                color = MaterialTheme.colorScheme.error,
-                style = MaterialTheme.typography.bodySmall,
-            )
-        }
-
-        Button(
-            enabled = !isSigningIn && username.isNotBlank() && password.isNotBlank(),
-            modifier = Modifier.fillMaxWidth(),
-            onClick = {
-                scope.launch {
-                    isSigningIn = true
-                    authError = null
-                    runCatching {
-                        val cleanUser = username.trim().lowercase()
-                        val syntheticEmail = "$cleanUser@users.dreamyartist.app"
-
-                        DreamySupabase.client.auth.signInWith(Email) {
-                            this.email = syntheticEmail
-                            this.password = password
-                        }
-                    }.onFailure { err ->
-                        authError = err.message ?: "No se pudo iniciar sesión"
-                    }
-                    isSigningIn = false
-                }
-            },
-        ) {
-            Text(if (isSigningIn) "Entrando..." else "Iniciar sesión")
-        }
+        CircularProgressIndicator()
     }
 }
