@@ -1,3 +1,5 @@
+import { supabase } from "@/lib/db";
+
 export type ThemeMode = "light" | "dark";
 export type ThemeScheduleMode = "manual" | "system_hour" | "custom_hour";
 export type SurfaceColorMode = "unified" | "custom";
@@ -8,6 +10,7 @@ export interface ThemeVariant {
   primary?: string;
   text?: string;
   border?: string;
+  background_url?: string | null;
 }
 
 export interface CommunityTheme {
@@ -16,22 +19,20 @@ export interface CommunityTheme {
   supportsVariants: boolean;
   day?: ThemeVariant;
   night?: ThemeVariant;
-  // Compatibilidad con temas planos existentes
   bg?: string;
   card?: string;
   primary?: string;
+  background_url?: string | null;
 }
 
 export interface UserThemeSettings {
   mode: ThemeMode;
   scheduleMode: ThemeScheduleMode;
-  /** Hora de inicio del modo diurno (0-23) */
   dayStartHour: number;
-  /** Hora de inicio del modo nocturno (0-23) */
   nightStartHour: number;
   selectedThemeId: string | null;
   wallpaperUrl: string | null;
-  wallpaperBlurPx: number; // 0 a 28
+  wallpaperBlurPx: number;
   surfaceMode: SurfaceColorMode;
   customSurfaceHex: string;
 }
@@ -41,10 +42,13 @@ export interface AdminThemeDefaults {
   defaultDayThemeId: string | null;
   defaultNightThemeId: string | null;
   aboutText: string;
+  defaultDayPalette?: ThemeVariant & { background_url?: string | null };
+  defaultNightPalette?: ThemeVariant & { background_url?: string | null };
 }
 
 export const USER_THEME_STORAGE_KEY = "dreamy_user_theme_settings_v1";
 export const ADMIN_THEME_DEFAULTS_KEY = "dreamy_admin_theme_defaults_v1";
+export const DAY_NIGHT_BUBBLE_KEY = "dreamy_day_night_bubble_v1";
 export const THEME_CHANGE_EVENT = "dreamy:theme-changed";
 
 export const DEFAULT_USER_THEME_SETTINGS: UserThemeSettings = {
@@ -80,6 +84,10 @@ export const BUILTIN_BW_THEMES: CommunityTheme[] = [
     },
   },
 ];
+
+let cachedRemoteThemes: CommunityTheme[] = [];
+let cachedRemoteDefaults: Partial<AdminThemeDefaults> = {};
+let hydratePromise: Promise<void> | null = null;
 
 function hexToRgb(hex: string): { r: number; g: number; b: number } | null {
   const clean = hex.replace("#", "").trim();
@@ -123,6 +131,34 @@ export function writeUserThemeSettings(next: UserThemeSettings) {
   window.dispatchEvent(new CustomEvent(THEME_CHANGE_EVENT, { detail: next }));
 }
 
+function readLocalDefaultsAndBubble(): Partial<AdminThemeDefaults> {
+  if (typeof window === "undefined") return {};
+  let merged: Partial<AdminThemeDefaults> = {};
+  try {
+    const rawDefaults = localStorage.getItem(ADMIN_THEME_DEFAULTS_KEY);
+    if (rawDefaults) merged = { ...merged, ...JSON.parse(rawDefaults) };
+  } catch {
+    // ignorar
+  }
+  try {
+    const rawBubble = localStorage.getItem(DAY_NIGHT_BUBBLE_KEY);
+    if (rawBubble) {
+      const parsed = JSON.parse(rawBubble) as {
+        day?: ThemeVariant & { background_url?: string | null };
+        night?: ThemeVariant & { background_url?: string | null };
+      };
+      merged = {
+        ...merged,
+        defaultDayPalette: { ...(merged.defaultDayPalette ?? {}), ...(parsed.day ?? {}) },
+        defaultNightPalette: { ...(merged.defaultNightPalette ?? {}), ...(parsed.night ?? {}) },
+      };
+    }
+  } catch {
+    // ignorar
+  }
+  return merged;
+}
+
 export function resolveEffectiveMode(
   settings: UserThemeSettings,
   now = new Date(),
@@ -130,10 +166,8 @@ export function resolveEffectiveMode(
   if (settings.scheduleMode === "manual") return settings.mode;
 
   const hour = now.getHours();
-  const dayStart =
-    settings.scheduleMode === "system_hour" ? 7 : settings.dayStartHour;
-  const nightStart =
-    settings.scheduleMode === "system_hour" ? 19 : settings.nightStartHour;
+  const dayStart = settings.scheduleMode === "system_hour" ? 7 : settings.dayStartHour;
+  const nightStart = settings.scheduleMode === "system_hour" ? 19 : settings.nightStartHour;
 
   if (dayStart < nightStart) {
     return hour >= dayStart && hour < nightStart ? "light" : "dark";
@@ -141,14 +175,23 @@ export function resolveEffectiveMode(
   return hour >= nightStart && hour < dayStart ? "dark" : "light";
 }
 
-export function applyThemeEngine(params: {
-  settings: UserThemeSettings;
+export function applyThemeEngine(params?: {
+  settings?: UserThemeSettings;
   themes?: CommunityTheme[];
   defaults?: Partial<AdminThemeDefaults>;
   now?: Date;
 }) {
   if (typeof document === "undefined") return;
-  const { settings, themes = [], defaults, now = new Date() } = params;
+  const settings = params?.settings ?? readUserThemeSettings();
+  const themes = params?.themes ?? cachedRemoteThemes;
+  const localDefaults = readLocalDefaultsAndBubble();
+  const defaults: Partial<AdminThemeDefaults> = {
+    ...localDefaults,
+    ...cachedRemoteDefaults,
+    ...(params?.defaults ?? {}),
+  };
+  const now = params?.now ?? new Date();
+
   const effectiveMode = resolveEffectiveMode(settings, now);
   const allThemes = [...BUILTIN_BW_THEMES, ...themes];
 
@@ -158,11 +201,16 @@ export function applyThemeEngine(params: {
       (t) =>
         t.id ===
         (effectiveMode === "light"
-          ? defaults?.defaultDayThemeId
-          : defaults?.defaultNightThemeId),
+          ? defaults.defaultDayThemeId
+          : defaults.defaultNightThemeId),
     ) ??
-    allThemes.find((t) => t.id === defaults?.defaultChatThemeId) ??
+    allThemes.find((t) => t.id === defaults.defaultChatThemeId) ??
     BUILTIN_BW_THEMES[0];
+
+  const modeBubble =
+    effectiveMode === "light"
+      ? defaults.defaultDayPalette
+      : defaults.defaultNightPalette;
 
   const variant: ThemeVariant = chosen.supportsVariants
     ? effectiveMode === "light"
@@ -172,6 +220,7 @@ export function applyThemeEngine(params: {
         bg: chosen.bg ?? (effectiveMode === "light" ? "#ececef" : "#0b0b0c"),
         card: chosen.card ?? (effectiveMode === "light" ? "#f8f8fa" : "#141416"),
         primary: chosen.primary ?? (effectiveMode === "light" ? "#18181b" : "#f4f4f5"),
+        background_url: chosen.background_url ?? null,
       };
 
   const root = document.documentElement;
@@ -179,11 +228,16 @@ export function applyThemeEngine(params: {
   root.dataset.themeMode = effectiveMode;
 
   const baseBg =
-    variant.bg ?? (effectiveMode === "light" ? "#ececef" : "#0b0b0c");
+    modeBubble?.bg ??
+    variant.bg ??
+    (effectiveMode === "light" ? "#ececef" : "#0b0b0c");
+
   const surfaceCard =
     settings.surfaceMode === "custom"
       ? settings.customSurfaceHex
-      : (variant.card ?? (effectiveMode === "light" ? "#f8f8fa" : "#141416"));
+      : (modeBubble?.card ??
+        variant.card ??
+        (effectiveMode === "light" ? "#f8f8fa" : "#141416"));
 
   const isLightSurface = relativeLuminance(surfaceCard) > 0.55;
   const ink = isLightSurface ? "#18181b" : "#f4f4f5";
@@ -193,10 +247,7 @@ export function applyThemeEngine(params: {
 
   root.style.colorScheme = effectiveMode;
   root.style.setProperty("--background", baseBg);
-  root.style.setProperty(
-    "--foreground",
-    effectiveMode === "light" ? "#18181b" : "#f4f4f5",
-  );
+  root.style.setProperty("--foreground", effectiveMode === "light" ? "#18181b" : "#f4f4f5");
   root.style.setProperty("--card", surfaceCard);
   root.style.setProperty("--card-foreground", ink);
   root.style.setProperty("--popover", surfaceCard);
@@ -209,37 +260,128 @@ export function applyThemeEngine(params: {
   root.style.setProperty("--border", variant.border ?? borderHex);
   root.style.setProperty("--input", borderHex);
 
-  if (variant.primary) {
-    const isLightPrimary = relativeLuminance(variant.primary) > 0.6;
-    root.style.setProperty("--primary", variant.primary);
-    root.style.setProperty(
-      "--primary-foreground",
-      isLightPrimary ? "#111113" : "#ffffff",
-    );
-    root.style.setProperty("--ring", variant.primary);
+  // Tokens dedicados para contadores/cápsulas (ej. totems) con alto contraste en ambos modos
+  const totemBg = isLightSurface ? "#fef3c7" : "#2a2416";
+  const totemFg = isLightSurface ? "#78350f" : "#fde68a";
+  const totemBorder = isLightSurface ? "#f59e0b" : "#a16207";
+  root.style.setProperty("--totem-bg", totemBg);
+  root.style.setProperty("--totem-fg", totemFg);
+  root.style.setProperty("--totem-border", totemBorder);
+
+  const primaryHex = modeBubble?.primary ?? variant.primary;
+  if (primaryHex) {
+    const isLightPrimary = relativeLuminance(primaryHex) > 0.6;
+    root.style.setProperty("--primary", primaryHex);
+    root.style.setProperty("--primary-foreground", isLightPrimary ? "#111113" : "#ffffff");
+    root.style.setProperty("--ring", primaryHex);
   }
 
-  // Capa de fondo HD + difuminado (sin morados residuales)
+  const effectiveWallpaper =
+    settings.wallpaperUrl ||
+    modeBubble?.background_url ||
+    variant.background_url ||
+    chosen.background_url ||
+    null;
+
   const layerId = "dreamy-wallpaper-layer";
   let layer = document.getElementById(layerId) as HTMLDivElement | null;
-  if (settings.wallpaperUrl) {
+  if (effectiveWallpaper) {
     if (!layer) {
       layer = document.createElement("div");
       layer.id = layerId;
       layer.style.position = "fixed";
       layer.style.inset = "-24px";
-      layer.style.zIndex = "-1";
+      layer.style.zIndex = "0";
       layer.style.pointerEvents = "none";
       layer.style.backgroundSize = "cover";
       layer.style.backgroundPosition = "center";
       document.body.prepend(layer);
     }
-    layer.style.backgroundImage = `url("${settings.wallpaperUrl}")`;
+    layer.style.backgroundImage = `url("${effectiveWallpaper}")`;
     layer.style.filter = `blur(${Math.max(0, Math.min(28, settings.wallpaperBlurPx))}px)`;
     layer.style.opacity = effectiveMode === "dark" ? "0.42" : "0.35";
-  } else if (layer) {
-    layer.remove();
+    document.body.style.backgroundColor = "transparent";
+  } else {
+    if (layer) layer.remove();
+    document.body.style.backgroundColor = baseBg;
   }
+}
+
+export async function hydrateAndApplyThemeEngine(): Promise<void> {
+  if (hydratePromise) return hydratePromise;
+  applyThemeEngine();
+
+  hydratePromise = (async () => {
+    try {
+      const [{ data: themesRows }, { data: brandingRow }] = await Promise.all([
+        supabase.from("themes").select("*"),
+        supabase.from("branding_settings").select("*").eq("id", "global").maybeSingle(),
+      ]);
+
+      if (Array.isArray(themesRows)) {
+        cachedRemoteThemes = themesRows.map((t: Record<string, unknown>) => ({
+          id: String(t.id),
+          name: String(t.name ?? "Tema"),
+          supportsVariants: Boolean(t.supports_variants),
+          day: (t.day_variant as ThemeVariant | undefined) ?? undefined,
+          night: (t.night_variant as ThemeVariant | undefined) ?? undefined,
+          bg: (t.background_color as string | undefined) ?? undefined,
+          card: (t.surface_color as string | undefined) ?? (t.background_color as string | undefined),
+          primary: (t.primary_color as string | undefined) ?? undefined,
+          background_url: (t.background_url as string | null | undefined) ?? null,
+        }));
+      }
+
+      if (brandingRow) {
+        const row = brandingRow as Record<string, unknown>;
+        cachedRemoteDefaults = {
+          defaultChatThemeId: (row.default_chat_theme_id as string | null) ?? null,
+          defaultDayThemeId: (row.default_day_theme_id as string | null) ?? "builtin-bw",
+          defaultNightThemeId: (row.default_night_theme_id as string | null) ?? "builtin-bw",
+          aboutText: (row.about_text as string | undefined) ?? "",
+          defaultDayPalette: (row.default_day_variant as ThemeVariant | undefined) ?? undefined,
+          defaultNightPalette: (row.default_night_variant as ThemeVariant | undefined) ?? undefined,
+        };
+      }
+
+      applyThemeEngine();
+    } catch {
+      // Mantiene caché local si falla la red
+    } finally {
+      hydratePromise = null;
+    }
+  })();
+
+  return hydratePromise;
+}
+
+export function installGlobalThemeListener() {
+  if (typeof window === "undefined") return () => {};
+  hydrateAndApplyThemeEngine();
+
+  const onThemeChanged = () => applyThemeEngine();
+  const onStorage = (e: StorageEvent) => {
+    if (
+      e.key === USER_THEME_STORAGE_KEY ||
+      e.key === ADMIN_THEME_DEFAULTS_KEY ||
+      e.key === DAY_NIGHT_BUBBLE_KEY
+    ) {
+      applyThemeEngine();
+    }
+  };
+  const interval = window.setInterval(() => {
+    const current = readUserThemeSettings();
+    if (current.scheduleMode !== "manual") applyThemeEngine();
+  }, 60_000);
+
+  window.addEventListener(THEME_CHANGE_EVENT, onThemeChanged);
+  window.addEventListener("storage", onStorage);
+
+  return () => {
+    window.clearInterval(interval);
+    window.removeEventListener(THEME_CHANGE_EVENT, onThemeChanged);
+    window.removeEventListener("storage", onStorage);
+  };
 }
 
 export async function rescaleImageToHD(
