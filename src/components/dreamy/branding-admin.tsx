@@ -1,6 +1,6 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
-import { ImagePlus, Plus, Trash2, X } from "lucide-react";
+import { ImagePlus, Palette, Plus, Trash2, X } from "lucide-react";
 import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
 import { Button } from "@/components/ui/button";
@@ -9,6 +9,7 @@ import { Label } from "@/components/ui/label";
 import { TotemIcon } from "@/components/dreamy/brand";
 import { IbisColorPickerModal } from "@/components/dreamy/IbisColorPickerModal";
 import { uploadImage, useSettings, useTags, useThemes } from "@/lib/branding";
+import { cn } from "@/lib/utils";
 
 const card = "rounded-2xl border bg-card/70 p-5 backdrop-blur space-y-4";
 const msg = (e: unknown) => (e instanceof Error ? e.message : "Algo salió mal");
@@ -257,13 +258,15 @@ function ThemesCard() {
     background_color: "#1a1530",
     surface_color: "#221d3a",
   });
+  const [solidBg, setSolidBg] = useState(false);
   const [bg, setBg] = useState<File | null>(null);
   const [pickerKey, setPickerKey] = useState<ThemeColorKey | null>(null);
 
   const add = useMutation({
     mutationFn: async () => {
       if (!f.name.trim()) throw new Error("Ponle nombre al tema");
-      const background_url = bg ? await uploadImage("branding", "backgrounds", bg) : null;
+      const background_url =
+        !solidBg && bg ? await uploadImage("branding", "backgrounds", bg) : null;
       const { error } = await supabase.from("themes").insert({
         ...f,
         name: f.name.trim(),
@@ -275,6 +278,7 @@ function ThemesCard() {
       toast.success("Tema creado");
       setF((prev) => ({ ...prev, name: "" }));
       setBg(null);
+      setSolidBg(false);
       qc.invalidateQueries({ queryKey: ["themes"] });
     },
     onError: (e) => toast.error(msg(e)),
@@ -338,10 +342,50 @@ function ThemesCard() {
         </div>
 
         <div className="flex flex-wrap items-center gap-3">
-          <FilePick
-            label={bg ? `Fondo: ${bg.name}` : "Imagen de fondo (opcional)"}
-            onFile={setBg}
-          />
+          {!solidBg && (
+            <FilePick
+              label={bg ? `Fondo: ${bg.name}` : "Imagen de fondo"}
+              onFile={(file) => {
+                setBg(file);
+                setSolidBg(false);
+              }}
+            />
+          )}
+
+          <button
+            type="button"
+            onClick={() => {
+              setSolidBg((prev) => {
+                const next = !prev;
+                if (next) setBg(null);
+                return next;
+              });
+            }}
+            className={cn(
+              "inline-flex items-center gap-2 rounded-full border px-4 py-2 text-sm transition-colors",
+              solidBg
+                ? "border-primary bg-primary text-primary-foreground"
+                : "bg-secondary/60 hover:bg-secondary",
+            )}
+          >
+            <Palette className="size-4" />
+            Fondo solido
+          </button>
+
+          {solidBg && (
+            <button
+              type="button"
+              onClick={() => setPickerKey("background_color")}
+              className="inline-flex items-center gap-2 rounded-full border bg-background/70 px-3 py-1.5 text-xs font-mono uppercase"
+            >
+              <span
+                className="size-4 rounded-full border border-white/30"
+                style={{ backgroundColor: f.background_color }}
+              />
+              {f.background_color}
+            </button>
+          )}
+
           <Button type="submit" disabled={add.isPending} className="bg-dream">
             <Plus className="size-4" /> {add.isPending ? "Guardando…" : "Crear tema"}
           </Button>
@@ -373,8 +417,10 @@ function ThemesCard() {
                       style={{ background: c }}
                     />
                   ))}
-                  {t.background_url && (
+                  {t.background_url ? (
                     <span className="text-xs text-muted-foreground">+ imagen</span>
+                  ) : (
+                    <span className="text-xs text-muted-foreground">· sólido</span>
                   )}
                 </div>
               </div>
