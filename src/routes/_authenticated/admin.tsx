@@ -1,6 +1,7 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { createFileRoute } from "@tanstack/react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
 import {
   CheckCircle2,
   ChevronDown,
@@ -423,7 +424,10 @@ function ActivitiesAdmin() {
             </p>
           ) : (
             listToShow.map((a) => (
-              <div key={a.id} className={`${card} grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3`}>
+              <div
+                key={a.id}
+                className={`${card} grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3`}
+              >
                 <div className="min-w-0">
                   <div className="flex items-center gap-2">
                     <p className="truncate font-semibold">{a.title}</p>
@@ -438,7 +442,12 @@ function ActivitiesAdmin() {
                   </p>
                 </div>
                 <div className="flex gap-1">
-                  <Button size="icon" variant="ghost" aria-label="Editar" onClick={() => setEditing(a)}>
+                  <Button
+                    size="icon"
+                    variant="ghost"
+                    aria-label="Editar"
+                    onClick={() => setEditing(a)}
+                  >
                     <Pencil className="size-4" />
                   </Button>
                   <Button
@@ -462,7 +471,10 @@ function ActivitiesAdmin() {
             <DialogTitle>{editing === "new" ? "Nuevo reto" : "Editar reto"}</DialogTitle>
           </DialogHeader>
           {editing !== null && (
-            <ActivityForm activity={editing === "new" ? null : editing} onDone={() => setEditing(null)} />
+            <ActivityForm
+              activity={editing === "new" ? null : editing}
+              onDone={() => setEditing(null)}
+            />
           )}
         </DialogContent>
       </Dialog>
@@ -544,7 +556,12 @@ function ActivityForm({ activity, onDone }: { activity: Activity | null; onDone:
       </div>
       <div className="space-y-2">
         <Label htmlFor="dl">Fecha límite</Label>
-        <Input id="dl" type="datetime-local" value={deadline} onChange={(e) => setDeadline(e.target.value)} />
+        <Input
+          id="dl"
+          type="datetime-local"
+          value={deadline}
+          onChange={(e) => setDeadline(e.target.value)}
+        />
       </div>
       <Button type="submit" disabled={save.isPending} className="w-full rounded-full bg-dream">
         Guardar
@@ -615,6 +632,54 @@ function ParticipationsAdmin() {
   const [selectedStatusKey, setSelectedStatusKey] = useState<string | null>(null);
   const [fullscreenUrl, setFullscreenUrl] = useState<string | null>(null);
 
+  const historyStackRef = useRef<Array<"review" | "fullscreen">>([])
+  const ignoringPopRef = useRef(false);
+
+  const closeLayerLocal = useCallback((layer: "review" | "fullscreen") => {
+    if (layer === "fullscreen") setFullscreenUrl(null);
+    if (layer === "review") setSelectedParticipationId(null);
+  }, []);
+
+  const openLayer = useCallback((layer: "review" | "fullscreen") => {
+    const stack = historyStackRef.current;
+    if (stack[stack.length - 1] !== layer) {
+      stack.push(layer);
+      if (typeof window !== "undefined") {
+        window.history.pushState({ dreamyAdminLayer: layer }, "");
+      }
+    }
+  }, []);
+
+  const closeLayer = useCallback(
+    (layer: "review" | "fullscreen") => {
+      closeLayerLocal(layer);
+      const stack = historyStackRef.current;
+      const idx = stack.lastIndexOf(layer);
+      if (idx !== -1) {
+        stack.splice(idx, 1);
+        if (typeof window !== "undefined" && window.history.state?.dreamyAdminLayer) {
+          ignoringPopRef.current = true;
+          window.history.back();
+        }
+      }
+    },
+    [closeLayerLocal],
+  );
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const onPopState = () => {
+      if (ignoringPopRef.current) {
+        ignoringPopRef.current = false;
+        return;
+      }
+      const top = historyStackRef.current.pop();
+      if (top) closeLayerLocal(top);
+    };
+    window.addEventListener("popstate", onPopState);
+    return () => window.removeEventListener("popstate", onPopState);
+  }, [closeLayerLocal]);
+
   const { data: activities = [] } = useQuery({
     queryKey: ["admin-activities-for-parts"],
     queryFn: async () =>
@@ -656,6 +721,7 @@ function ParticipationsAdmin() {
   function openParticipationModal(p: AdminParticipationItem) {
     setSelectedParticipationId(p.id);
     setSelectedStatusKey(p.status);
+    openLayer("review");
   }
 
   function toggleActivityExpand(activityId: string, preferredSub?: MemberSubFilter) {
@@ -701,132 +767,169 @@ function ParticipationsAdmin() {
   if (isLoading) return <p className="text-muted-foreground">Cargando participaciones…</p>;
   if (!groupedActivities.length) return <p className="text-muted-foreground">Aún no hay retos registrados.</p>;
 
+  const reviewPortal =
+    selectedItem && typeof document !== "undefined"
+      ? createPortal(
+          <div
+            role="dialog"
+            aria-modal="true"
+            onClick={() => closeLayer("review")}
+            className="fixed inset-0 z-[999] flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm"
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="flex max-h-[82dvh] w-full max-w-md flex-col overflow-hidden rounded-3xl border bg-card text-card-foreground shadow-2xl"
+            >
+              <div className="flex shrink-0 items-start justify-between gap-3 border-b bg-card/95 px-4 py-3.5">
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <p className="truncate text-base font-bold">
+                      @{selectedItem.profiles?.username ?? "miembro"}
+                    </p>
+                    {hasUploadedFile(selectedItem) && (
+                      <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-medium text-emerald-400">
+                        <FileCheck2 className="size-3" />
+                        Archivo
+                      </span>
+                    )}
+                  </div>
+                  <p className="mt-0.5 truncate text-xs text-muted-foreground">
+                    {selectedItem.activities?.title ?? "Reto"} · <TotemIcon />{" "}
+                    {selectedItem.activities?.reward ?? 0}
+                  </p>
+                </div>
+
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon"
+                  aria-label="Cerrar ventana"
+                  onClick={() => closeLayer("review")}
+                  className="shrink-0 rounded-full"
+                >
+                  <X className="size-5" />
+                </Button>
+              </div>
+
+              <div className="flex-1 overflow-y-auto bg-background/60 p-3">
+                {selectedItem.submission_url ? (
+                  <div className="relative overflow-hidden rounded-2xl border bg-black/40">
+                    <div className="absolute right-2.5 top-2.5 z-10 flex items-center gap-2">
+                      <button
+                        type="button"
+                        aria-label="Agrandar imagen"
+                        onClick={() => {
+                          setFullscreenUrl(selectedItem.submission_url!);
+                          openLayer("fullscreen");
+                        }}
+                        className="grid size-10 place-items-center rounded-full border border-white/15 bg-black/65 text-white shadow-md backdrop-blur transition-colors hover:bg-black/85"
+                      >
+                        <Maximize2 className="size-4" />
+                      </button>
+
+                      <button
+                        type="button"
+                        aria-label="Descargar imagen"
+                        onClick={() =>
+                          handleDownload(
+                            selectedItem.submission_url!,
+                            selectedItem.profiles?.username ?? "entrega",
+                          )
+                        }
+                        className="grid size-10 place-items-center rounded-full bg-dream text-white shadow-md transition-opacity hover:opacity-90"
+                      >
+                        <Download className="size-4" />
+                      </button>
+                    </div>
+
+                    <img
+                      src={selectedItem.submission_url}
+                      alt={`Entrega de @${selectedItem.profiles?.username ?? "miembro"}`}
+                      className="mx-auto max-h-[45dvh] w-full object-contain"
+                    />
+                  </div>
+                ) : (
+                  <div className="flex h-44 items-center justify-center rounded-2xl border border-dashed text-xs text-muted-foreground">
+                    Este miembro aún no ha subido archivo.
+                  </div>
+                )}
+              </div>
+
+              <div className="shrink-0 space-y-3 border-t bg-secondary/35 px-4 py-4">
+                <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
+                  <span>
+                    {selectedItem.created_at
+                      ? `Fecha y hora: ${formatDate(selectedItem.created_at)}`
+                      : "Sin fecha registrada"}
+                  </span>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  {REVIEW_STATUS_OPTIONS.map((opt) => {
+                    const isActive = (selectedStatusKey ?? selectedItem.status) === opt.key;
+                    return (
+                      <button
+                        key={opt.key}
+                        type="button"
+                        disabled={setStatus.isPending}
+                        onClick={() => {
+                          setSelectedStatusKey(opt.key);
+                          setStatus.mutate({ id: selectedItem.id, status: opt.rpcStatus });
+                        }}
+                        className={cn(
+                          "rounded-full border px-3.5 py-1.5 text-xs font-medium transition-colors",
+                          isActive
+                            ? "border-primary bg-primary text-primary-foreground"
+                            : "bg-card/80 text-foreground hover:bg-secondary",
+                        )}
+                      >
+                        {opt.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+          </div>,
+          document.body,
+        )
+      : null;
+
+  const fullscreenPortal =
+    fullscreenUrl && typeof document !== "undefined"
+      ? createPortal(
+          <div
+            role="dialog"
+            aria-modal="true"
+            onClick={() => closeLayer("fullscreen")}
+            className="fixed inset-0 z-[1050] flex items-center justify-center bg-black/95 p-3"
+          >
+            <button
+              type="button"
+              aria-label="Salir de pantalla completa"
+              onClick={() => closeLayer("fullscreen")}
+              className="absolute right-4 top-4 z-10 grid size-11 place-items-center rounded-full border border-white/20 bg-black/70 text-white hover:bg-black"
+            >
+              <X className="size-5" />
+            </button>
+            <img
+              src={fullscreenUrl}
+              alt="Entrega en pantalla completa"
+              onClick={(e) => e.stopPropagation()}
+              className="max-h-[90dvh] max-w-full object-contain"
+            />
+          </div>,
+          document.body,
+        )
+      : null;
+
   return (
     <div className="space-y-4">
       <p className="text-xs text-muted-foreground">
         Marcar como “Completo” suma la recompensa del reto automáticamente (una sola vez).
       </p>
 
-      {selectedItem && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          onClick={() => setSelectedParticipationId(null)}
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm"
-        >
-          <div
-            onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-md overflow-hidden rounded-3xl border bg-card shadow-2xl"
-          >
-            <div className="flex items-start justify-between gap-3 border-b bg-card/90 px-4 py-3.5">
-              <div className="min-w-0">
-                <div className="flex flex-wrap items-center gap-2">
-                  <p className="truncate text-base font-bold">
-                    @{selectedItem.profiles?.username ?? "miembro"}
-                  </p>
-                  {hasUploadedFile(selectedItem) && (
-                    <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-medium text-emerald-400">
-                      <FileCheck2 className="size-3" />
-                      Archivo
-                    </span>
-                  )}
-                </div>
-                <p className="mt-0.5 truncate text-xs text-muted-foreground">
-                  {selectedItem.activities?.title ?? "Reto"} · <TotemIcon />{" "}
-                  {selectedItem.activities?.reward ?? 0}
-                </p>
-              </div>
-
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon"
-                aria-label="Cerrar ventana"
-                onClick={() => setSelectedParticipationId(null)}
-                className="shrink-0 rounded-full"
-              >
-                <X className="size-5" />
-              </Button>
-            </div>
-
-            <div className="relative bg-background/60 p-3">
-              {selectedItem.submission_url ? (
-                <div className="relative overflow-hidden rounded-2xl border bg-black/40">
-                  <div className="absolute right-2.5 top-2.5 z-10 flex items-center gap-2">
-                    <button
-                      type="button"
-                      aria-label="Agrandar imagen"
-                      onClick={() => setFullscreenUrl(selectedItem.submission_url!)}
-                      className="grid size-10 place-items-center rounded-full border border-white/15 bg-black/65 text-white shadow-md backdrop-blur transition-colors hover:bg-black/85"
-                    >
-                      <Maximize2 className="size-4" />
-                    </button>
-
-                    <button
-                      type="button"
-                      aria-label="Descargar imagen"
-                      onClick={() =>
-                        handleDownload(
-                          selectedItem.submission_url!,
-                          selectedItem.profiles?.username ?? "entrega",
-                        )
-                      }
-                      className="grid size-10 place-items-center rounded-full bg-dream text-white shadow-md transition-opacity hover:opacity-90"
-                    >
-                      <Download className="size-4" />
-                    </button>
-                  </div>
-
-                  <img
-                    src={selectedItem.submission_url}
-                    alt={`Entrega de @${selectedItem.profiles?.username ?? "miembro"}`}
-                    className="mx-auto max-h-72 w-full object-contain"
-                  />
-                </div>
-              ) : (
-                <div className="flex h-48 items-center justify-center rounded-2xl border border-dashed text-xs text-muted-foreground">
-                  Este miembro aún no ha subido archivo.
-                </div>
-              )}
-            </div>
-
-            <div className="space-y-3 border-t bg-secondary/30 px-4 py-4">
-              <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
-                <span>
-                  {selectedItem.created_at
-                    ? `Fecha y hora: ${formatDate(selectedItem.created_at)}`
-                    : "Sin fecha registrada"}
-                </span>
-              </div>
-
-              <div className="flex flex-wrap items-center gap-2">
-                {REVIEW_STATUS_OPTIONS.map((opt) => {
-                  const isActive = (selectedStatusKey ?? selectedItem.status) === opt.key;
-                  return (
-                    <button
-                      key={opt.key}
-                      type="button"
-                      disabled={setStatus.isPending}
-                      onClick={() => {
-                        setSelectedStatusKey(opt.key);
-                        setStatus.mutate({ id: selectedItem.id, status: opt.rpcStatus });
-                      }}
-                      className={cn(
-                        "rounded-full border px-3.5 py-1.5 text-xs font-medium transition-colors",
-                        isActive
-                          ? "border-primary bg-primary text-primary-foreground"
-                          : "bg-card/80 text-foreground hover:bg-secondary",
-                      )}
-                    >
-                      {opt.label}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
+      {reviewPortal}
 
       <div className="space-y-3">
         {groupedActivities.map(({ activity, confirmedItems, submittedItems }) => {
@@ -904,7 +1007,9 @@ function ParticipationsAdmin() {
 
                 <button
                   type="button"
-                  aria-label={isExpanded ? `Plegar ${activity.title}` : `Desplegar ${activity.title}`}
+                  aria-label={
+                    isExpanded ? `Plegar ${activity.title}` : `Desplegar ${activity.title}`
+                  }
                   onClick={() => toggleActivityExpand(activity.id)}
                   className="grid size-9 shrink-0 place-items-center rounded-full transition-colors hover:bg-secondary"
                 >
@@ -985,29 +1090,7 @@ function ParticipationsAdmin() {
         })}
       </div>
 
-      {fullscreenUrl && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          onClick={() => setFullscreenUrl(null)}
-          className="fixed inset-0 z-[60] flex items-center justify-center bg-black/95 p-3"
-        >
-          <button
-            type="button"
-            aria-label="Salir de pantalla completa"
-            onClick={() => setFullscreenUrl(null)}
-            className="absolute right-4 top-4 z-10 grid size-11 place-items-center rounded-full border border-white/20 bg-black/70 text-white hover:bg-black"
-          >
-            <X className="size-5" />
-          </button>
-          <img
-            src={fullscreenUrl}
-            alt="Entrega en pantalla completa"
-            onClick={(e) => e.stopPropagation()}
-            className="max-h-screen max-w-screen object-contain"
-          />
-        </div>
-      )}
+      {fullscreenPortal}
     </div>
   );
 }
@@ -1019,7 +1102,10 @@ function MembersAdmin({ myId, banned }: { myId: string; banned: boolean }) {
   const [banReason, setBanReason] = useState("");
   const ban = useMutation({
     mutationFn: async (v: { id: string; reason: string }) => {
-      const { error } = await supabase.rpc("admin_ban_user", { _user_id: v.id, _reason: v.reason });
+      const { error } = await supabase.rpc("admin_ban_user", {
+        _user_id: v.id,
+        _reason: v.reason,
+      });
       if (error) throw error;
     },
     onSuccess: () => {
@@ -1073,7 +1159,10 @@ function MembersAdmin({ myId, banned }: { myId: string; banned: boolean }) {
         </p>
       )}
       {list.map((p) => (
-        <div key={p.id} className={`${card} grid grid-cols-[auto_minmax(0,1fr)] items-center gap-3 sm:flex`}>
+        <div
+          key={p.id}
+          className={`${card} grid grid-cols-[auto_minmax(0,1fr)] items-center gap-3 sm:flex`}
+        >
           <UserAvatar url={p.avatar_url} name={p.username} />
           <div className="min-w-0 flex-1">
             <p className="truncate font-semibold">@{p.username}</p>
@@ -1194,7 +1283,13 @@ function AdjustForm({ userId, onDone }: { userId: string; onDone: () => void }) 
     <div className="space-y-4">
       <div className="space-y-2">
         <Label htmlFor="amt">Cantidad</Label>
-        <Input id="amt" type="number" min={1} value={amount} onChange={(e) => setAmount(e.target.value)} />
+        <Input
+          id="amt"
+          type="number"
+          min={1}
+          value={amount}
+          onChange={(e) => setAmount(e.target.value)}
+        />
       </div>
       <div className="space-y-2">
         <Label htmlFor="rsn">Motivo</Label>
@@ -1209,7 +1304,11 @@ function AdjustForm({ userId, onDone }: { userId: string; onDone: () => void }) 
         <Button disabled={adjust.isPending} onClick={() => adjust.mutate(1)} className="bg-dream">
           Sumar
         </Button>
-        <Button disabled={adjust.isPending} variant="destructive" onClick={() => adjust.mutate(-1)}>
+        <Button
+          disabled={adjust.isPending}
+          variant="destructive"
+          onClick={() => adjust.mutate(-1)}
+        >
           Descontar
         </Button>
       </div>
