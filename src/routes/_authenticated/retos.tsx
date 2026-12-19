@@ -10,6 +10,7 @@ import {
   CheckCircle2,
   Clock,
   ExternalLink,
+  FolderKanban,
   HelpCircle,
   MoreVertical,
   Send,
@@ -32,12 +33,13 @@ import {
   type Activity,
   type ActivityType,
 } from "@/lib/dreamy";
+import { readStoredRepositories, type ActivityRepository } from "@/routes/_authenticated/admin";
 import { cn } from "@/lib/utils";
 
 type TypeFilter = ActivityType | "all";
 type SectionView = "board" | "confirmed" | "completed" | "expired";
 type SortBy = "default" | "date" | "name" | "totems";
-type RetoLayer = "detail" | "delivery" | "help";
+type RetoLayer = "detail" | "repositories" | "delivery" | "help";
 
 type RetosSearch = {
   tipo?: TypeFilter;
@@ -48,6 +50,7 @@ type RetosSearch = {
 type ActivityWithMedia = Activity & {
   external_url?: string | null;
   image_url?: string | null;
+  repositories?: ActivityRepository[] | null;
 };
 
 type ParticipationRow = {
@@ -56,6 +59,7 @@ type ParticipationRow = {
   user_id: string;
   status: string;
   submission_url?: string | null;
+  repository_submissions?: Record<string, string> | null;
 };
 
 const AWAITING_COMPLETION_STATUSES = new Set([
@@ -100,8 +104,15 @@ export const boardQuery = {
       supabase.from("participations").select("*"),
     ]);
     if (error) throw error;
+    const hydratedActivities = ((activities ?? []) as ActivityWithMedia[]).map((a) => ({
+      ...a,
+      repositories:
+        Array.isArray(a.repositories) && a.repositories.length > 0
+          ? a.repositories
+          : readStoredRepositories(a.id),
+    }));
     return {
-      activities: (activities ?? []) as ActivityWithMedia[],
+      activities: hydratedActivities,
       parts: (parts ?? []) as ParticipationRow[],
     };
   },
@@ -147,6 +158,8 @@ function Board() {
   const [helpOpen, setHelpOpen] = useState(false);
   const [filterMenuOpen, setFilterMenuOpen] = useState(false);
   const [selectedActivity, setSelectedActivity] = useState<ActivityWithMedia | null>(null);
+  const [repoDrawerOpen, setRepoDrawerOpen] = useState(false);
+  const [activeRepo, setActiveRepo] = useState<ActivityRepository | null>(null);
   const [deliveryComposerOpen, setDeliveryComposerOpen] = useState(false);
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
@@ -162,9 +175,16 @@ function Board() {
     if (layer === "delivery") {
       setDeliveryComposerOpen(false);
       setSelectedFile(null);
+      setActiveRepo(null);
+    }
+    if (layer === "repositories") {
+      setRepoDrawerOpen(false);
+      setActiveRepo(null);
     }
     if (layer === "detail") {
       setDeliveryComposerOpen(false);
+      setRepoDrawerOpen(false);
+      setActiveRepo(null);
       setSelectedFile(null);
       setSelectedActivity(null);
     }
@@ -181,6 +201,7 @@ function Board() {
         window.history.pushState({ dreamyRetosLayer: layer }, "");
       }
     }
+    if (layer === "repositories") setRepoDrawerOpen(true);
     if (layer === "delivery") setDeliveryComposerOpen(true);
     if (layer === "help") setHelpOpen(true);
   }, []);
@@ -227,6 +248,7 @@ function Board() {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         if (deliveryComposerOpen) closeLayer("delivery");
+        else if (repoDrawerOpen) closeLayer("repositories");
         else closeLayer("detail");
       }
     };
@@ -235,7 +257,7 @@ function Board() {
       document.body.style.overflow = prevOverflow;
       window.removeEventListener("keydown", onKeyDown);
     };
-  }, [selectedActivity, deliveryComposerOpen, closeLayer]);
+  }, [selectedActivity, deliveryComposerOpen, repoDrawerOpen, closeLayer]);
 
   useEffect(() => {
     if (!selectedFile) {
@@ -298,6 +320,8 @@ function Board() {
     setMenuOpen(false);
     setFilterMenuOpen(false);
     setDeliveryComposerOpen(false);
+    setRepoDrawerOpen(false);
+    setActiveRepo(null);
     setSelectedFile(null);
     setSelectedActivity(activity);
     if (layerStackRef.current[layerStackRef.current.length - 1] !== "detail") {
@@ -309,10 +333,23 @@ function Board() {
   }
 
   function closeChallengeModal() {
-    if (deliveryComposerOpen) {
-      layerStackRef.current = layerStackRef.current.filter((l) => l !== "delivery");
-    }
+    layerStackRef.current = layerStackRef.current.filter(
+      (l) => l !== "delivery" && l !== "repositories",
+    );
     closeLayer("detail");
+  }
+
+  function startDeliveryFlow(activity: ActivityWithMedia) {
+    const repos = activity.repositories ?? [];
+    if (repos.length > 0) {
+      openLayer("repositories");
+      return;
+    }
+    setActiveRepo(null);
+    openLayer("delivery");
+    if (!selectedFile) {
+      setTimeout(() => fileInputRef.current?.click(), 50);
+    }
   }
 
   const join = useMutation({
@@ -343,7 +380,15 @@ function Board() {
   });
 
   const submitArtwork = useMutation({
-    mutationFn: async ({ activity, file }: { activity: Activity; file: File }) => {
+    mutationFn: async ({
+      activity,
+      file,
+      repo,
+    }: {
+      activity: ActivityWithMedia;
+      file: File;
+      repo: ActivityRepository | null;
+    }) => {
       if (!me) throw new Error("Sesión no disponible");
       if (file.size > MAX_ARTWORK_BYTES) {
         throw new Error("El archivo supera el límite de 25 MB.");
@@ -352,7 +397,8 @@ function Board() {
       const safeExt = (file.name.split(".").pop() || "png")
         .toLowerCase()
         .replace(/[^a-z0-9]/g, "");
-      const filePath = `${me.profile.id}/${activity.id}/${Date.now()}.${safeExt || "png"}`;
+      const repoSegment = repo ? `${repo.id}/` : "";
+      const filePath = `${me.profile.id}/${activity.id}/${repoSegment}${Date.now()}.${safeExt || "png"}`;
 
       const { error: uploadError } = await supabase.storage
         .from("submissions")
@@ -369,27 +415,46 @@ function Board() {
         (p) => p.activity_id === activity.id && p.user_id === me.profile.id,
       );
 
+      const nextRepoSubmissions = {
+        ...(existing?.repository_submissions ?? {}),
+        ...(repo ? { [repo.id]: submissionUrl } : {}),
+      };
+
       if (existing) {
+        const updatePayload: Record<string, unknown> = {
+          status: existing.status === "completed" ? "completed" : "submitted",
+          submission_url: submissionUrl,
+        };
+        if (repo) {
+          updatePayload.repository_id = repo.id;
+          updatePayload.repository_submissions = nextRepoSubmissions;
+        }
         const { error: updateErr } = await supabase
           .from("participations")
-          .update({
-            status: existing.status === "completed" ? "completed" : "submitted",
-            submission_url: submissionUrl,
-          })
+          .update(updatePayload)
           .eq("id", existing.id);
         if (updateErr) throw updateErr;
       } else {
-        const { error: insertErr } = await supabase.from("participations").insert({
+        const insertPayload: Record<string, unknown> = {
           activity_id: activity.id,
           user_id: me.profile.id,
           status: "submitted",
           submission_url: submissionUrl,
-        });
+        };
+        if (repo) {
+          insertPayload.repository_id = repo.id;
+          insertPayload.repository_submissions = nextRepoSubmissions;
+        }
+        const { error: insertErr } = await supabase.from("participations").insert(insertPayload);
         if (insertErr) throw insertErr;
       }
     },
-    onSuccess: () => {
-      toast.success("¡Entrega enviada sin compresión! En espera de revisión.");
+    onSuccess: (_, vars) => {
+      toast.success(
+        vars.repo
+          ? `¡Entrega enviada en "${vars.repo.label}" sin compresión!`
+          : "¡Entrega enviada sin compresión! En espera de revisión.",
+      );
       qc.invalidateQueries({ queryKey: ["board"] });
       setSelectedFile(null);
       closeLayer("delivery");
@@ -507,6 +572,210 @@ function Board() {
   const modalExpired = selectedActivity ? new Date(selectedActivity.deadline) < now : false;
   const hasExternalUrl = Boolean(selectedActivity?.external_url?.trim());
   const hasImage = Boolean(selectedActivity?.image_url?.trim());
+  const activityRepos = selectedActivity?.repositories ?? [];
+  const hasRepositories = activityRepos.length > 0;
+
+  const deliveryComposerNode = selectedActivity && deliveryComposerOpen && (
+    <div className="space-y-4 rounded-2xl border bg-background/80 p-4">
+      <div className="flex items-start justify-between gap-2">
+        <div className="space-y-1">
+          <p className="text-sm font-semibold">
+            Subir arte sin compresión
+            {activeRepo ? ` · ${activeRepo.label}` : ""}
+          </p>
+          <p className="text-xs text-muted-foreground">
+            Conserva PNG transparente y resolución completa. Máx. 25 MB.
+          </p>
+        </div>
+        {hasRepositories && (
+          <button
+            type="button"
+            onClick={() => {
+              closeLayer("delivery");
+              openLayer("repositories");
+            }}
+            className="shrink-0 text-xs font-medium text-primary hover:underline"
+          >
+            Cambiar repositorio
+          </button>
+        )}
+      </div>
+
+      <input
+        ref={fileInputRef}
+        type="file"
+        accept="image/png,image/jpeg,image/webp,image/heic,.png,.jpg,.jpeg,.webp"
+        className="hidden"
+        onChange={(e) => {
+          const f = e.target.files?.[0] ?? null;
+          setSelectedFile(f);
+        }}
+      />
+
+      <div className="flex flex-wrap items-center gap-2">
+        <Button
+          type="button"
+          variant="outline"
+          onClick={() => fileInputRef.current?.click()}
+          className="rounded-full"
+        >
+          <Upload className="mr-2 size-4" />
+          {selectedFile ? "Cambiar archivo" : "Elegir imagen"}
+        </Button>
+
+        {selectedFile && (
+          <span className="truncate text-xs text-muted-foreground">
+            {selectedFile.name} ({(selectedFile.size / (1024 * 1024)).toFixed(2)} MB)
+          </span>
+        )}
+      </div>
+
+      {previewUrl && (
+        <div className="overflow-hidden rounded-2xl border bg-secondary/30 p-2">
+          <img
+            src={previewUrl}
+            alt="Vista previa de tu entrega"
+            className="mx-auto max-h-56 object-contain"
+          />
+        </div>
+      )}
+
+      {selectedFile && (
+        <Button
+          type="button"
+          disabled={submitArtwork.isPending}
+          onClick={() =>
+            submitArtwork.mutate({
+              activity: selectedActivity,
+              file: selectedFile,
+              repo: activeRepo,
+            })
+          }
+          className="w-full rounded-full bg-dream"
+        >
+          <Send className="mr-2 size-4" />
+          {submitArtwork.isPending ? "Enviando sin compresión…" : "Enviar entrega"}
+        </Button>
+      )}
+    </div>
+  );
+
+  // Ventana flotante con tira de repositorios al pulsar Entregar en retos con repositorios
+  const repositoriesPortal =
+    selectedActivity && repoDrawerOpen && typeof document !== "undefined"
+      ? createPortal(
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label={`Repositorios de ${selectedActivity.title}`}
+            onClick={() => closeLayer("repositories")}
+            className="fixed inset-0 z-[1120] flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm"
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="flex max-h-[80dvh] w-full max-w-md flex-col overflow-hidden rounded-3xl border bg-card text-card-foreground shadow-2xl"
+            >
+              <div className="flex shrink-0 items-center justify-between gap-3 border-b px-5 py-3.5">
+                <div className="flex min-w-0 items-center gap-2">
+                  <FolderKanban className="size-4 shrink-0 text-primary" />
+                  <div className="min-w-0">
+                    <p className="truncate text-sm font-bold">Repositorios</p>
+                    <p className="truncate text-[11px] text-muted-foreground">
+                      {selectedActivity.title}
+                    </p>
+                  </div>
+                </div>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon"
+                  aria-label="Cerrar repositorios"
+                  onClick={() => closeLayer("repositories")}
+                >
+                  <X className="size-5" />
+                </Button>
+              </div>
+
+              <div className="flex-1 space-y-2 overflow-y-auto p-4">
+                {activityRepos.map((repo) => {
+                  const submittedUrl = modalParticipation?.repository_submissions?.[repo.id];
+                  return (
+                    <div
+                      key={repo.id}
+                      className="flex items-center justify-between gap-3 rounded-2xl border bg-background/60 px-4 py-3"
+                    >
+                      <div className="min-w-0">
+                        <p className="truncate text-sm font-semibold">{repo.label}</p>
+                        {submittedUrl && (
+                          <a
+                            href={submittedUrl}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="inline-flex items-center gap-1 text-[11px] text-emerald-400 hover:underline"
+                          >
+                            <Check className="size-3" />
+                            Entregado · Ver archivo
+                          </a>
+                        )}
+                      </div>
+                      <Button
+                        type="button"
+                        size="sm"
+                        className="shrink-0 rounded-full bg-dream px-4 text-xs font-semibold"
+                        onClick={() => {
+                          setActiveRepo(repo);
+                          closeLayer("repositories");
+                          openLayer("delivery");
+                          if (!selectedFile) {
+                            setTimeout(() => fileInputRef.current?.click(), 50);
+                          }
+                        }}
+                      >
+                        <Upload className="mr-1.5 size-3.5" />
+                        Entregar
+                      </Button>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          </div>,
+          document.body,
+        )
+      : null;
+
+  // Ventana flotante dedicada cuando se abre el compositor de entrega desde un reto con enlace
+  const externalDeliveryPortal =
+    selectedActivity && hasExternalUrl && deliveryComposerOpen && typeof document !== "undefined"
+      ? createPortal(
+          <div
+            role="dialog"
+            aria-modal="true"
+            onClick={() => closeLayer("delivery")}
+            className="fixed inset-0 z-[1130] flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm"
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="max-h-[85dvh] w-full max-w-md overflow-y-auto rounded-3xl border bg-card p-5 text-card-foreground shadow-2xl"
+            >
+              <div className="mb-3 flex items-center justify-between gap-2">
+                <p className="truncate text-base font-bold">{selectedActivity.title}</p>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon"
+                  aria-label="Cerrar entrega"
+                  onClick={() => closeLayer("delivery")}
+                >
+                  <X className="size-5" />
+                </Button>
+              </div>
+              {deliveryComposerNode}
+            </div>
+          </div>,
+          document.body,
+        )
+      : null;
 
   const modalPortal =
     selectedActivity && typeof document !== "undefined"
@@ -542,11 +811,24 @@ function Board() {
                     href={selectedActivity.external_url!}
                     target="_blank"
                     rel="noreferrer"
-                    className="inline-flex items-center gap-1.5 rounded-full border bg-secondary/70 px-3 py-1.5 text-xs font-semibold hover:bg-secondary"
+                    aria-label="Abrir en grande"
+                    title="Abrir en grande"
+                    className="grid size-9 place-items-center rounded-full border bg-secondary/70 text-foreground hover:bg-secondary"
                   >
-                    <ExternalLink className="size-3.5" />
-                    Abrir en grande
+                    <ExternalLink className="size-4" />
                   </a>
+
+                  {!modalExpired && modalParticipation?.status !== "completed" && (
+                    <button
+                      type="button"
+                      onClick={() => startDeliveryFlow(selectedActivity)}
+                      className="inline-flex items-center gap-1.5 rounded-full bg-dream px-3.5 py-1.5 text-xs font-semibold text-primary-foreground shadow-glow"
+                    >
+                      <Upload className="size-3.5" />
+                      Entregar
+                    </button>
+                  )}
+
                   <Button
                     type="button"
                     variant="ghost"
@@ -656,69 +938,7 @@ function Board() {
                     </div>
                   )}
 
-                  {deliveryComposerOpen && (
-                    <div className="space-y-4 rounded-2xl border bg-background/70 p-4">
-                      <div className="space-y-1">
-                        <p className="text-sm font-semibold">Subir arte sin compresión</p>
-                        <p className="text-xs text-muted-foreground">
-                          Conserva PNG transparente y resolución completa. Máx. 25 MB.
-                        </p>
-                      </div>
-
-                      <input
-                        ref={fileInputRef}
-                        type="file"
-                        accept="image/png,image/jpeg,image/webp,image/heic,.png,.jpg,.jpeg,.webp"
-                        className="hidden"
-                        onChange={(e) => {
-                          const f = e.target.files?.[0] ?? null;
-                          setSelectedFile(f);
-                        }}
-                      />
-
-                      <div className="flex flex-wrap items-center gap-2">
-                        <Button
-                          type="button"
-                          variant="outline"
-                          onClick={() => fileInputRef.current?.click()}
-                          className="rounded-full"
-                        >
-                          <Upload className="mr-2 size-4" />
-                          {selectedFile ? "Cambiar archivo" : "Elegir imagen"}
-                        </Button>
-
-                        {selectedFile && (
-                          <span className="truncate text-xs text-muted-foreground">
-                            {selectedFile.name} ({(selectedFile.size / (1024 * 1024)).toFixed(2)} MB)
-                          </span>
-                        )}
-                      </div>
-
-                      {previewUrl && (
-                        <div className="overflow-hidden rounded-2xl border bg-secondary/30 p-2">
-                          <img
-                            src={previewUrl}
-                            alt="Vista previa de tu entrega"
-                            className="mx-auto max-h-56 object-contain"
-                          />
-                        </div>
-                      )}
-
-                      {selectedFile && (
-                        <Button
-                          type="button"
-                          disabled={submitArtwork.isPending}
-                          onClick={() =>
-                            submitArtwork.mutate({ activity: selectedActivity, file: selectedFile })
-                          }
-                          className="w-full rounded-full bg-dream"
-                        >
-                          <Send className="mr-2 size-4" />
-                          {submitArtwork.isPending ? "Enviando sin compresión…" : "Enviar entrega"}
-                        </Button>
-                      )}
-                    </div>
-                  )}
+                  {deliveryComposerNode}
 
                   <div className="pt-1">
                     {!modalExpired && modalParticipation?.status !== "completed" ? (
@@ -728,16 +948,17 @@ function Board() {
                           if (deliveryComposerOpen) {
                             closeLayer("delivery");
                           } else {
-                            openLayer("delivery");
-                            if (!selectedFile) {
-                              setTimeout(() => fileInputRef.current?.click(), 50);
-                            }
+                            startDeliveryFlow(selectedActivity);
                           }
                         }}
                         className="inline-flex w-full items-center justify-center gap-2 rounded-full bg-dream px-5 py-3 text-sm font-semibold text-primary-foreground shadow-glow transition-transform active:scale-[0.99]"
                       >
                         <Upload className="size-4" />
-                        {deliveryComposerOpen ? "Ocultar entrega" : "Entregar"}
+                        {deliveryComposerOpen
+                          ? "Ocultar entrega"
+                          : hasRepositories
+                            ? `Entregar (${activityRepos.length} repositorios)`
+                            : "Entregar"}
                       </button>
                     ) : (
                       <p className="text-center text-xs text-muted-foreground">
@@ -976,6 +1197,9 @@ function Board() {
               <div className="flex items-start justify-between gap-3">
                 <div className="flex flex-wrap items-center gap-1.5">
                   <Badge variant="secondary">{TYPE_LABEL[a.type]}</Badge>
+                  {(a.repositories?.length ?? 0) > 0 && (
+                    <Badge variant="outline">{a.repositories!.length} repositorios</Badge>
+                  )}
                   {expired && <Badge variant="outline">Caducado</Badge>}
                 </div>
                 <Totems value={a.reward} />
@@ -1040,6 +1264,8 @@ function Board() {
       </div>
 
       {modalPortal}
+      {repositoriesPortal}
+      {externalDeliveryPortal}
     </div>
   );
 }
