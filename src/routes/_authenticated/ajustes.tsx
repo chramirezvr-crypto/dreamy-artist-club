@@ -29,7 +29,7 @@ import {
 import { toast } from "sonner";
 import { supabase } from "@/lib/db";
 import { useMe } from "@/lib/session";
-import { useThemes } from "@/lib/branding";
+import { themeHasDayVariant, useThemes, type Theme } from "@/lib/branding";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -45,8 +45,10 @@ import {
   resolveEffectiveMode,
   writeUserThemeSettings,
   type AdminThemeDefaults,
+  type CommunityTheme,
   type SurfaceColorMode,
   type ThemeScheduleMode,
+  type ThemeVariant,
   type UserThemeSettings,
 } from "@/lib/theme-engine";
 
@@ -70,6 +72,7 @@ const DEFAULT_THEME = {
   name: "Blanco y Negro (Predeterminado)",
   colors: ["#f4f4f5", "#a1a1aa", "#27272a", "#0b0b0c"],
   background_url: null as string | null,
+  supports_variants: true,
 };
 
 function readAboutDefault(): string {
@@ -86,6 +89,25 @@ function readAboutDefault(): string {
     // ignorar
   }
   return "Dreamy & Artist — Espacio creativo de la comunidad. Aquí los administradores pueden publicar notas de versión y actualizaciones.";
+}
+
+function mapThemesForEngine(rawThemes: Theme[] | undefined): CommunityTheme[] {
+  return (rawThemes ?? []).map((t) => {
+    const row = t as Record<string, unknown>;
+    return {
+      id: String(row.id),
+      name: String(row.name ?? "Tema"),
+      supportsVariants: Boolean(row.supports_variants),
+      day: (row.day_variant as ThemeVariant | undefined) ?? undefined,
+      night: (row.night_variant as ThemeVariant | undefined) ?? undefined,
+      bg: (row.background_color as string | undefined) ?? undefined,
+      card:
+        (row.surface_color as string | undefined) ??
+        (row.background_color as string | undefined),
+      primary: (row.primary_color as string | undefined) ?? undefined,
+      background_url: (row.background_url as string | null | undefined) ?? null,
+    };
+  });
 }
 
 function SettingsPage() {
@@ -126,6 +148,9 @@ function SettingsPage() {
   const [aboutSaving, setAboutSaving] = useState(false);
 
   const effectiveMode = resolveEffectiveMode(themeSettings);
+  const activeThemeId = themeSettings.selectedThemeId ?? me?.profile.theme_id ?? null;
+  const activeThemeObj = (themes ?? []).find((t) => t.id === activeThemeId) as Theme | undefined;
+  const canUseDayMode = themeHasDayVariant(activeThemeObj);
 
   useEffect(() => {
     isPushSubscribed().then(setPushActive);
@@ -137,14 +162,7 @@ function SettingsPage() {
   useEffect(() => {
     applyThemeEngine({
       settings: themeSettings,
-      themes: (themes ?? []).map((t) => ({
-        id: t.id,
-        name: t.name,
-        supportsVariants: false,
-        bg: t.background_color,
-        card: t.background_color,
-        primary: t.primary_color,
-      })),
+      themes: mapThemesForEngine(themes as Theme[] | undefined),
     });
   }, [themeSettings, themes]);
 
@@ -158,6 +176,12 @@ function SettingsPage() {
 
   const handleSunMoonToggle = () => {
     const nextMode = effectiveMode === "dark" ? "light" : "dark";
+    if (nextMode === "light" && !canUseDayMode) {
+      toast.info(
+        "Este tema no se puede adaptar al modo claro porque no tiene versión diurna.",
+      );
+      return;
+    }
     updateThemeSettings({
       scheduleMode: "manual",
       mode: nextMode,
@@ -301,7 +325,6 @@ function SettingsPage() {
       setBugDesc("");
       toast.success("¡Reporte enviado! Gracias por ayudar a mejorar la app.");
     } catch {
-      // Respaldo local si la tabla aún no existe
       const prev = JSON.parse(localStorage.getItem("dreamy_local_bugs") || "[]");
       prev.unshift({
         id: Date.now(),
@@ -345,7 +368,13 @@ function SettingsPage() {
 
   const chooseTheme = useMutation({
     mutationFn: async (id: string | null) => {
-      updateThemeSettings({ selectedThemeId: id });
+      const nextTheme = (themes ?? []).find((t) => t.id === id) as Theme | undefined;
+      const nextCanDay = themeHasDayVariant(nextTheme);
+      const patch: Partial<UserThemeSettings> = { selectedThemeId: id };
+      if (!nextCanDay && themeSettings.mode === "light") {
+        patch.mode = "dark";
+      }
+      updateThemeSettings(patch);
       if (me?.profile?.id) {
         await supabase.from("profiles").update({ theme_id: id }).eq("id", me.profile.id);
       }
@@ -359,15 +388,19 @@ function SettingsPage() {
 
   if (!me) return <p className="text-muted-foreground">Cargando…</p>;
 
-  const currentThemeId = themeSettings.selectedThemeId ?? me.profile.theme_id ?? null;
+  const currentThemeId = activeThemeId;
   const themeOptions = [
     DEFAULT_THEME,
-    ...(themes ?? []).map((t) => ({
-      id: t.id,
-      name: t.name,
-      colors: [t.primary_color, t.glow_color, t.accent_color, t.background_color],
-      background_url: t.background_url,
-    })),
+    ...(themes ?? []).map((t) => {
+      const row = t as Theme;
+      return {
+        id: row.id,
+        name: row.name,
+        colors: [row.primary_color, row.glow_color, row.accent_color, row.background_color],
+        background_url: row.background_url,
+        supports_variants: themeHasDayVariant(row),
+      };
+    }),
   ];
 
   const menuRows: Array<{
@@ -441,8 +474,12 @@ function SettingsPage() {
               <button
                 type="button"
                 aria-label="Cambiar entre tema claro y oscuro"
+                aria-disabled={effectiveMode === "dark" && !canUseDayMode}
                 onClick={handleSunMoonToggle}
-                className="inline-flex items-center gap-1.5 rounded-full border bg-secondary/70 px-2.5 py-1 text-xs font-medium"
+                className={cn(
+                  "inline-flex items-center gap-1.5 rounded-full border bg-secondary/70 px-2.5 py-1 text-xs font-medium",
+                  effectiveMode === "dark" && !canUseDayMode && "opacity-60",
+                )}
               >
                 <Sun
                   className={cn(
@@ -575,9 +612,15 @@ function SettingsPage() {
 
               {screen === "themes" && (
                 <div className="mx-auto max-w-2xl space-y-5">
-                  {/* Programación diurno / nocturno */}
                   <section className="space-y-3 rounded-2xl border bg-card p-5">
-                    <h3 className="text-sm font-semibold">Alternancia diurna / nocturna</h3>
+                    <div className="flex items-center justify-between gap-2">
+                      <h3 className="text-sm font-semibold">Alternancia diurna / nocturna</h3>
+                      {!canUseDayMode && (
+                        <span className="text-[11px] text-muted-foreground">
+                          Sin versión diurna
+                        </span>
+                      )}
+                    </div>
                     <div className="grid gap-2 sm:grid-cols-3">
                       {(
                         [
@@ -641,7 +684,6 @@ function SettingsPage() {
                     )}
                   </section>
 
-                  {/* Unificación de superficies (eliminar morados residuales) */}
                   <section className="space-y-3 rounded-2xl border bg-card p-5">
                     <h3 className="text-sm font-semibold">Color de fondo y cuadros de diálogo</h3>
                     <div className="grid grid-cols-2 gap-2.5">
@@ -683,7 +725,6 @@ function SettingsPage() {
                     )}
                   </section>
 
-                  {/* Fondo HD + Difuminado */}
                   <section className="space-y-3 rounded-2xl border bg-card p-5">
                     <div className="flex items-center justify-between gap-2">
                       <h3 className="text-sm font-semibold">Fondo de pantalla (reescalado HD)</h3>
@@ -732,7 +773,6 @@ function SettingsPage() {
                     </div>
                   </section>
 
-                  {/* Barra inferior */}
                   <section className="space-y-3 rounded-2xl border bg-card p-5">
                     <div className="flex items-center gap-2">
                       <PanelBottom className="size-4 text-muted-foreground" />
@@ -762,7 +802,6 @@ function SettingsPage() {
                     </div>
                   </section>
 
-                  {/* Catálogo de temas */}
                   <section className="space-y-3 rounded-2xl border bg-card p-5">
                     <div className="flex items-center gap-2">
                       <Sparkles className="size-4 text-muted-foreground" />
@@ -874,7 +913,6 @@ function SettingsPage() {
 
   return (
     <div className="space-y-5">
-      {/* Encabezado estilo WhatsApp + Switch Sol / Luna */}
       <div>
         <div className="relative flex items-center justify-between gap-2">
           <div className="flex items-center gap-2">
@@ -893,9 +931,13 @@ function SettingsPage() {
               type="button"
               role="switch"
               aria-checked={effectiveMode === "dark"}
+              aria-disabled={effectiveMode === "dark" && !canUseDayMode}
               aria-label="Alternar entre tema claro y oscuro"
               onClick={handleSunMoonToggle}
-              className="inline-flex items-center gap-1.5 rounded-full border bg-card px-2.5 py-1.5 shadow-sm transition-colors hover:bg-secondary"
+              className={cn(
+                "inline-flex items-center gap-1.5 rounded-full border bg-card px-2.5 py-1.5 shadow-sm transition-colors hover:bg-secondary",
+                effectiveMode === "dark" && !canUseDayMode && "opacity-60",
+              )}
             >
               <Sun
                 className={cn(
@@ -970,7 +1012,6 @@ function SettingsPage() {
         )}
       </div>
 
-      {/* Lista principal estilo WhatsApp */}
       <nav aria-label="Categorías de ajustes" className="overflow-hidden rounded-2xl border bg-card">
         {menuRows.map((item, idx) => {
           const Icon = item.icon;
