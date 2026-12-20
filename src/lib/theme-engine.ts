@@ -260,14 +260,6 @@ export function applyThemeEngine(params?: {
   root.style.setProperty("--border", variant.border ?? borderHex);
   root.style.setProperty("--input", borderHex);
 
-  // Tokens dedicados para contadores/cápsulas (ej. totems) con alto contraste en ambos modos
-  const totemBg = isLightSurface ? "#fef3c7" : "#2a2416";
-  const totemFg = isLightSurface ? "#78350f" : "#fde68a";
-  const totemBorder = isLightSurface ? "#f59e0b" : "#a16207";
-  root.style.setProperty("--totem-bg", totemBg);
-  root.style.setProperty("--totem-fg", totemFg);
-  root.style.setProperty("--totem-border", totemBorder);
-
   const primaryHex = modeBubble?.primary ?? variant.primary;
   if (primaryHex) {
     const isLightPrimary = relativeLuminance(primaryHex) > 0.6;
@@ -276,12 +268,19 @@ export function applyThemeEngine(params?: {
     root.style.setProperty("--ring", primaryHex);
   }
 
+  // Adopta los colores del tema en vez de un amarillo fijo
+  root.style.setProperty("--totem-bg", secondaryBg);
+  root.style.setProperty("--totem-fg", ink);
+  root.style.setProperty("--totem-border", primaryHex ?? borderHex);
+
   const effectiveWallpaper =
     settings.wallpaperUrl ||
     modeBubble?.background_url ||
     variant.background_url ||
     chosen.background_url ||
     null;
+
+  root.dataset.wallpaperActive = effectiveWallpaper ? "true" : "false";
 
   const layerId = "dreamy-wallpaper-layer";
   let layer = document.getElementById(layerId) as HTMLDivElement | null;
@@ -318,7 +317,7 @@ export async function hydrateAndApplyThemeEngine(): Promise<void> {
         supabase.from("branding_settings").select("*").eq("id", "global").maybeSingle(),
       ]);
 
-      if (Array.isArray(themesRows)) {
+      if (Array.isArray(themesRows) && themesRows.length > 0) {
         cachedRemoteThemes = themesRows.map((t: Record<string, unknown>) => ({
           id: String(t.id),
           name: String(t.name ?? "Tema"),
