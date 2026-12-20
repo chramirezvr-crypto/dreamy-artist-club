@@ -135,9 +135,29 @@
   }
 }
 
+html[data-wallpaper-active="true"] body,
+html[data-wallpaper-active="true"] #root,
+html[data-wallpaper-active="true"] main {
+  background-color: transparent;
+}
+
+/* Neutraliza degradados residuales en botones/badges para que respeten el tema activo */
+html[data-theme-mode="light"] .bg-dream,
+html[data-theme-mode="dark"] .bg-dream {
+  background-image: none;
+  background-color: var(--primary);
+  color: var(--primary-foreground);
+}
+
+html[data-theme-mode="light"] [class*="bg-gradient-to-"],
+html[data-theme-mode="dark"] [class*="bg-gradient-to-"] {
+  --tw-gradient-from: var(--primary);
+  --tw-gradient-to: var(--secondary);
+}
+
 .totem-pill,
 [data-totem-badge="true"] {
-  background-color: var(--totem-bg);
-  color: var(--totem-fg);
-  border-color: var(--totem-border);
+  background-color: color-mix(in oklab, var(--totem-bg) 88%, var(--card)) !important;
+  color: var(--totem-fg) !important;
+  border-color: var(--totem-border) !important;
 }
