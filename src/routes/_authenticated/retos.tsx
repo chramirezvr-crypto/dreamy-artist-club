@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { createFileRoute } from "@tanstack/react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -11,10 +11,12 @@ import {
   Clock,
   ExternalLink,
   FolderKanban,
+  Gamepad2,
   HelpCircle,
   MoreVertical,
   Send,
   SlidersHorizontal,
+  Trophy,
   Upload,
   Users,
   X,
@@ -23,7 +25,7 @@ import { toast } from "sonner";
 import { supabase } from "@/lib/db";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Totems } from "@/components/dreamy/brand";
+import { Totems, UserAvatar } from "@/components/dreamy/brand";
 import { useMe } from "@/lib/session";
 import {
   ACTIVITY_TYPES,
@@ -34,17 +36,20 @@ import {
   type ActivityType,
 } from "@/lib/dreamy";
 import { readStoredRepositories, type ActivityRepository } from "@/routes/_authenticated/admin";
+import { MINIGAME_REGISTRY, type MinigameFinishPayload } from "@/minigames/registry";
 import { cn } from "@/lib/utils";
 
 type TypeFilter = ActivityType | "all";
 type SectionView = "board" | "confirmed" | "completed" | "expired";
 type SortBy = "default" | "date" | "name" | "totems";
 type RetoLayer = "detail" | "repositories" | "delivery" | "help";
+type MainTab = "retos" | "actividades";
 
 type RetosSearch = {
   tipo?: TypeFilter;
   vista?: "confirmed" | "completed" | "expired";
   orden?: Exclude<SortBy, "default">;
+  tab?: MainTab;
 };
 
 type ActivityWithMedia = Activity & {
@@ -62,6 +67,44 @@ type ParticipationRow = {
   repository_submissions?: Record<string, string> | null;
 };
 
+type RewardTier = {
+  key: string;
+  min_score: number;
+  totems: number;
+  label?: string;
+};
+
+type MiniActivityRow = {
+  id: string;
+  title: string;
+  description?: string | null;
+  game_type: string;
+  config?: Record<string, unknown> | null;
+  reward_tiers?: RewardTier[] | null;
+  starts_at?: string | null;
+  ends_at?: string | null;
+  is_active: boolean;
+};
+
+type ActivityScoreRow = {
+  id: string;
+  activity_id: string;
+  user_id: string;
+  best_score: number;
+  attempts: number;
+  updated_at: string;
+  profiles?: {
+    username?: string | null;
+    display_name?: string | null;
+    avatar_url?: string | null;
+  } | null;
+};
+
+type RewardClaimRow = {
+  tier_key: string;
+  totems_granted: number;
+};
+
 const AWAITING_COMPLETION_STATUSES = new Set([
   "confirmed",
   "submitted",
@@ -77,10 +120,12 @@ export const Route = createFileRoute("/_authenticated/retos")({
     const tipo = s["tipo"];
     const vista = s["vista"];
     const orden = s["orden"];
+    const tab = s["tab"];
     return {
       ...(tipo === "daily" || tipo === "weekly" || tipo === "monthly" ? { tipo } : {}),
       ...(vista === "confirmed" || vista === "completed" || vista === "expired" ? { vista } : {}),
       ...(orden === "date" || orden === "name" || orden === "totems" ? { orden } : {}),
+      ...(tab === "actividades" ? { tab: "actividades" } : {}),
     };
   },
   head: () => ({
@@ -141,10 +186,17 @@ function getParticipationBadgeText(status: string): string {
   return status;
 }
 
+function cleanPlayerName(p?: { display_name?: string | null; username?: string | null } | null) {
+  const display = p?.display_name?.trim();
+  if (display) return display.replace(/^@+/, "");
+  return (p?.username ?? "Artista").replace(/^@+/, "");
+}
+
 function Board() {
-  const { tipo, vista, orden } = Route.useSearch();
+  const { tipo, vista, orden, tab } = Route.useSearch();
   const navigate = Route.useNavigate();
 
+  const mainTab: MainTab = tab === "actividades" ? "actividades" : "retos";
   const typeFilter: TypeFilter = tipo ?? "all";
   const section: SectionView =
     vista === "confirmed" || vista === "completed" || vista === "expired" ? vista : "board";
@@ -164,12 +216,119 @@ function Board() {
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
 
+  // Estado para pestaña Actividades / Minijuegos
+  const [activeMiniActivity, setActiveMiniActivity] = useState<MiniActivityRow | null>(null);
+  const [playingMiniGame, setPlayingMiniGame] = useState(false);
+  const [lastScoreResult, setLastScoreResult] = useState<MinigameFinishPayload | null>(null);
+
   const fileInputRef = useRef<HTMLInputElement>(null);
   const iframeRef = useRef<HTMLIFrameElement>(null);
   const layerStackRef = useRef<RetoLayer[]>([]);
   const ignoringPopRef = useRef(false);
 
   const myId = me?.profile.id;
+
+  const { data: miniActivities = [], isLoading: loadingMiniActivities } = useQuery({
+    queryKey: ["mini-activities"],
+    enabled: mainTab === "actividades",
+    queryFn: async () => {
+      const { data: rows, error } = await supabase
+        .from("activities")
+        .select("*")
+        .eq("is_active", true)
+        .not("game_type", "is", null)
+        .order("created_at", { ascending: false });
+      if (error) return [];
+      return ((rows ?? []) as MiniActivityRow[]).map((r) => ({
+        ...r,
+        reward_tiers: Array.isArray(r.reward_tiers) ? r.reward_tiers : [],
+      }));
+    },
+  });
+
+  const selectedMiniId = activeMiniActivity?.id ?? miniActivities[0]?.id ?? null;
+
+  useEffect(() => {
+    if (mainTab === "actividades" && !activeMiniActivity && miniActivities.length > 0) {
+      setActiveMiniActivity(miniActivities[0]);
+    }
+  }, [mainTab, activeMiniActivity, miniActivities]);
+
+  const { data: leaderboard = [] } = useQuery({
+    queryKey: ["activity-leaderboard", selectedMiniId],
+    enabled: mainTab === "actividades" && Boolean(selectedMiniId),
+    queryFn: async () => {
+      const { data: rows, error } = await supabase
+        .from("activity_scores")
+        .select("*, profiles(username, display_name, avatar_url)")
+        .eq("activity_id", selectedMiniId!)
+        .order("best_score", { ascending: false })
+        .order("updated_at", { ascending: true })
+        .limit(15);
+      if (error) return [];
+      return (rows ?? []) as ActivityScoreRow[];
+    },
+  });
+
+  const { data: myClaims = [] } = useQuery({
+    queryKey: ["activity-claims", selectedMiniId, myId],
+    enabled: mainTab === "actividades" && Boolean(selectedMiniId && myId),
+    queryFn: async () => {
+      const { data: rows, error } = await supabase
+        .from("activity_reward_claims")
+        .select("tier_key, totems_granted")
+        .eq("activity_id", selectedMiniId!)
+        .eq("user_id", myId!);
+      if (error) return [];
+      return (rows ?? []) as RewardClaimRow[];
+    },
+  });
+
+  const myBestScore = leaderboard.find((r) => r.user_id === myId)?.best_score ?? 0;
+  const claimedTierKeys = new Set(myClaims.map((c) => c.tier_key));
+
+  const submitScoreMutation = useMutation({
+    mutationFn: async (payload: MinigameFinishPayload) => {
+      if (!selectedMiniId) throw new Error("Actividad no disponible");
+      const { error } = await supabase.rpc("submit_activity_score", {
+        p_activity_id: selectedMiniId,
+        p_score: Math.round(payload.score),
+        p_duration_ms: Math.round(payload.durationMs),
+      });
+      if (error) throw error;
+      return payload;
+    },
+    onSuccess: (payload) => {
+      setLastScoreResult(payload);
+      setPlayingMiniGame(false);
+      toast.success(`Puntaje registrado: ${Math.round(payload.score)} pts`);
+      qc.invalidateQueries({ queryKey: ["activity-leaderboard", selectedMiniId] });
+    },
+    onError: (err: unknown) => {
+      setPlayingMiniGame(false);
+      toast.error(err instanceof Error ? err.message : "No se pudo guardar el puntaje.");
+    },
+  });
+
+  const claimRewardMutation = useMutation({
+    mutationFn: async (tierKey: string) => {
+      if (!selectedMiniId) throw new Error("Actividad no disponible");
+      const { data: granted, error } = await supabase.rpc("claim_activity_reward", {
+        p_activity_id: selectedMiniId,
+        p_tier_key: tierKey,
+      });
+      if (error) throw error;
+      return Number(granted ?? 0);
+    },
+    onSuccess: (granted) => {
+      toast.success(`¡Reclamaste ${granted} Dreamy totems!`);
+      qc.invalidateQueries({ queryKey: ["activity-claims", selectedMiniId, myId] });
+      qc.invalidateQueries({ queryKey: ["me"] });
+    },
+    onError: (err: unknown) => {
+      toast.error(err instanceof Error ? err.message : "No se pudo reclamar el tramo.");
+    },
+  });
 
   const closeLayerLocal = useCallback((layer: RetoLayer) => {
     if (layer === "delivery") {
@@ -222,7 +381,6 @@ function Board() {
     [closeLayerLocal],
   );
 
-  // Intercepta el botón Atrás del móvil para cerrar capas antes de salir de /retos
   useEffect(() => {
     if (typeof window === "undefined") return;
     const onPopState = () => {
@@ -239,7 +397,6 @@ function Board() {
     return () => window.removeEventListener("popstate", onPopState);
   }, [closeLayerLocal]);
 
-  // Cierra el diálogo con Escape y bloquea scroll de fondo mientras está abierto
   useEffect(() => {
     if (!selectedActivity) return;
     const prevOverflow = document.body.style.overflow;
@@ -269,7 +426,6 @@ function Board() {
     return () => URL.revokeObjectURL(objectUrl);
   }, [selectedFile]);
 
-  // Rehidrata y guarda el progreso de la web externa (ej. Calendario de Adviento)
   useEffect(() => {
     const extUrl = selectedActivity?.external_url?.trim();
     if (!selectedActivity || !extUrl || !myId) return;
@@ -468,17 +624,28 @@ function Board() {
     tipo?: TypeFilter;
     vista?: "confirmed" | "completed" | "expired" | null;
     orden?: SortBy;
+    tab?: MainTab;
   }) {
+    const mergedTab = next.tab !== undefined ? next.tab : mainTab;
     const mergedTipo = next.tipo !== undefined ? next.tipo : typeFilter;
     const mergedVista = next.vista !== undefined ? next.vista : section === "board" ? null : section;
     const mergedOrden = next.orden !== undefined ? next.orden : sortBy;
 
     const search: RetosSearch = {};
+    if (mergedTab === "actividades") search.tab = "actividades";
     if (mergedTipo !== "all") search.tipo = mergedTipo;
     if (mergedVista) search.vista = mergedVista;
     if (mergedOrden !== "default") search.orden = mergedOrden;
 
     navigate({ to: ".", search });
+  }
+
+  function switchMainTab(nextTab: MainTab) {
+    setMenuOpen(false);
+    setFilterMenuOpen(false);
+    setPlayingMiniGame(false);
+    setLastScoreResult(null);
+    updateSearch({ tab: nextTab });
   }
 
   function applyTypeFilter(nextType: TypeFilter) {
@@ -547,7 +714,7 @@ function Board() {
           ? confirmedActivities
           : activeActivities;
 
-  const pageTitle =
+  const retosLabel =
     section === "expired"
       ? "Retos caducados"
       : section === "completed"
@@ -557,13 +724,15 @@ function Board() {
           : "Retos";
 
   const helpText =
-    section === "expired"
-      ? "Retos cuya fecha límite ya venció. Se mantienen aquí para no saturar el tablero principal."
-      : section === "completed"
-        ? "Retos que ya completaste y por los que sumaste Dreamy totems."
-        : section === "confirmed"
-          ? "Retos confirmados y entregas enviadas en espera de que un administrador los marque como Completado."
-          : "Toca un reto para abrirlo y entregar tu arte sin compresión. Usa Filtrar para tipo u orden.";
+    mainTab === "actividades"
+      ? "Juega minijuegos nativos de la app para registrar tu mejor puntaje, subir en el ranking y reclamar Dreamy totems por tramo."
+      : section === "expired"
+        ? "Retos cuya fecha límite ya venció. Se mantienen aquí para no saturar el tablero principal."
+        : section === "completed"
+          ? "Retos que ya completaste y por los que sumaste Dreamy totems."
+          : section === "confirmed"
+            ? "Retos confirmados y entregas enviadas en espera de que un administrador los marque como Completado."
+            : "Toca un reto para abrirlo y entregar tu arte sin compresión. Usa Filtrar para tipo u orden.";
 
   const dynamicCapsuleLabel = getCompactBadgeLabel(typeFilter, sortBy);
   const modalParticipation = selectedActivity
@@ -574,6 +743,11 @@ function Board() {
   const hasImage = Boolean(selectedActivity?.image_url?.trim());
   const activityRepos = selectedActivity?.repositories ?? [];
   const hasRepositories = activityRepos.length > 0;
+
+  const selectedMiniDef = activeMiniActivity
+    ? MINIGAME_REGISTRY[activeMiniActivity.game_type]
+    : undefined;
+  const MiniGameComponent = selectedMiniDef?.component;
 
   const deliveryComposerNode = selectedActivity && deliveryComposerOpen && (
     <div className="space-y-4 rounded-2xl border bg-background/80 p-4">
@@ -660,7 +834,6 @@ function Board() {
     </div>
   );
 
-  // Ventana flotante con tira de repositorios al pulsar Entregar en retos con repositorios
   const repositoriesPortal =
     selectedActivity && repoDrawerOpen && typeof document !== "undefined"
       ? createPortal(
@@ -744,7 +917,6 @@ function Board() {
         )
       : null;
 
-  // Ventana flotante dedicada cuando se abre el compositor de entrega desde un reto con enlace
   const externalDeliveryPortal =
     selectedActivity && hasExternalUrl && deliveryComposerOpen && typeof document !== "undefined"
       ? createPortal(
@@ -978,24 +1150,53 @@ function Board() {
 
   return (
     <div>
+      {/* Encabezado: Retos y Actividades lado a lado, iluminando el activo */}
       <div className="relative flex items-center justify-between gap-2">
-        <div className="flex items-center gap-2">
-          {section !== "board" && (
+        <div className="flex min-w-0 items-center gap-2 sm:gap-3">
+          {mainTab === "retos" && section !== "board" && (
             <Button
               type="button"
               variant="ghost"
               size="icon"
               aria-label="Volver a retos activos"
               onClick={() => updateSearch({ vista: null })}
-              className="size-8"
+              className="size-8 shrink-0"
             >
               <ArrowLeft className="size-4" />
             </Button>
           )}
-          <h1 className="text-lg font-semibold sm:text-3xl sm:font-bold">{pageTitle}</h1>
+
+          <nav aria-label="Sección de Retos y Actividades" className="flex items-center gap-1.5 sm:gap-2">
+            <button
+              type="button"
+              onClick={() => switchMainTab("retos")}
+              className={cn(
+                "rounded-full px-3.5 py-1.5 text-lg font-semibold transition-all sm:px-4 sm:py-2 sm:text-2xl sm:font-bold",
+                mainTab === "retos"
+                  ? "bg-primary/20 text-primary shadow-[0_0_22px_color-mix(in_srgb,var(--primary)_45%,transparent)] ring-1 ring-primary/50"
+                  : "text-muted-foreground/75 hover:bg-secondary/60 hover:text-foreground",
+              )}
+            >
+              {retosLabel}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => switchMainTab("actividades")}
+              className={cn(
+                "inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-lg font-semibold transition-all sm:px-4 sm:py-2 sm:text-2xl sm:font-bold",
+                mainTab === "actividades"
+                  ? "bg-primary/20 text-primary shadow-[0_0_22px_color-mix(in_srgb,var(--primary)_45%,transparent)] ring-1 ring-primary/50"
+                  : "text-muted-foreground/75 hover:bg-secondary/60 hover:text-foreground",
+              )}
+            >
+              <Gamepad2 className="size-4 sm:size-5" />
+              Actividades
+            </button>
+          </nav>
         </div>
 
-        <div className="relative">
+        <div className="relative shrink-0">
           <Button
             type="button"
             variant="ghost"
@@ -1038,230 +1239,417 @@ function Board() {
         </div>
       )}
 
-      <div className="relative mt-4">
-        <div className="flex items-center gap-2 overflow-x-auto pb-1 no-scrollbar">
-          <button
-            type="button"
-            onClick={() => setFilterMenuOpen((prev) => !prev)}
-            className={cn(
-              "inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border px-3.5 py-1.5 text-sm font-medium transition-colors",
-              filterMenuOpen
-                ? "border-primary bg-primary/15 text-primary"
-                : "bg-card/70 hover:bg-secondary",
-            )}
-          >
-            <SlidersHorizontal className="size-3.5" />
-            Filtrar
-          </button>
+      {mainTab === "actividades" ? (
+        <div className="mt-6 space-y-5">
+          {loadingMiniActivities ? (
+            <p className="text-muted-foreground">Cargando actividades…</p>
+          ) : miniActivities.length === 0 ? (
+            <div className="rounded-2xl border border-dashed p-8 text-center text-sm text-muted-foreground">
+              Aún no hay minijuegos activos publicados en <code className="text-foreground">activities</code>.
+            </div>
+          ) : (
+            <>
+              <div className="flex gap-2 overflow-x-auto pb-1 no-scrollbar">
+                {miniActivities.map((act) => {
+                  const selected = act.id === activeMiniActivity?.id;
+                  return (
+                    <button
+                      key={act.id}
+                      type="button"
+                      onClick={() => {
+                        setActiveMiniActivity(act);
+                        setPlayingMiniGame(false);
+                        setLastScoreResult(null);
+                      }}
+                      className={cn(
+                        "shrink-0 rounded-full border px-4 py-1.5 text-sm font-medium transition-colors",
+                        selected
+                          ? "border-primary bg-primary text-primary-foreground"
+                          : "bg-card/70 text-muted-foreground hover:text-foreground",
+                      )}
+                    >
+                      {act.title}
+                    </button>
+                  );
+                })}
+              </div>
 
-          <button
-            type="button"
-            onClick={() => updateSearch({ tipo: "all", vista: null, orden: "default" })}
-            title="Restablecer a Todos"
-            className={cn(
-              "inline-flex shrink-0 items-center whitespace-nowrap rounded-full border px-3.5 py-1.5 text-sm font-medium transition-colors",
-              section === "board"
-                ? "border-primary bg-primary text-primary-foreground"
-                : "text-muted-foreground hover:text-foreground",
-            )}
-          >
-            {dynamicCapsuleLabel}
-          </button>
+              {activeMiniActivity && (
+                <div className="grid gap-5 lg:grid-cols-[1.4fr_1fr]">
+                  <div className="space-y-4 rounded-3xl border bg-card/70 p-5 backdrop-blur">
+                    <div className="flex items-start justify-between gap-3">
+                      <div>
+                        <Badge variant="secondary">
+                          {selectedMiniDef?.title ?? activeMiniActivity.game_type}
+                        </Badge>
+                        <h2 className="mt-2 text-xl font-bold">{activeMiniActivity.title}</h2>
+                        {activeMiniActivity.description && (
+                          <p className="mt-1 text-sm text-muted-foreground">
+                            {activeMiniActivity.description}
+                          </p>
+                        )}
+                      </div>
+                      <div className="rounded-2xl border bg-background/60 px-3 py-2 text-right">
+                        <p className="text-[11px] text-muted-foreground">Tu récord</p>
+                        <p className="text-lg font-bold text-primary">{myBestScore} pts</p>
+                      </div>
+                    </div>
 
-          <button
-            type="button"
-            onClick={() => openSection("confirmed")}
-            className={cn(
-              "inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border px-3.5 py-1.5 text-sm transition-colors",
-              section === "confirmed"
-                ? "border-primary bg-primary font-medium text-primary-foreground"
-                : "text-muted-foreground hover:text-foreground",
-            )}
-          >
-            <Clock className="size-3.5" />
-            Confirmado ({confirmedActivities.length})
-          </button>
+                    {playingMiniGame && MiniGameComponent ? (
+                      <Suspense
+                        fallback={
+                          <p className="py-8 text-center text-sm text-muted-foreground">
+                            Cargando minijuego…
+                          </p>
+                        }
+                      >
+                        <MiniGameComponent
+                          activityId={activeMiniActivity.id}
+                          config={activeMiniActivity.config ?? selectedMiniDef?.defaultConfig}
+                          onFinish={(payload) => submitScoreMutation.mutate(payload)}
+                        />
+                      </Suspense>
+                    ) : (
+                      <div className="space-y-3 rounded-2xl border bg-background/50 p-4">
+                        {lastScoreResult && (
+                          <p className="text-sm font-medium text-emerald-400">
+                            Última partida: {Math.round(lastScoreResult.score)} pts
+                          </p>
+                        )}
+                        <Button
+                          type="button"
+                          disabled={!MiniGameComponent || submitScoreMutation.isPending}
+                          onClick={() => setPlayingMiniGame(true)}
+                          className="w-full rounded-full bg-dream"
+                        >
+                          <Gamepad2 className="mr-2 size-4" />
+                          {submitScoreMutation.isPending
+                            ? "Guardando puntaje…"
+                            : MiniGameComponent
+                              ? myBestScore > 0
+                                ? "Jugar de nuevo"
+                                : "Jugar ahora"
+                              : "Minijuego no registrado"}
+                        </Button>
+                      </div>
+                    )}
 
-          <button
-            type="button"
-            onClick={() => openSection("completed")}
-            className={cn(
-              "inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border px-3.5 py-1.5 text-sm transition-colors",
-              section === "completed"
-                ? "border-primary bg-primary font-medium text-primary-foreground"
-                : "text-muted-foreground hover:text-foreground",
-            )}
-          >
-            <CheckCircle2 className="size-3.5" />
-            Completado ({completedActivities.length})
-          </button>
+                    {/* Recompensas por tramo */}
+                    {(activeMiniActivity.reward_tiers?.length ?? 0) > 0 && (
+                      <div className="space-y-2 border-t pt-4">
+                        <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                          Recompensas por puntaje
+                        </p>
+                        <div className="grid gap-2 sm:grid-cols-2">
+                          {activeMiniActivity.reward_tiers!.map((tier) => {
+                            const claimed = claimedTierKeys.has(tier.key);
+                            const unlocked = myBestScore >= tier.min_score;
+                            return (
+                              <div
+                                key={tier.key}
+                                className="flex items-center justify-between gap-2 rounded-2xl border bg-background/60 p-3"
+                              >
+                                <div>
+                                  <p className="text-sm font-semibold">
+                                    {tier.label ?? `${tier.min_score} pts`}
+                                  </p>
+                                  <Totems value={tier.totems} />
+                                </div>
+                                <Button
+                                  size="sm"
+                                  disabled={claimed || !unlocked || claimRewardMutation.isPending}
+                                  onClick={() => claimRewardMutation.mutate(tier.key)}
+                                  className="rounded-full"
+                                >
+                                  {claimed ? "Reclamado" : unlocked ? "Reclamar" : "Bloqueado"}
+                                </Button>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+                  </div>
 
-          <button
-            type="button"
-            onClick={() => openSection("expired")}
-            className={cn(
-              "inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border px-3.5 py-1.5 text-sm transition-colors",
-              section === "expired"
-                ? "border-primary bg-primary font-medium text-primary-foreground"
-                : "text-muted-foreground hover:text-foreground",
-            )}
-          >
-            <Archive className="size-3.5" />
-            Caducados ({expiredActivities.length})
-          </button>
+                  {/* Ranking */}
+                  <div className="space-y-3 rounded-3xl border bg-card/70 p-5 backdrop-blur">
+                    <div className="flex items-center gap-2">
+                      <Trophy className="size-4 text-amber-400" />
+                      <h3 className="text-base font-bold">Ranking</h3>
+                    </div>
+
+                    {leaderboard.length === 0 ? (
+                      <p className="py-6 text-center text-xs text-muted-foreground">
+                        Aún no hay puntajes registrados en esta actividad.
+                      </p>
+                    ) : (
+                      <div className="space-y-2">
+                        {leaderboard.map((row, idx) => {
+                          const name = cleanPlayerName(row.profiles);
+                          return (
+                            <div
+                              key={row.id}
+                              className="flex items-center justify-between gap-3 rounded-2xl border bg-background/50 px-3 py-2"
+                            >
+                              <div className="flex min-w-0 items-center gap-2.5">
+                                <span className="w-5 text-center text-xs font-bold text-muted-foreground">
+                                  #{idx + 1}
+                                </span>
+                                <UserAvatar
+                                  url={row.profiles?.avatar_url}
+                                  name={name}
+                                  className="size-8"
+                                />
+                                <span className="truncate text-sm font-medium">{name}</span>
+                              </div>
+                              <span className="shrink-0 text-sm font-bold text-primary">
+                                {row.best_score} pts
+                              </span>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
+            </>
+          )}
         </div>
+      ) : (
+        <>
+          <div className="relative mt-4">
+            <div className="flex items-center gap-2 overflow-x-auto pb-1 no-scrollbar">
+              <button
+                type="button"
+                onClick={() => setFilterMenuOpen((prev) => !prev)}
+                className={cn(
+                  "inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border px-3.5 py-1.5 text-sm font-medium transition-colors",
+                  filterMenuOpen
+                    ? "border-primary bg-primary/15 text-primary"
+                    : "bg-card/70 hover:bg-secondary",
+                )}
+              >
+                <SlidersHorizontal className="size-3.5" />
+                Filtrar
+              </button>
 
-        {filterMenuOpen && (
-          <div className="mt-2 w-64 rounded-2xl border bg-card p-2 shadow-lg">
-            <p className="px-2.5 py-1 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
-              Tipo de reto
+              <button
+                type="button"
+                onClick={() => updateSearch({ tipo: "all", vista: null, orden: "default" })}
+                title="Restablecer a Todos"
+                className={cn(
+                  "inline-flex shrink-0 items-center whitespace-nowrap rounded-full border px-3.5 py-1.5 text-sm font-medium transition-colors",
+                  section === "board"
+                    ? "border-primary bg-primary text-primary-foreground"
+                    : "text-muted-foreground hover:text-foreground",
+                )}
+              >
+                {dynamicCapsuleLabel}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => openSection("confirmed")}
+                className={cn(
+                  "inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border px-3.5 py-1.5 text-sm transition-colors",
+                  section === "confirmed"
+                    ? "border-primary bg-primary font-medium text-primary-foreground"
+                    : "text-muted-foreground hover:text-foreground",
+                )}
+              >
+                <Clock className="size-3.5" />
+                Confirmado ({confirmedActivities.length})
+              </button>
+
+              <button
+                type="button"
+                onClick={() => openSection("completed")}
+                className={cn(
+                  "inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border px-3.5 py-1.5 text-sm transition-colors",
+                  section === "completed"
+                    ? "border-primary bg-primary font-medium text-primary-foreground"
+                    : "text-muted-foreground hover:text-foreground",
+                )}
+              >
+                <CheckCircle2 className="size-3.5" />
+                Completado ({completedActivities.length})
+              </button>
+
+              <button
+                type="button"
+                onClick={() => openSection("expired")}
+                className={cn(
+                  "inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border px-3.5 py-1.5 text-sm transition-colors",
+                  section === "expired"
+                    ? "border-primary bg-primary font-medium text-primary-foreground"
+                    : "text-muted-foreground hover:text-foreground",
+                )}
+              >
+                <Archive className="size-3.5" />
+                Caducados ({expiredActivities.length})
+              </button>
+            </div>
+
+            {filterMenuOpen && (
+              <div className="mt-2 w-64 rounded-2xl border bg-card p-2 shadow-lg">
+                <p className="px-2.5 py-1 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+                  Tipo de reto
+                </p>
+                {(["all", ...ACTIVITY_TYPES] as TypeFilter[]).map((f) => {
+                  const label = f === "all" ? "Todos" : TYPE_LABEL[f];
+                  const isSelected = section === "board" && typeFilter === f;
+                  return (
+                    <button
+                      key={f}
+                      type="button"
+                      onClick={() => applyTypeFilter(f)}
+                      className={cn(
+                        "flex w-full items-center justify-between rounded-xl px-2.5 py-2 text-left text-sm transition-colors",
+                        isSelected
+                          ? "bg-primary/15 font-medium text-primary"
+                          : "hover:bg-secondary",
+                      )}
+                    >
+                      <span>{label}</span>
+                      {isSelected && <Check className="size-4" />}
+                    </button>
+                  );
+                })}
+
+                <div className="my-1.5 border-t" />
+
+                <p className="px-2.5 py-1 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+                  Ordenar por
+                </p>
+                {(
+                  [
+                    { id: "date", label: "Fecha" },
+                    { id: "name", label: "Nombre (A→Z)" },
+                    { id: "totems", label: "Cantidad de totems" },
+                  ] as const
+                ).map((opt) => {
+                  const isSelected = sortBy === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => applySort(opt.id)}
+                      className={cn(
+                        "flex w-full items-center justify-between rounded-xl px-2.5 py-2 text-left text-sm transition-colors",
+                        isSelected
+                          ? "bg-primary/15 font-medium text-primary"
+                          : "hover:bg-secondary",
+                      )}
+                    >
+                      <span>{opt.label}</span>
+                      {isSelected && <Check className="size-4" />}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
+          {isLoading && <p className="mt-10 text-muted-foreground">Cargando retos…</p>}
+
+          {!isLoading && visibleList.length === 0 && (
+            <p className="mt-10 rounded-2xl border border-dashed p-10 text-center text-muted-foreground">
+              {section === "expired"
+                ? "No hay retos caducados por ahora."
+                : section === "completed"
+                  ? "Aún no tienes retos completados."
+                  : section === "confirmed"
+                    ? "No tienes retos confirmados ni entregas pendientes de revisión."
+                    : "No hay retos activos de este tipo por ahora."}
             </p>
-            {(["all", ...ACTIVITY_TYPES] as TypeFilter[]).map((f) => {
-              const label = f === "all" ? "Todos" : TYPE_LABEL[f];
-              const isSelected = section === "board" && typeFilter === f;
-              return (
-                <button
-                  key={f}
-                  type="button"
-                  onClick={() => applyTypeFilter(f)}
-                  className={cn(
-                    "flex w-full items-center justify-between rounded-xl px-2.5 py-2 text-left text-sm transition-colors",
-                    isSelected ? "bg-primary/15 font-medium text-primary" : "hover:bg-secondary",
-                  )}
-                >
-                  <span>{label}</span>
-                  {isSelected && <Check className="size-4" />}
-                </button>
-              );
-            })}
+          )}
 
-            <div className="my-1.5 border-t" />
+          <div className="mt-6 grid gap-4 md:grid-cols-2">
+            {visibleList.map((a) => {
+              const mine = allParts.find((p) => p.activity_id === a.id && p.user_id === myId);
+              const count = allParts.filter((p) => p.activity_id === a.id).length;
+              const expired = new Date(a.deadline) < now;
 
-            <p className="px-2.5 py-1 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
-              Ordenar por
-            </p>
-            {(
-              [
-                { id: "date", label: "Fecha" },
-                { id: "name", label: "Nombre (A→Z)" },
-                { id: "totems", label: "Cantidad de totems" },
-              ] as const
-            ).map((opt) => {
-              const isSelected = sortBy === opt.id;
               return (
-                <button
-                  key={opt.id}
-                  type="button"
-                  onClick={() => applySort(opt.id)}
-                  className={cn(
-                    "flex w-full items-center justify-between rounded-xl px-2.5 py-2 text-left text-sm transition-colors",
-                    isSelected ? "bg-primary/15 font-medium text-primary" : "hover:bg-secondary",
-                  )}
+                <article
+                  key={a.id}
+                  onClick={() => openChallengeModal(a)}
+                  className="flex cursor-pointer flex-col rounded-2xl border bg-card/70 p-5 backdrop-blur transition-all hover:border-primary/50 hover:bg-card/90 active:scale-[0.99]"
+                  data-testid="activity-card"
                 >
-                  <span>{opt.label}</span>
-                  {isSelected && <Check className="size-4" />}
-                </button>
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <Badge variant="secondary">{TYPE_LABEL[a.type]}</Badge>
+                      {(a.repositories?.length ?? 0) > 0 && (
+                        <Badge variant="outline">{a.repositories!.length} repositorios</Badge>
+                      )}
+                      {expired && <Badge variant="outline">Caducado</Badge>}
+                    </div>
+                    <Totems value={a.reward} />
+                  </div>
+                  {a.image_url && (
+                    <div className="mt-3 overflow-hidden rounded-xl border bg-black/25">
+                      <img
+                        src={a.image_url}
+                        alt={a.title}
+                        loading="lazy"
+                        className="h-40 w-full object-cover"
+                      />
+                    </div>
+                  )}
+                  <h2 className="mt-3 text-xl font-semibold">{a.title}</h2>
+                  <p className="mt-1 flex-1 text-sm text-muted-foreground">{a.description}</p>
+                  <div className="mt-4 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground">
+                    <span
+                      className={cn("inline-flex items-center gap-1", expired && "text-destructive")}
+                    >
+                      <CalendarClock className="size-3.5" /> {expired ? "Cerró" : "Límite"}:{" "}
+                      {formatDate(a.deadline)}
+                    </span>
+                    <span className="inline-flex items-center gap-1">
+                      <Users className="size-3.5" /> {count} participantes
+                    </span>
+                  </div>
+                  <div className="mt-4 flex items-center justify-between gap-3">
+                    {mine ? (
+                      <>
+                        <Badge className="bg-primary/20 text-primary hover:bg-primary/20">
+                          <Check className="mr-1 size-3" /> {getParticipationBadgeText(mine.status)}
+                        </Badge>
+                        {mine.status === "confirmed" && !expired && (
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              leave.mutate(mine.id);
+                            }}
+                          >
+                            Cancelar
+                          </Button>
+                        )}
+                      </>
+                    ) : (
+                      <Button
+                        size="sm"
+                        className="rounded-full bg-dream"
+                        disabled={expired || join.isPending}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          join.mutate(a.id);
+                        }}
+                      >
+                        {expired ? "Reto cerrado" : "Confirmar participación"}
+                      </Button>
+                    )}
+                  </div>
+                </article>
               );
             })}
           </div>
-        )}
-      </div>
-
-      {isLoading && <p className="mt-10 text-muted-foreground">Cargando retos…</p>}
-
-      {!isLoading && visibleList.length === 0 && (
-        <p className="mt-10 rounded-2xl border border-dashed p-10 text-center text-muted-foreground">
-          {section === "expired"
-            ? "No hay retos caducados por ahora."
-            : section === "completed"
-              ? "Aún no tienes retos completados."
-              : section === "confirmed"
-                ? "No tienes retos confirmados ni entregas pendientes de revisión."
-                : "No hay retos activos de este tipo por ahora."}
-        </p>
+        </>
       )}
-
-      <div className="mt-6 grid gap-4 md:grid-cols-2">
-        {visibleList.map((a) => {
-          const mine = allParts.find((p) => p.activity_id === a.id && p.user_id === myId);
-          const count = allParts.filter((p) => p.activity_id === a.id).length;
-          const expired = new Date(a.deadline) < now;
-
-          return (
-            <article
-              key={a.id}
-              onClick={() => openChallengeModal(a)}
-              className="flex cursor-pointer flex-col rounded-2xl border bg-card/70 p-5 backdrop-blur transition-all hover:border-primary/50 hover:bg-card/90 active:scale-[0.99]"
-              data-testid="activity-card"
-            >
-              <div className="flex items-start justify-between gap-3">
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <Badge variant="secondary">{TYPE_LABEL[a.type]}</Badge>
-                  {(a.repositories?.length ?? 0) > 0 && (
-                    <Badge variant="outline">{a.repositories!.length} repositorios</Badge>
-                  )}
-                  {expired && <Badge variant="outline">Caducado</Badge>}
-                </div>
-                <Totems value={a.reward} />
-              </div>
-              {a.image_url && (
-                <div className="mt-3 overflow-hidden rounded-xl border bg-black/25">
-                  <img
-                    src={a.image_url}
-                    alt={a.title}
-                    loading="lazy"
-                    className="h-40 w-full object-cover"
-                  />
-                </div>
-              )}
-              <h2 className="mt-3 text-xl font-semibold">{a.title}</h2>
-              <p className="mt-1 flex-1 text-sm text-muted-foreground">{a.description}</p>
-              <div className="mt-4 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground">
-                <span className={cn("inline-flex items-center gap-1", expired && "text-destructive")}>
-                  <CalendarClock className="size-3.5" /> {expired ? "Cerró" : "Límite"}:{" "}
-                  {formatDate(a.deadline)}
-                </span>
-                <span className="inline-flex items-center gap-1">
-                  <Users className="size-3.5" /> {count} participantes
-                </span>
-              </div>
-              <div className="mt-4 flex items-center justify-between gap-3">
-                {mine ? (
-                  <>
-                    <Badge className="bg-primary/20 text-primary hover:bg-primary/20">
-                      <Check className="mr-1 size-3" /> {getParticipationBadgeText(mine.status)}
-                    </Badge>
-                    {mine.status === "confirmed" && !expired && (
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          leave.mutate(mine.id);
-                        }}
-                      >
-                        Cancelar
-                      </Button>
-                    )}
-                  </>
-                ) : (
-                  <Button
-                    size="sm"
-                    className="rounded-full bg-dream"
-                    disabled={expired || join.isPending}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      join.mutate(a.id);
-                    }}
-                  >
-                    {expired ? "Reto cerrado" : "Confirmar participación"}
-                  </Button>
-                )}
-              </div>
-            </article>
-          );
-        })}
-      </div>
 
       {modalPortal}
       {repositoriesPortal}
