@@ -484,7 +484,7 @@ function ActivitiesAdmin() {
           className={cn(
             "shrink-0 whitespace-nowrap rounded-full border px-4 py-2 text-xs font-semibold transition-colors",
             subTab === "active"
-              ? "border-amber-400/70 bg-amber-500/20 text-amber-200"
+              ? "border-primary bg-primary text-primary-foreground"
               : "border-border/70 bg-secondary/40 text-muted-foreground hover:text-foreground",
           )}
         >
@@ -497,7 +497,7 @@ function ActivitiesAdmin() {
           className={cn(
             "shrink-0 whitespace-nowrap rounded-full border px-4 py-2 text-xs font-semibold transition-colors",
             subTab === "expired"
-              ? "border-amber-400/70 bg-amber-500/20 text-amber-200"
+              ? "border-primary bg-primary text-primary-foreground"
               : "border-border/70 bg-secondary/40 text-muted-foreground hover:text-foreground",
           )}
         >
@@ -510,7 +510,7 @@ function ActivitiesAdmin() {
           className={cn(
             "shrink-0 whitespace-nowrap rounded-full border px-4 py-2 text-xs font-semibold transition-colors",
             subTab === "participations"
-              ? "border-amber-400/70 bg-amber-500/20 text-amber-200"
+              ? "border-primary bg-primary text-primary-foreground"
               : "border-border/70 bg-secondary/40 text-muted-foreground hover:text-foreground",
           )}
         >
