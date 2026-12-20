@@ -265,6 +265,8 @@ function ChatRoomPage() {
   const galleryInputRef = useRef<HTMLInputElement>(null);
   const groupAvatarInputRef = useRef<HTMLInputElement>(null);
   const personalBgInputRef = useRef<HTMLInputElement>(null);
+  const messagesContainerRef = useRef<HTMLDivElement>(null);
+  const didInitialScrollRef = useRef(false);
   const bottomRef = useRef<HTMLDivElement>(null);
   const lastTapRef = useRef<{ id: string; time: number } | null>(null);
   const layerStackRef = useRef<LayerKind[]>([]);
@@ -472,6 +474,31 @@ function ChatRoomPage() {
     },
   });
 
+  const { data: remoteMemberPrefs } = useQuery({
+    queryKey: ["chat-member-prefs", conversationId, myId],
+    enabled: Boolean(myId),
+    queryFn: async () => {
+      const { data, error } = await supabase
+        .from("conversation_members")
+        .select("chat_bg_url")
+        .eq("conversation_id", conversationId)
+        .eq("user_id", myId!)
+        .maybeSingle();
+      if (error) return null;
+      return (data as { chat_bg_url?: string | null } | null) ?? null;
+    },
+  });
+
+  useEffect(() => {
+    const remoteBg = remoteMemberPrefs?.chat_bg_url?.trim() || null;
+    if (remoteBg) {
+      setPersonalBgUrl(remoteBg);
+      if (typeof window !== "undefined") {
+        localStorage.setItem(`dreamy_chat_bg_${conversationId}`, remoteBg);
+      }
+    }
+  }, [remoteMemberPrefs?.chat_bg_url, conversationId]);
+
   const groupMembers = useMemo(
     () => members.filter((m) => convMemberIds.includes(m.id)),
     [members, convMemberIds],
@@ -578,8 +605,31 @@ function ChatRoomPage() {
   }, [messages, myId, conversationId, retentionLimit, qc]);
 
   useEffect(() => {
-    bottomRef.current?.scrollIntoView({ behavior: "smooth" });
-  }, [messages.length, previewUrl]);
+    didInitialScrollRef.current = false;
+  }, [conversationId]);
+
+  useEffect(() => {
+    if (isLoading || messages.length === 0) return;
+    const container = messagesContainerRef.current;
+    const scrollToBottom = (behavior: ScrollBehavior) => {
+      if (container) {
+        container.scrollTo({ top: container.scrollHeight, behavior });
+      } else {
+        bottomRef.current?.scrollIntoView({ behavior });
+      }
+    };
+
+    if (!didInitialScrollRef.current) {
+      didInitialScrollRef.current = true;
+      requestAnimationFrame(() => {
+        scrollToBottom("auto");
+        requestAnimationFrame(() => scrollToBottom("auto"));
+      });
+      return;
+    }
+
+    scrollToBottom("smooth");
+  }, [messages.length, previewUrl, isLoading, conversationId]);
 
   const sendMessage = useMutation({
     mutationFn: async (retryFailedMsg?: MessageRow) => {
@@ -839,6 +889,27 @@ function ChatRoomPage() {
     },
   });
 
+  async function persistPersonalBg(nextUrl: string | null) {
+    setPersonalBgUrl(nextUrl);
+    if (typeof window !== "undefined") {
+      if (nextUrl) localStorage.setItem(`dreamy_chat_bg_${conversationId}`, nextUrl);
+      else localStorage.removeItem(`dreamy_chat_bg_${conversationId}`);
+    }
+    if (!myId) return;
+    const { error } = await supabase
+      .from("conversation_members")
+      .update({ chat_bg_url: nextUrl })
+      .eq("conversation_id", conversationId)
+      .eq("user_id", myId);
+    if (error) {
+      toast.info(
+        "Fondo guardado en este dispositivo (agrega chat_bg_url en Supabase para sincronizar).",
+      );
+    } else {
+      qc.invalidateQueries({ queryKey: ["chat-member-prefs", conversationId, myId] });
+    }
+  }
+
   async function handleGroupAvatarUpload(file: File) {
     if (!isAdmin || conversation?.type !== "group") return;
     if (!file.type.startsWith("image/")) {
@@ -906,10 +977,7 @@ function ChatRoomPage() {
         });
       }
 
-      setPersonalBgUrl(finalUrl);
-      if (typeof window !== "undefined") {
-        localStorage.setItem(`dreamy_chat_bg_${conversationId}`, finalUrl);
-      }
+      await persistPersonalBg(finalUrl);
       toast.success("Fondo personal actualizado (HD comprimido)");
     } catch {
       toast.error("No se pudo aplicar el fondo personal.");
@@ -920,10 +988,7 @@ function ChatRoomPage() {
   }
 
   function handleClearPersonalBg() {
-    setPersonalBgUrl(null);
-    if (typeof window !== "undefined") {
-      localStorage.removeItem(`dreamy_chat_bg_${conversationId}`);
-    }
+    void persistPersonalBg(null);
     toast.success("Fondo personal eliminado");
   }
 
@@ -936,6 +1001,16 @@ function ChatRoomPage() {
   function handleBackToMessages() {
     layerStackRef.current = [];
     navigate({ to: "/mensajes" });
+  }
+
+  function openFullMemberProfile(userId: string) {
+    layerStackRef.current = [];
+    setMenuOpen(false);
+    setMessageMenuOpen(false);
+    setMiniProfileOpen(false);
+    requestAnimationFrame(() => {
+      void navigate({ to: "/miembros/$userId", params: { userId } });
+    });
   }
 
   function handleDoubleTapMessage(msg: MessageRow, e: PointerEvent<HTMLDivElement>) {
@@ -1003,7 +1078,6 @@ function ChatRoomPage() {
           />
           <DialogTitle className="sr-only">{headerMeta.title}</DialogTitle>
 
-          {/* Encabezado con z-40 para que el menú de 3 puntos nunca quede detrás de las burbujas */}
           {messageMenuOpen && selectedMessage ? (
             <header className="relative z-40 flex shrink-0 items-center justify-between gap-2 border-b bg-card/95 px-2 py-2.5 backdrop-blur">
               <div className="flex min-w-0 items-center gap-2">
@@ -1238,7 +1312,6 @@ function ChatRoomPage() {
             </header>
           )}
 
-          {/* Ventana flotante cerca del mensaje seleccionado al hacer doble toque */}
           {messageMenuOpen && selectedMessage && floatingAnchor && (
             <div
               style={{ top: floatingAnchor.top, left: floatingAnchor.left }}
@@ -1257,8 +1330,10 @@ function ChatRoomPage() {
             </div>
           )}
 
-          {/* Área de mensajes */}
-          <div className="relative z-10 flex-1 space-y-2 overflow-y-auto bg-transparent px-3 py-3">
+          <div
+            ref={messagesContainerRef}
+            className="relative z-10 flex-1 space-y-2 overflow-y-auto bg-transparent px-3 py-3"
+          >
             {isLoading ? (
               <p className="py-10 text-center text-sm text-muted-foreground">Cargando mensajes…</p>
             ) : messages.length === 0 ? (
@@ -1402,7 +1477,6 @@ function ChatRoomPage() {
             <div ref={bottomRef} />
           </div>
 
-          {/* Previsualización HD */}
           {previewUrl && selectedFile && (
             <div className="relative z-20 mx-3 mb-2 shrink-0 space-y-2.5 rounded-3xl border bg-card/95 p-3 shadow-lg backdrop-blur">
               <div className="flex items-center justify-between gap-2">
@@ -1445,7 +1519,6 @@ function ChatRoomPage() {
             </div>
           )}
 
-          {/* Compositor inferior */}
           <div
             className={cn(
               "relative z-20 shrink-0 px-3 py-2.5 backdrop-blur",
@@ -1516,7 +1589,6 @@ function ChatRoomPage() {
         </DialogContent>
       </Dialog>
 
-      {/* Confirmación para eliminar mensaje */}
       <Dialog
         open={confirmDeleteOpen}
         onOpenChange={(o) => {
@@ -1552,7 +1624,6 @@ function ChatRoomPage() {
         </DialogContent>
       </Dialog>
 
-      {/* Editar mensaje */}
       <Dialog
         open={editModalOpen}
         onOpenChange={(o) => {
@@ -1580,7 +1651,6 @@ function ChatRoomPage() {
         </DialogContent>
       </Dialog>
 
-      {/* Mini-perfil */}
       <Dialog
         open={miniProfileOpen}
         onOpenChange={(o) => {
@@ -1610,10 +1680,7 @@ function ChatRoomPage() {
                 <Button
                   type="button"
                   variant="outline"
-                  onClick={() => {
-                    closeLayer("miniProfile");
-                    navigate({ to: "/miembros/$userId", params: { userId: targetProfileId } });
-                  }}
+                  onClick={() => openFullMemberProfile(targetProfileId)}
                   className="rounded-full"
                 >
                   <ExternalLink className="mr-1.5 size-3.5" />
@@ -1708,7 +1775,6 @@ function ChatRoomPage() {
         </DialogContent>
       </Dialog>
 
-      {/* Selector de temas desde public.themes + fondo personal */}
       <Dialog
         open={themePickerOpen}
         onOpenChange={(o) => {
@@ -1788,7 +1854,6 @@ function ChatRoomPage() {
         </DialogContent>
       </Dialog>
 
-      {/* Ajustes del grupo a pantalla completa */}
       <Dialog
         open={groupSettingsOpen}
         onOpenChange={(o) => {
@@ -1984,7 +2049,6 @@ function ChatRoomPage() {
               </div>
             )}
 
-            {/* Lista de miembros (mínimo 5 visibles + despliegue vertical) */}
             <div className="space-y-2 rounded-2xl border bg-card/60 p-3">
               <div className="flex items-center justify-between">
                 <span className="text-xs font-semibold text-muted-foreground">
@@ -2033,7 +2097,6 @@ function ChatRoomPage() {
         </DialogContent>
       </Dialog>
 
-      {/* Modal: Añadir miembros al grupo */}
       <Dialog
         open={addMembersOpen}
         onOpenChange={(o) => {
