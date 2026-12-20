@@ -5,19 +5,25 @@ import type { Database } from "@/integrations/supabase/types";
 export type Theme = Database["public"]["Tables"]["themes"]["Row"] & {
   /** 5.ª opción de color: tono difuso para tarjetas, modales y superficies (opcional). */
   surface_color?: string | null;
+  /** Indica si el tema tiene variantes explícitas de día/noche. */
+  supports_variants?: boolean | null;
+  day_variant?: Record<string, string> | null;
+  night_variant?: Record<string, string> | null;
 };
 export type AppSettings = Database["public"]["Tables"]["app_settings"]["Row"];
 
 export const settingsQuery = queryOptions({
   queryKey: ["app-settings"],
-  queryFn: async () => (await supabase.from("app_settings").select("*").eq("id", 1).maybeSingle()).data,
+  queryFn: async () =>
+    (await supabase.from("app_settings").select("*").eq("id", 1).maybeSingle()).data,
   staleTime: 60_000,
 });
 export const useSettings = () => useQuery(settingsQuery);
 
 export const themesQuery = queryOptions({
   queryKey: ["themes"],
-  queryFn: async () => (await supabase.from("themes").select("*").order("created_at")).data ?? [],
+  queryFn: async () =>
+    (await supabase.from("themes").select("*").order("created_at")).data ?? [],
 });
 export const useThemes = () => useQuery(themesQuery);
 
@@ -26,6 +32,15 @@ export const tagsQuery = queryOptions({
   queryFn: async () => (await supabase.from("tags").select("*").order("name")).data ?? [],
 });
 export const useTags = () => useQuery(tagsQuery);
+
+/** Determina si un tema tiene versión diurna usable sin forzar adaptación. */
+export function themeHasDayVariant(t: Theme | null | undefined): boolean {
+  if (!t) return true;
+  if (t.supports_variants === false) return false;
+  const day = t.day_variant;
+  if (!day || typeof day !== "object") return Boolean(t.supports_variants);
+  return Boolean(day.bg || day.card || day.primary || day.background_color || day.surface_color);
+}
 
 /** Uploads an image to a private bucket and returns a long-lived signed URL. */
 export async function uploadImage(
@@ -56,7 +71,13 @@ const THEME_VARS = [
   "--background",
   "--card",
   "--popover",
+  "--secondary",
+  "--muted",
+  "--sidebar",
   "--dream-surface",
+  "--gradient-from",
+  "--gradient-to",
+  "--card-scrim",
 ] as const;
 
 /** Applies a theme's colors to the whole document (dialogs included). Null restores the default palette. */
@@ -67,33 +88,54 @@ export function applyTheme(t: Theme | null | undefined) {
   if (!t) {
     THEME_VARS.forEach((v) => root.removeProperty(v));
     body.removeProperty("background-image");
+    body.removeProperty("background-size");
+    body.removeProperty("background-attachment");
     return;
   }
+
+  const bgHex = t.background_color;
+  const surfaceHex = t.surface_color?.trim() || bgHex;
+
   root.setProperty("--primary", t.primary_color);
   root.setProperty("--ring", t.primary_color);
   root.setProperty("--primary-glow", t.glow_color);
   root.setProperty("--accent", t.accent_color);
-  root.setProperty("--background", t.background_color);
+  root.setProperty("--background", bgHex);
 
-  const surfaceHex = t.surface_color?.trim();
-  if (surfaceHex) {
-    root.setProperty("--secondary", `color-mix(in oklab, ${surfaceHex} 75%, ${t.primary_color} 12%)`);
-root.setProperty("--muted", `color-mix(in oklab, ${surfaceHex} 68%, ${t.background_color})`);
-root.setProperty("--sidebar", surfaceHex);
+  // Degradados fundidos con el fondo y superficie del tema (sin teñir con --primary)
+  root.setProperty("--gradient-from", bgHex);
+  root.setProperty("--gradient-to", surfaceHex);
+  root.setProperty(
+    "--card-scrim",
+    `linear-gradient(180deg, transparent 0%, color-mix(in oklab, ${surfaceHex} 55%, transparent) 52%, color-mix(in oklab, ${surfaceHex} 95%, transparent) 100%)`,
+  );
+
+  if (t.surface_color?.trim()) {
+    root.setProperty("--card", surfaceHex);
+    root.setProperty("--popover", surfaceHex);
+    root.setProperty("--dream-surface", surfaceHex);
+    root.setProperty("--sidebar", surfaceHex);
+    root.setProperty("--secondary", `color-mix(in oklab, ${surfaceHex} 88%, ${bgHex} 12%)`);
+    root.setProperty("--muted", `color-mix(in oklab, ${surfaceHex} 72%, ${bgHex} 28%)`);
   } else {
     root.removeProperty("--dream-surface");
     root.removeProperty("--card");
     root.removeProperty("--popover");
+    root.removeProperty("--secondary");
+    root.removeProperty("--muted");
+    root.removeProperty("--sidebar");
   }
 
   if (t.background_url) {
     body.setProperty(
       "background-image",
-      `linear-gradient(color-mix(in oklab, ${t.background_color} 70%, transparent), color-mix(in oklab, ${t.background_color} 85%, transparent)), url("${t.background_url}")`,
+      `linear-gradient(color-mix(in oklab, ${bgHex} 72%, transparent), color-mix(in oklab, ${bgHex} 88%, transparent)), url("${t.background_url}")`,
     );
     body.setProperty("background-size", "cover");
     body.setProperty("background-attachment", "fixed");
   } else {
     body.removeProperty("background-image");
+    body.removeProperty("background-size");
+    body.removeProperty("background-attachment");
   }
 }
