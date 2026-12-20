@@ -566,6 +566,7 @@ function ThemesCard() {
 
   const activeField = THEME_COLOR_FIELDS.find((item) => item.key === pickerKey) ?? null;
   const editActiveField = THEME_COLOR_FIELDS.find((item) => item.key === editPickerKey) ?? null;
+  const isAnyPickerOpen = activeField !== null || editActiveField !== null;
 
   return (
     <section className={card}>
@@ -691,7 +692,7 @@ function ThemesCard() {
               className={cn(
                 "inline-flex items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-xs font-semibold",
                 editingVariant === "day"
-                  ? "border-amber-400/80 bg-amber-500/20 text-amber-200"
+                  ? "border-primary bg-primary text-primary-foreground"
                   : "bg-secondary/40 text-muted-foreground",
               )}
             >
@@ -703,7 +704,7 @@ function ThemesCard() {
               className={cn(
                 "inline-flex items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-xs font-semibold",
                 editingVariant === "night"
-                  ? "border-sky-400/80 bg-sky-500/20 text-sky-200"
+                  ? "border-primary bg-primary text-primary-foreground"
                   : "bg-secondary/40 text-muted-foreground",
               )}
             >
@@ -842,8 +843,25 @@ function ThemesCard() {
       </div>
 
       {/* Modal para editar colores, variantes e imagen de fondo de un tema existente */}
-      <Dialog open={editingTheme !== null} onOpenChange={(o) => !o && setEditingTheme(null)}>
-        <DialogContent className="max-h-[86dvh] w-[calc(100vw-1.5rem)] max-w-lg overflow-y-auto rounded-3xl">
+      <Dialog
+        open={editingTheme !== null}
+        onOpenChange={(o) => {
+          if (!o && !isAnyPickerOpen) setEditingTheme(null);
+        }}
+      >
+        <DialogContent
+          inert={editActiveField !== null}
+          onInteractOutside={(e) => {
+            if (editActiveField !== null) e.preventDefault();
+          }}
+          onPointerDownOutside={(e) => {
+            if (editActiveField !== null) e.preventDefault();
+          }}
+          className={cn(
+            "max-h-[86dvh] w-[calc(100vw-1.5rem)] max-w-lg overflow-y-auto rounded-3xl",
+            editActiveField !== null && "pointer-events-none select-none overflow-hidden",
+          )}
+        >
           <DialogHeader>
             <DialogTitle>Editar tema</DialogTitle>
           </DialogHeader>
@@ -887,7 +905,7 @@ function ThemesCard() {
                     className={cn(
                       "inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-semibold",
                       editVariantTab === "day"
-                        ? "border-amber-400/80 bg-amber-500/20 text-amber-200"
+                        ? "border-primary bg-primary text-primary-foreground"
                         : "bg-secondary/40 text-muted-foreground",
                     )}
                   >
@@ -899,7 +917,7 @@ function ThemesCard() {
                     className={cn(
                       "inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-semibold",
                       editVariantTab === "night"
-                        ? "border-sky-400/80 bg-sky-500/20 text-sky-200"
+                        ? "border-primary bg-primary text-primary-foreground"
                         : "bg-secondary/40 text-muted-foreground",
                     )}
                   >
@@ -1047,7 +1065,7 @@ function DefaultDayNightBubbleCard() {
             className={cn(
               "inline-flex items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-xs font-semibold",
               tab === "day"
-                ? "border-amber-400/80 bg-amber-500/20 text-amber-200"
+                ? "border-primary bg-primary text-primary-foreground"
                 : "bg-secondary/40 text-muted-foreground",
             )}
           >
@@ -1059,7 +1077,7 @@ function DefaultDayNightBubbleCard() {
             className={cn(
               "inline-flex items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-xs font-semibold",
               tab === "night"
-                ? "border-sky-400/80 bg-sky-500/20 text-sky-200"
+                ? "border-primary bg-primary text-primary-foreground"
                 : "bg-secondary/40 text-muted-foreground",
             )}
           >
