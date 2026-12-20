@@ -33,9 +33,15 @@ export const Route = createFileRoute("/_authenticated/miembros_/$userId")({
   head: () => ({
     meta: [
       { title: "Perfil de artista — Dreamy & Artist" },
-      { name: "description", content: "Explora el perfil, tags, totems y retos de un miembro de Dreamy & Artist." },
+      {
+        name: "description",
+        content: "Explora el perfil, tags, totems y retos de un miembro de Dreamy & Artist.",
+      },
       { property: "og:title", content: "Perfil de artista — Dreamy & Artist" },
-      { property: "og:description", content: "Explora el perfil, tags, totems y retos de un miembro de Dreamy & Artist." },
+      {
+        property: "og:description",
+        content: "Explora el perfil, tags, totems y retos de un miembro de Dreamy & Artist.",
+      },
       { property: "og:type", content: "website" },
       { name: "twitter:card", content: "summary" },
     ],
@@ -66,7 +72,11 @@ type TotemLogItem = {
 
 function makeGlyph({ text }: { text: string }) {
   return function G({ className }: { className?: string }) {
-    return <span className={cn("inline-grid place-items-center text-[10px] font-bold", className)}>{text}</span>;
+    return (
+      <span className={cn("inline-grid place-items-center text-[10px] font-bold", className)}>
+        {text}
+      </span>
+    );
   };
 }
 
@@ -74,8 +84,18 @@ const SOCIALS = [
   { key: "instagram", label: "Instagram", icon: Instagram, base: "https://instagram.com/" },
   { key: "tiktok", label: "TikTok", icon: makeGlyph({ text: "TT" }), base: "https://tiktok.com/@" },
   { key: "x", label: "X", icon: makeGlyph({ text: "X" }), base: "https://x.com/" },
-  { key: "artstation", label: "ArtStation", icon: makeGlyph({ text: "AS" }), base: "https://artstation.com/" },
-  { key: "behance", label: "Behance", icon: makeGlyph({ text: "Be" }), base: "https://behance.net/" },
+  {
+    key: "artstation",
+    label: "ArtStation",
+    icon: makeGlyph({ text: "AS" }),
+    base: "https://artstation.com/",
+  },
+  {
+    key: "behance",
+    label: "Behance",
+    icon: makeGlyph({ text: "Be" }),
+    base: "https://behance.net/",
+  },
   { key: "web", label: "Portafolio", icon: Globe, base: "https://" },
 ];
 
@@ -84,6 +104,23 @@ function socialHref(key: string, value: string) {
   if (/^https?:\/\//i.test(v)) return v;
   const base = SOCIALS.find((s) => s.key === key)?.base ?? "https://";
   return base + (key === "web" ? v : v.replace(/^@/, ""));
+}
+
+function resolveBannerBlur(
+  profile: Record<string, unknown>,
+  userId: string,
+): number {
+  if (typeof profile.banner_blur === "number" && Number.isFinite(profile.banner_blur)) {
+    return Math.min(5, Math.max(0, profile.banner_blur));
+  }
+  if (typeof window !== "undefined") {
+    const savedLocal = localStorage.getItem(`dreamy_banner_blur_${userId}`);
+    if (savedLocal !== null) {
+      const parsed = Number(savedLocal);
+      if (Number.isFinite(parsed)) return Math.min(5, Math.max(0, parsed));
+    }
+  }
+  return 1;
 }
 
 function MemberDetailPage() {
@@ -106,12 +143,12 @@ function MemberDetailPage() {
         { data: participations },
         { data: totemLogs },
       ] = await Promise.all([
+        supabase.from("profiles").select("*").eq("id", userId).single(),
         supabase
-          .from("profiles")
-          .select("*")
-          .eq("id", userId)
-          .single(),
-        supabase.from("user_roles").select("user_id").eq("user_id", userId).eq("role", "admin"),
+          .from("user_roles")
+          .select("user_id")
+          .eq("user_id", userId)
+          .eq("role", "admin"),
         supabase.from("profile_tags").select("tags(id, name)").eq("user_id", userId),
         supabase
           .from("participations")
@@ -153,6 +190,7 @@ function MemberDetailPage() {
           display_name?: string | null;
           avatar_url?: string | null;
           banner_url?: string | null;
+          banner_blur?: number | null;
           bio?: string | null;
           socials?: Record<string, string> | null;
           instagram_handle?: string | null;
@@ -458,6 +496,7 @@ function MemberDetailPage() {
   }
 
   const { profile, isAdmin, tags, participations, totemLogs } = data;
+  const bannerBlur = resolveBannerBlur(profile, userId);
   const savedSocials = (profile.socials as Record<string, string> | null) ?? {};
   const activeSocials = SOCIALS.filter((s) => savedSocials[s.key]?.trim());
   const squareItems =
@@ -499,17 +538,24 @@ function MemberDetailPage() {
         </Button>
       </div>
 
-      {/* Tarjeta principal con banner difuminado fundido */}
-      <section className="relative overflow-hidden rounded-3xl border bg-card/70 backdrop-blur">
-        <div className="relative h-36 w-full overflow-hidden bg-gradient-to-br from-primary/35 via-secondary/70 to-card sm:h-44">
+      {/* Tarjeta principal con banner difuminado dinámico y degradado hacia la tarjeta */}
+      <section className="relative overflow-hidden rounded-3xl border bg-card/85 backdrop-blur">
+        <div className="relative h-36 w-full overflow-hidden bg-muted sm:h-44">
           {profile.banner_url && (
             <img
               src={profile.banner_url}
               alt={`Banner de @${profile.username}`}
-              className="h-full w-full scale-105 object-cover blur-[1.5px]"
+              style={{ filter: `blur(${bannerBlur * 1.5}px)` }}
+              className="h-full w-full scale-105 object-cover transition-[filter] duration-150"
             />
           )}
-          <div className="pointer-events-none absolute inset-0 bg-gradient-to-b from-black/15 via-card/55 to-card" />
+          <div
+            className="pointer-events-none absolute inset-0"
+            style={{
+              backgroundImage:
+                "var(--card-scrim, linear-gradient(180deg, transparent 0%, color-mix(in srgb, var(--card) 55%, transparent) 52%, var(--card) 100%))",
+            }}
+          />
         </div>
 
         <div className="relative z-10 -mt-10 space-y-4 px-5 pb-6">
@@ -549,7 +595,6 @@ function MemberDetailPage() {
             )}
           </div>
 
-          {/* Contadores en orden: Amigos, Totems, Me gusta */}
           <div className="grid grid-cols-3 gap-1.5 text-[11px] sm:text-xs">
             <div className="flex min-w-0 items-center justify-center gap-1 rounded-full border bg-secondary/65 px-2 py-1.5">
               <Users className="size-3.5 shrink-0 text-muted-foreground" />
@@ -570,7 +615,6 @@ function MemberDetailPage() {
             </div>
           </div>
 
-          {/* Botón de solicitud de amistad debajo del conteo de amigos/totems/me gusta */}
           {!isSelf && myId && (
             <div className="flex flex-wrap items-center gap-2 pt-0.5">
               {areFriends ? (
@@ -631,12 +675,10 @@ function MemberDetailPage() {
             </div>
           )}
 
-          {/* Descripción debajo */}
           {profile.bio && (
             <p className="whitespace-pre-line text-sm text-muted-foreground">{profile.bio}</p>
           )}
 
-          {/* Redes sociales */}
           {activeSocials.length > 0 && (
             <div className="flex flex-wrap gap-2">
               {activeSocials.map((s) => (
@@ -653,7 +695,6 @@ function MemberDetailPage() {
             </div>
           )}
 
-          {/* Título Tags y solo los activados */}
           <div className="space-y-2 pt-1">
             <p className="text-sm font-medium">Tags</p>
             {tags.length > 0 ? (
@@ -674,8 +715,7 @@ function MemberDetailPage() {
         </div>
       </section>
 
-      {/* Burbuja de contenido con 5 íconos */}
-      <section className="space-y-4 rounded-3xl border bg-card/70 p-4 backdrop-blur sm:p-6">
+      <section className="space-y-4 rounded-3xl border bg-card/85 p-4 backdrop-blur sm:p-6">
         <div
           className="grid grid-cols-5 gap-1 rounded-2xl bg-secondary/60 p-1.5"
           data-no-swipe="true"
@@ -854,7 +894,6 @@ function MemberDetailPage() {
         )}
       </section>
 
-      {/* Cuadro de diálogo estilo Moore al oprimir una publicación (sin X por defecto) */}
       <Dialog open={Boolean(selectedPost)} onOpenChange={(open) => !open && setSelectedPost(null)}>
         <DialogContent className="flex h-[93dvh] w-full max-w-2xl flex-col overflow-hidden rounded-3xl border bg-card/95 p-0 text-foreground shadow-2xl [&>button]:hidden">
           <DialogTitle className="sr-only">
@@ -862,7 +901,7 @@ function MemberDetailPage() {
           </DialogTitle>
 
           <div className="flex-1 space-y-4 overflow-y-auto p-3 sm:p-5">
-            <div className="relative overflow-hidden rounded-2xl border bg-black/30">
+            <div className="relative overflow-hidden rounded-2xl border bg-background/60">
               {selectedPostSrc ? (
                 <img
                   src={selectedPostSrc}
@@ -888,55 +927,57 @@ function MemberDetailPage() {
             {selectedPost && (
               <>
                 <div className="grid grid-cols-3 gap-1.5 rounded-2xl border bg-secondary/45 p-2">
-  <button
-    type="button"
-    disabled={togglePostLike.isPending}
-    onClick={() => togglePostLike.mutate(selectedPost.id)}
-    className={cn(
-      "inline-flex min-w-0 items-center justify-center gap-1 whitespace-nowrap rounded-full border px-2 py-2 text-[11px] font-semibold transition-colors sm:px-3.5 sm:text-xs",
-      selectedLikedByMe
-        ? "border-rose-500/40 bg-rose-500/15 text-rose-400"
-        : "bg-background/70 text-foreground hover:bg-background",
-    )}
-  >
-    <Heart className={cn("size-3.5 shrink-0", selectedLikedByMe && "fill-current")} />
-    <span className="truncate">Me gusta</span>
-    <span className="font-bold">{selectedPostLikesCount}</span>
-  </button>
+                  <button
+                    type="button"
+                    disabled={togglePostLike.isPending}
+                    onClick={() => togglePostLike.mutate(selectedPost.id)}
+                    className={cn(
+                      "inline-flex min-w-0 items-center justify-center gap-1 whitespace-nowrap rounded-full border px-2 py-2 text-[11px] font-semibold transition-colors sm:px-3.5 sm:text-xs",
+                      selectedLikedByMe
+                        ? "border-rose-500/40 bg-rose-500/15 text-rose-400"
+                        : "bg-background/70 text-foreground hover:bg-background",
+                    )}
+                  >
+                    <Heart className={cn("size-3.5 shrink-0", selectedLikedByMe && "fill-current")} />
+                    <span className="truncate">Me gusta</span>
+                    <span className="font-bold">{selectedPostLikesCount}</span>
+                  </button>
 
-  {selectedPostSrc ? (
-    <button
-      type="button"
-      onClick={() =>
-        downloadImage(
-          selectedPostSrc,
-          selectedPost.title || "publicacion-moore",
-        )
-      }
-      className="inline-flex min-w-0 items-center justify-center gap-1 whitespace-nowrap rounded-full border bg-background/70 px-2 py-2 text-[11px] font-semibold text-foreground transition-colors hover:bg-background sm:px-3.5 sm:text-xs"
-    >
-      <Download className="size-3.5 shrink-0" />
-      <span className="truncate">Descargar</span>
-    </button>
-  ) : (
-    <div />
-  )}
+                  {selectedPostSrc ? (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        downloadImage(
+                          selectedPostSrc,
+                          selectedPost.title || "publicacion-moore",
+                        )
+                      }
+                      className="inline-flex min-w-0 items-center justify-center gap-1 whitespace-nowrap rounded-full border bg-background/70 px-2 py-2 text-[11px] font-semibold text-foreground transition-colors hover:bg-background sm:px-3.5 sm:text-xs"
+                    >
+                      <Download className="size-3.5 shrink-0" />
+                      <span className="truncate">Descargar</span>
+                    </button>
+                  ) : (
+                    <div />
+                  )}
 
-  <button
-    type="button"
-    disabled={togglePostSave.isPending}
-    onClick={() => togglePostSave.mutate(selectedPost.id)}
-    className={cn(
-      "inline-flex min-w-0 items-center justify-center gap-1 whitespace-nowrap rounded-full px-2 py-2 text-[11px] font-bold transition-colors sm:px-4 sm:text-xs",
-      selectedSavedByMe
-        ? "bg-primary text-primary-foreground"
-        : "bg-dream text-primary-foreground shadow-sm",
-    )}
-  >
-    <Bookmark className={cn("size-3.5 shrink-0", selectedSavedByMe && "fill-current")} />
-    <span className="truncate">{selectedSavedByMe ? "Guardado" : "Guardar"}</span>
-  </button>
-</div>
+                  <button
+                    type="button"
+                    disabled={togglePostSave.isPending}
+                    onClick={() => togglePostSave.mutate(selectedPost.id)}
+                    className={cn(
+                      "inline-flex min-w-0 items-center justify-center gap-1 whitespace-nowrap rounded-full px-2 py-2 text-[11px] font-bold transition-colors sm:px-4 sm:text-xs",
+                      selectedSavedByMe
+                        ? "bg-primary text-primary-foreground"
+                        : "bg-dream text-primary-foreground shadow-sm",
+                    )}
+                  >
+                    <Bookmark
+                      className={cn("size-3.5 shrink-0", selectedSavedByMe && "fill-current")}
+                    />
+                    <span className="truncate">{selectedSavedByMe ? "Guardado" : "Guardar"}</span>
+                  </button>
+                </div>
 
                 {(selectedPost.title || selectedDescText) && (
                   <div className="space-y-1.5 rounded-2xl border bg-secondary/35 p-4">
