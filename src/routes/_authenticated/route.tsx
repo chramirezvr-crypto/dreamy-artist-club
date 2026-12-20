@@ -10,7 +10,14 @@ import { toast } from "sonner";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { INSTAGRAM_RULE, cleanInstagram } from "@/lib/dreamy";
-import { applyTheme, useThemes } from "@/lib/branding";
+import { useThemes } from "@/lib/branding";
+import {
+  applyThemeEngine,
+  installGlobalThemeListener,
+  readUserThemeSettings,
+  type CommunityTheme,
+  type ThemeVariant,
+} from "@/lib/theme-engine";
 import { AvisosModal } from "@/components/dreamy/avisos-modal";
 import {
   getStoredNavStyle,
@@ -52,7 +59,9 @@ function Layout() {
   // Estado de transición horizontal en <main>
   const [dragX, setDragX] = useState(0);
   const [isDragging, setIsDragging] = useState(false);
-  const [routeAnim, setRouteAnim] = useState<"idle" | "exit-left" | "exit-right" | "enter-left" | "enter-right">("idle");
+  const [routeAnim, setRouteAnim] = useState<
+    "idle" | "exit-left" | "exit-right" | "enter-left" | "enter-right"
+  >("idle");
 
   const swipeRef = useRef<{
     startX: number;
@@ -65,6 +74,10 @@ function Layout() {
     axis: null,
     ignore: false,
   });
+
+  useEffect(() => {
+    return installGlobalThemeListener();
+  }, []);
 
   useEffect(() => {
     const syncStyle = () => setNavStyle(getStoredNavStyle());
@@ -126,7 +139,9 @@ function Layout() {
   }, [latestAnnouncement]);
 
   useEffect(() => {
-    setRouteAnim((prev) => (prev === "exit-left" ? "enter-right" : prev === "exit-right" ? "enter-left" : "idle"));
+    setRouteAnim((prev) =>
+      prev === "exit-left" ? "enter-right" : prev === "exit-right" ? "enter-left" : "idle",
+    );
     const timer = setTimeout(() => setRouteAnim("idle"), 190);
     return () => clearTimeout(timer);
   }, [pathname]);
@@ -137,12 +152,34 @@ function Layout() {
     localStorage.setItem("dreamy_last_seen_aviso", Date.now().toString());
   }
 
-  const themeId = me?.profile.theme_id;
-  const theme = themes?.find((t) => t.id === themeId);
+  // Hidrata el motor de temas con los temas de la comunidad sin resetearlos al desmontar
   useEffect(() => {
-    applyTheme(theme);
-    return () => applyTheme(null);
-  }, [theme]);
+    const settings = readUserThemeSettings();
+    const mappedThemes: CommunityTheme[] = (themes ?? []).map((t) => {
+      const row = t as Record<string, unknown>;
+      return {
+        id: String(row.id),
+        name: String(row.name ?? "Tema"),
+        supportsVariants: Boolean(row.supports_variants),
+        day: (row.day_variant as ThemeVariant | undefined) ?? undefined,
+        night: (row.night_variant as ThemeVariant | undefined) ?? undefined,
+        bg: (row.background_color as string | undefined) ?? undefined,
+        card:
+          (row.surface_color as string | undefined) ??
+          (row.background_color as string | undefined),
+        primary: (row.primary_color as string | undefined) ?? undefined,
+        background_url: (row.background_url as string | null | undefined) ?? null,
+      };
+    });
+
+    applyThemeEngine({
+      settings: {
+        ...settings,
+        selectedThemeId: settings.selectedThemeId ?? me?.profile.theme_id ?? null,
+      },
+      themes: mappedThemes,
+    });
+  }, [themes, me?.profile.theme_id]);
 
   async function signOut() {
     await queryClient.cancelQueries();
@@ -243,8 +280,12 @@ function Layout() {
       <div className="flex min-h-screen items-center justify-center px-5">
         <div className="w-full max-w-sm space-y-4 rounded-3xl border bg-card/70 p-6 text-center">
           <h1 className="text-2xl font-bold">Tu cuenta ha sido suspendida</h1>
-          <p className="text-muted-foreground">Motivo: {me.profile.ban_reason || "Infracción de normas"}</p>
-          <Button onClick={signOut} className="w-full rounded-full">Cerrar sesión</Button>
+          <p className="text-muted-foreground">
+            Motivo: {me.profile.ban_reason || "Infracción de normas"}
+          </p>
+          <Button onClick={signOut} className="w-full rounded-full">
+            Cerrar sesión
+          </Button>
         </div>
       </div>
     );
@@ -258,7 +299,9 @@ function Layout() {
           <p className="text-sm text-muted-foreground">
             Intenta de nuevo en 24 horas, por ahora ponte en contacto con los administradores mediante Instagram.
           </p>
-          <Button onClick={signOut} className="w-full rounded-full">Cerrar sesión</Button>
+          <Button onClick={signOut} className="w-full rounded-full">
+            Cerrar sesión
+          </Button>
         </div>
       </div>
     );
@@ -272,7 +315,9 @@ function Layout() {
           <p className="text-sm text-muted-foreground">
             Tu cuenta está pendiente de aprobación por los administradores. En cuanto sea validada podrás ingresar a los retos y actividades.
           </p>
-          <Button onClick={signOut} variant="outline" className="w-full rounded-full">Cerrar sesión</Button>
+          <Button onClick={signOut} variant="outline" className="w-full rounded-full">
+            Cerrar sesión
+          </Button>
         </div>
       </div>
     );
@@ -300,7 +345,7 @@ function Layout() {
 
   return (
     <div className={cn("min-h-screen overflow-x-clip sm:pb-8", isBubble ? "pb-28" : "pb-24")}>
-      <header className="sticky top-0 z-20 border-b bg-background/70 backdrop-blur">
+      <header className="sticky top-0 z-20 border-b bg-card/85 backdrop-blur">
         <div className="mx-auto flex max-w-5xl items-center justify-between gap-3 px-4 py-3">
           <Link to="/principal" className="shrink-0">
             <Logo className="whitespace-nowrap text-lg" />
@@ -360,16 +405,12 @@ function Layout() {
         <Outlet />
       </main>
 
-      <AvisosModal
-        open={avisosOpen}
-        onOpenChange={setAvisosOpen}
-        isAdmin={me?.isAdmin}
-      />
+      <AvisosModal open={avisosOpen} onOpenChange={setAvisosOpen} isAdmin={me?.isAdmin} />
 
       {isBubble ? (
         <nav
           aria-label="Navegación inferior"
-          className="fixed inset-x-3 bottom-4 z-20 mx-auto flex max-w-lg items-center justify-around rounded-full border bg-background/85 px-1.5 py-1.5 shadow-xl backdrop-blur-md sm:hidden"
+          className="fixed inset-x-3 bottom-4 z-20 mx-auto flex max-w-lg items-center justify-around rounded-full border bg-card/90 px-1.5 py-1.5 shadow-xl backdrop-blur-md sm:hidden"
         >
           {MAIN_NAV_LINKS.map((l) => (
             <Link
@@ -386,7 +427,7 @@ function Layout() {
       ) : (
         <nav
           aria-label="Navegación inferior"
-          className="fixed inset-x-0 bottom-0 z-20 flex justify-around border-t bg-background/90 py-2 backdrop-blur sm:hidden"
+          className="fixed inset-x-0 bottom-0 z-20 flex justify-around border-t bg-card/95 py-2 backdrop-blur sm:hidden"
         >
           {MAIN_NAV_LINKS.map((l) => (
             <Link
@@ -418,10 +459,17 @@ function InstagramRequired({ userId, onSignOut }: { userId: string; onSignOut: (
       return;
     }
     setBusy(true);
-    const { error } = await supabase.from("profiles").update({ instagram_handle: ig }).eq("id", userId);
+    const { error } = await supabase
+      .from("profiles")
+      .update({ instagram_handle: ig })
+      .eq("id", userId);
     setBusy(false);
     if (error) {
-      toast.error(error.code === "23505" ? "Esta cuenta de Instagram ya está registrada en la comunidad." : "No pudimos guardar tu Instagram.");
+      toast.error(
+        error.code === "23505"
+          ? "Esta cuenta de Instagram ya está registrada en la comunidad."
+          : "No pudimos guardar tu Instagram.",
+      );
       return;
     }
     toast.success("¡Listo! Gracias.");
@@ -432,13 +480,25 @@ function InstagramRequired({ userId, onSignOut }: { userId: string; onSignOut: (
     <div className="flex min-h-screen items-center justify-center px-5">
       <form onSubmit={save} className="w-full max-w-sm space-y-4 rounded-3xl border bg-card/70 p-6">
         <h1 className="text-2xl font-bold">Falta tu Instagram</h1>
-        <p className="text-sm text-muted-foreground">Para seguir en la comunidad necesitamos tu cuenta de Instagram. Así los admins saben quién forma parte del grupo.</p>
+        <p className="text-sm text-muted-foreground">
+          Para seguir en la comunidad necesitamos tu cuenta de Instagram. Así los admins saben quién forma parte del grupo.
+        </p>
         <div className="space-y-2">
           <Label htmlFor="ig-required">Cuenta de Instagram</Label>
-          <Input id="ig-required" value={value} onChange={(e) => setValue(e.target.value)} placeholder="@tu_usuario" autoCapitalize="none" />
+          <Input
+            id="ig-required"
+            value={value}
+            onChange={(e) => setValue(e.target.value)}
+            placeholder="@tu_usuario"
+            autoCapitalize="none"
+          />
         </div>
-        <Button type="submit" disabled={busy} className="w-full rounded-full bg-dream">Guardar</Button>
-        <Button type="button" variant="ghost" className="w-full" onClick={onSignOut}>Cerrar sesión</Button>
+        <Button type="submit" disabled={busy} className="w-full rounded-full bg-dream">
+          Guardar
+        </Button>
+        <Button type="button" variant="ghost" className="w-full" onClick={onSignOut}>
+          Cerrar sesión
+        </Button>
       </form>
     </div>
   );
