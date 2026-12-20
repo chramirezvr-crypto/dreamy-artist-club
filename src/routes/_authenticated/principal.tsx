@@ -117,23 +117,23 @@ function PrincipalPage() {
   const greetingName = cleanGreetingName(me?.profile);
 
   return (
-    <div className="space-y-7">
+    <div className="w-full max-w-full space-y-7 overflow-x-clip">
       {/* Saludo superior sin @ */}
-      <div>
-        <h1 className="text-2xl font-bold tracking-tight sm:text-3xl">
+      <div className="min-w-0">
+        <h1 className="truncate text-2xl font-bold tracking-tight sm:text-3xl">
           Hola, {greetingName}
         </h1>
       </div>
 
       {/* Burbuja deslizable horizontal de Miembros estilo historias */}
-      <section className="space-y-3" data-no-swipe="true">
-        <div className="flex items-center justify-between">
+      <section className="min-w-0 space-y-3" data-no-swipe="true">
+        <div className="flex items-center justify-between gap-2">
           <div className="inline-flex items-center rounded-full border bg-secondary/60 px-3.5 py-1 text-xs font-semibold text-foreground">
             Miembros
           </div>
           <Link
             to="/miembros"
-            className="inline-flex items-center gap-1 text-xs font-medium text-muted-foreground hover:text-foreground"
+            className="inline-flex shrink-0 items-center gap-1 text-xs font-medium text-muted-foreground hover:text-foreground"
           >
             Ver todos <ChevronRight className="size-3.5" />
           </Link>
@@ -175,16 +175,16 @@ function PrincipalPage() {
         </div>
       </section>
 
-      {/* Sección Tableros: cuadrícula 2x2 con 4 imágenes recientes y nombre abajo a la izquierda */}
-      <section className="space-y-3" data-no-swipe="true">
-        <div className="flex items-center justify-between">
+      {/* Sección Tableros: cuadrícula 2x2 con 4 imágenes recientes y degradado estilo Moore */}
+      <section className="min-w-0 space-y-3" data-no-swipe="true">
+        <div className="flex items-center justify-between gap-2">
           <div className="inline-flex items-center gap-1.5 rounded-full border bg-secondary/60 px-3.5 py-1 text-xs font-semibold text-foreground">
             <Layers className="size-3.5" />
             Tableros
           </div>
           <Link
             to="/moore"
-            className="inline-flex items-center gap-1 text-xs font-medium text-muted-foreground hover:text-foreground"
+            className="inline-flex shrink-0 items-center gap-1 text-xs font-medium text-muted-foreground hover:text-foreground"
           >
             Ver Moore <ChevronRight className="size-3.5" />
           </Link>
@@ -231,8 +231,24 @@ function PrincipalPage() {
                     })}
                   </div>
 
-                  <div className="pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/80 via-black/40 to-transparent p-3 pt-8">
-                    <p className="truncate text-sm font-bold text-white">{b.name}</p>
+                  {/* Degradado inferior mejorado (oscuro intermedio + resplandor sutil del tema en la base) */}
+                  <div
+                    className="pointer-events-none absolute inset-x-0 bottom-0 h-2/5"
+                    style={{
+                      background:
+                        "linear-gradient(180deg, transparent 0%, rgba(10,14,15,0.68) 46%, rgba(10,14,15,0.92) 78%, color-mix(in srgb, var(--primary, #14b8a6) 42%, #0a0e0f) 100%)",
+                    }}
+                  />
+                  <div
+                    className="pointer-events-none absolute inset-x-0 bottom-0 h-16 opacity-65 blur-xl"
+                    style={{
+                      background:
+                        "radial-gradient(ellipse at 50% 100%, color-mix(in srgb, var(--accent, #2dd4bf) 55%, transparent), transparent 72%)",
+                    }}
+                  />
+
+                  <div className="pointer-events-none relative z-10 -mt-12 flex h-12 items-end p-3">
+                    <p className="truncate text-sm font-bold text-white drop-shadow">{b.name}</p>
                   </div>
                 </button>
               );
@@ -242,14 +258,14 @@ function PrincipalPage() {
       </section>
 
       {/* Sección Próximas actividades */}
-      <section className="space-y-3">
-        <div className="flex items-center justify-between">
+      <section className="min-w-0 space-y-3">
+        <div className="flex items-center justify-between gap-2">
           <div className="inline-flex items-center rounded-full border bg-secondary/60 px-3.5 py-1 text-xs font-semibold text-foreground">
             Próximas actividades
           </div>
           <Link
             to="/retos"
-            className="inline-flex items-center gap-1 text-xs font-medium text-muted-foreground hover:text-foreground"
+            className="inline-flex shrink-0 items-center gap-1 text-xs font-medium text-muted-foreground hover:text-foreground"
           >
             Ver todos <ChevronRight className="size-3.5" />
           </Link>
@@ -260,30 +276,36 @@ function PrincipalPage() {
             No hay próximas actividades programadas por ahora.
           </div>
         ) : (
-          <div className="grid gap-3 sm:grid-cols-2">
+          <div className="grid w-full min-w-0 gap-3 sm:grid-cols-2">
             {upcomingActivities.map((act) => (
               <button
                 key={act.id}
                 type="button"
                 onClick={() => navigate({ to: "/retos" })}
                 className={cn(
-                  "flex flex-col justify-between rounded-3xl border bg-card/70 p-4 text-left backdrop-blur transition-all hover:border-primary/50 hover:bg-card/90 active:scale-[0.99]",
+                  "flex w-full min-w-0 flex-col justify-between overflow-hidden rounded-3xl border bg-card/70 p-4 text-left backdrop-blur transition-all hover:border-primary/50 hover:bg-card/90 active:scale-[0.99]",
                 )}
               >
-                <div>
-                  <div className="flex items-center justify-between gap-2">
-                    <Badge variant="secondary">{TYPE_LABEL[act.type]}</Badge>
-                    <Totems value={act.reward} />
+                <div className="min-w-0">
+                  <div className="flex min-w-0 items-center justify-between gap-2">
+                    <Badge variant="secondary" className="shrink-0">
+                      {TYPE_LABEL[act.type]}
+                    </Badge>
+                    <div className="shrink-0">
+                      <Totems value={act.reward} />
+                    </div>
                   </div>
-                  <h2 className="mt-2.5 truncate text-base font-bold">{act.title}</h2>
+                  <h2 className="mt-2.5 break-words text-base font-bold leading-snug">
+                    {act.title}
+                  </h2>
                   {act.description && (
-                    <p className="mt-1 line-clamp-2 text-xs text-muted-foreground">
+                    <p className="mt-1 line-clamp-2 break-words text-xs text-muted-foreground">
                       {act.description}
                     </p>
                   )}
                 </div>
 
-                <div className="mt-3 flex items-center gap-1.5 text-xs text-muted-foreground">
+                <div className="mt-3 flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
                   <CalendarClock className="size-3.5 shrink-0" />
                   <span className="truncate">Límite: {formatDate(act.deadline)}</span>
                 </div>
