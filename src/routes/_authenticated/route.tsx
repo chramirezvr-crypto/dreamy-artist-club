@@ -13,8 +13,10 @@ import { INSTAGRAM_RULE, cleanInstagram } from "@/lib/dreamy";
 import { useThemes } from "@/lib/branding";
 import {
   applyThemeEngine,
+  canAdaptThemeToDay,
   installGlobalThemeListener,
   readUserThemeSettings,
+  writeUserThemeSettings,
   type CommunityTheme,
   type ThemeVariant,
 } from "@/lib/theme-engine";
@@ -172,11 +174,22 @@ function Layout() {
       };
     });
 
+    const effectiveSettings = {
+      ...settings,
+      selectedThemeId: settings.selectedThemeId ?? me?.profile.theme_id ?? null,
+    };
+
+    // Si el usuario tenía modo claro guardado en un tema sin variante diurna, lo corregimos a oscuro
+    const dayCheck = canAdaptThemeToDay(effectiveSettings, undefined, mappedThemes);
+    if (effectiveSettings.mode === "light" && !dayCheck.allowed) {
+      const fixed = { ...effectiveSettings, mode: "dark" as const };
+      writeUserThemeSettings(fixed);
+      applyThemeEngine({ settings: fixed, themes: mappedThemes });
+      return;
+    }
+
     applyThemeEngine({
-      settings: {
-        ...settings,
-        selectedThemeId: settings.selectedThemeId ?? me?.profile.theme_id ?? null,
-      },
+      settings: effectiveSettings,
       themes: mappedThemes,
     });
   }, [themes, me?.profile.theme_id]);
