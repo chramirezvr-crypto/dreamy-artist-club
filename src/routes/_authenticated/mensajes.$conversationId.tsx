@@ -265,6 +265,8 @@ function ChatRoomPage() {
   const galleryInputRef = useRef<HTMLInputElement>(null);
   const groupAvatarInputRef = useRef<HTMLInputElement>(null);
   const personalBgInputRef = useRef<HTMLInputElement>(null);
+  const messagesContainerRef = useRef<HTMLDivElement>(null);
+  const didInitialScrollRef = useRef(false);
   const bottomRef = useRef<HTMLDivElement>(null);
   const lastTapRef = useRef<{ id: string; time: number } | null>(null);
   const layerStackRef = useRef<LayerKind[]>([]);
@@ -578,8 +580,31 @@ function ChatRoomPage() {
   }, [messages, myId, conversationId, retentionLimit, qc]);
 
   useEffect(() => {
-    bottomRef.current?.scrollIntoView({ behavior: "smooth" });
-  }, [messages.length, previewUrl]);
+    didInitialScrollRef.current = false;
+  }, [conversationId]);
+
+  useEffect(() => {
+    if (isLoading || messages.length === 0) return;
+    const scrollToBottom = (behavior: ScrollBehavior) => {
+      const el = messagesContainerRef.current;
+      if (el) {
+        el.scrollTo({ top: el.scrollHeight, behavior });
+      } else {
+        bottomRef.current?.scrollIntoView({ behavior });
+      }
+    };
+
+    if (!didInitialScrollRef.current) {
+      didInitialScrollRef.current = true;
+      requestAnimationFrame(() => {
+        scrollToBottom("auto");
+        requestAnimationFrame(() => scrollToBottom("auto"));
+      });
+      return;
+    }
+
+    scrollToBottom("smooth");
+  }, [messages.length, previewUrl, isLoading, conversationId]);
 
   const sendMessage = useMutation({
     mutationFn: async (retryFailedMsg?: MessageRow) => {
@@ -938,6 +963,16 @@ function ChatRoomPage() {
     navigate({ to: "/mensajes" });
   }
 
+  function openFullMemberProfile(userId: string) {
+    layerStackRef.current = [];
+    setMenuOpen(false);
+    setMessageMenuOpen(false);
+    setMiniProfileOpen(false);
+    requestAnimationFrame(() => {
+      void navigate({ to: "/miembros/$userId", params: { userId } });
+    });
+  }
+
   function handleDoubleTapMessage(msg: MessageRow, e: PointerEvent<HTMLDivElement>) {
     const now = Date.now();
     const prev = lastTapRef.current;
@@ -1258,7 +1293,10 @@ function ChatRoomPage() {
           )}
 
           {/* Área de mensajes */}
-          <div className="relative z-10 flex-1 space-y-2 overflow-y-auto bg-transparent px-3 py-3">
+          <div
+            ref={messagesContainerRef}
+            className="relative z-10 flex-1 space-y-2 overflow-y-auto bg-transparent px-3 py-3"
+          >
             {isLoading ? (
               <p className="py-10 text-center text-sm text-muted-foreground">Cargando mensajes…</p>
             ) : messages.length === 0 ? (
@@ -1610,10 +1648,7 @@ function ChatRoomPage() {
                 <Button
                   type="button"
                   variant="outline"
-                  onClick={() => {
-                    closeLayer("miniProfile");
-                    navigate({ to: "/miembros/$userId", params: { userId: targetProfileId } });
-                  }}
+                  onClick={() => openFullMemberProfile(targetProfileId)}
                   className="rounded-full"
                 >
                   <ExternalLink className="mr-1.5 size-3.5" />
