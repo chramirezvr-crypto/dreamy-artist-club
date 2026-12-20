@@ -114,6 +114,64 @@ function relativeLuminance(hex: string): number {
   );
 }
 
+export function getAllAvailableThemes(extraThemes?: CommunityTheme[]): CommunityTheme[] {
+  const remote = extraThemes ?? cachedRemoteThemes;
+  return [...BUILTIN_BW_THEMES, ...remote];
+}
+
+export function resolveSelectedTheme(
+  settings: UserThemeSettings,
+  defaults?: Partial<AdminThemeDefaults>,
+  extraThemes?: CommunityTheme[],
+): CommunityTheme {
+  const allThemes = getAllAvailableThemes(extraThemes);
+  const localDefaults = readLocalDefaultsAndBubble();
+  const mergedDefaults: Partial<AdminThemeDefaults> = {
+    ...localDefaults,
+    ...cachedRemoteDefaults,
+    ...(defaults ?? {}),
+  };
+
+  return (
+    allThemes.find((t) => t.id === settings.selectedThemeId) ??
+    allThemes.find(
+      (t) =>
+        t.id ===
+        (settings.mode === "light"
+          ? mergedDefaults.defaultDayThemeId
+          : mergedDefaults.defaultNightThemeId),
+    ) ??
+    allThemes.find((t) => t.id === mergedDefaults.defaultChatThemeId) ??
+    BUILTIN_BW_THEMES[0]
+  );
+}
+
+/** Indica si el tema activo tiene versión diurna habilitada para cambiar a modo claro. */
+export function canAdaptThemeToDay(
+  settings?: UserThemeSettings,
+  defaults?: Partial<AdminThemeDefaults>,
+  extraThemes?: CommunityTheme[],
+): { allowed: boolean; reason: string; theme: CommunityTheme } {
+  const s = settings ?? readUserThemeSettings();
+  const theme = resolveSelectedTheme(s, defaults, extraThemes);
+  const hasDayVariant = Boolean(
+    theme.supportsVariants &&
+      theme.day &&
+      (theme.day.bg || theme.day.card || theme.day.primary),
+  );
+
+  if (theme.id === "builtin-bw" || hasDayVariant) {
+    return { allowed: true, reason: "", theme };
+  }
+
+  return {
+    allowed: false,
+    reason:
+      "Este tema no tiene versión diurna; no se puede adaptar al modo claro.",
+    theme,
+  };
+}
+
 export function readUserThemeSettings(): UserThemeSettings {
   if (typeof window === "undefined") return DEFAULT_USER_THEME_SETTINGS;
   try {
@@ -183,7 +241,6 @@ export function applyThemeEngine(params?: {
 }) {
   if (typeof document === "undefined") return;
   const settings = params?.settings ?? readUserThemeSettings();
-  const themes = params?.themes ?? cachedRemoteThemes;
   const localDefaults = readLocalDefaultsAndBubble();
   const defaults: Partial<AdminThemeDefaults> = {
     ...localDefaults,
@@ -192,20 +249,18 @@ export function applyThemeEngine(params?: {
   };
   const now = params?.now ?? new Date();
 
-  const effectiveMode = resolveEffectiveMode(settings, now);
-  const allThemes = [...BUILTIN_BW_THEMES, ...themes];
+  let effectiveMode = resolveEffectiveMode(settings, now);
+  const chosen = resolveSelectedTheme(settings, defaults, params?.themes);
 
-  const chosen =
-    allThemes.find((t) => t.id === settings.selectedThemeId) ??
-    allThemes.find(
-      (t) =>
-        t.id ===
-        (effectiveMode === "light"
-          ? defaults.defaultDayThemeId
-          : defaults.defaultNightThemeId),
-    ) ??
-    allThemes.find((t) => t.id === defaults.defaultChatThemeId) ??
-    BUILTIN_BW_THEMES[0];
+  // Si el tema no soporta variantes y está en modo claro, evitamos buguear su paleta
+  const hasDayVariant = Boolean(
+    chosen.supportsVariants &&
+      chosen.day &&
+      (chosen.day.bg || chosen.day.card || chosen.day.primary),
+  );
+  if (effectiveMode === "light" && chosen.id !== "builtin-bw" && !hasDayVariant) {
+    effectiveMode = "dark";
+  }
 
   const modeBubble =
     effectiveMode === "light"
@@ -217,26 +272,27 @@ export function applyThemeEngine(params?: {
       ? (chosen.day ?? BUILTIN_BW_THEMES[0].day!)
       : (chosen.night ?? BUILTIN_BW_THEMES[0].night!)
     : {
-        bg: chosen.bg ?? (effectiveMode === "light" ? "#ececef" : "#0b0b0c"),
-        card: chosen.card ?? (effectiveMode === "light" ? "#f8f8fa" : "#141416"),
-        primary: chosen.primary ?? (effectiveMode === "light" ? "#18181b" : "#f4f4f5"),
+        bg: chosen.bg ?? "#0b0b0c",
+        card: chosen.card ?? "#141416",
+        primary: chosen.primary ?? "#f4f4f5",
         background_url: chosen.background_url ?? null,
       };
 
   const root = document.documentElement;
   root.classList.toggle("dark", effectiveMode === "dark");
   root.dataset.themeMode = effectiveMode;
+  root.dataset.themeSupportsDay = chosen.id === "builtin-bw" || hasDayVariant ? "true" : "false";
 
   const baseBg =
-    modeBubble?.bg ??
     variant.bg ??
+    modeBubble?.bg ??
     (effectiveMode === "light" ? "#ececef" : "#0b0b0c");
 
   const surfaceCard =
     settings.surfaceMode === "custom"
       ? settings.customSurfaceHex
-      : (modeBubble?.card ??
-        variant.card ??
+      : (variant.card ??
+        modeBubble?.card ??
         (effectiveMode === "light" ? "#f8f8fa" : "#141416"));
 
   const isLightSurface = relativeLuminance(surfaceCard) > 0.55;
@@ -260,7 +316,15 @@ export function applyThemeEngine(params?: {
   root.style.setProperty("--border", variant.border ?? borderHex);
   root.style.setProperty("--input", borderHex);
 
-  const primaryHex = modeBubble?.primary ?? variant.primary;
+  // Degradados fundidos con el fondo/superficie del tema (no con el botón)
+  root.style.setProperty("--gradient-from", baseBg);
+  root.style.setProperty("--gradient-to", surfaceCard);
+  root.style.setProperty(
+    "--card-scrim",
+    `linear-gradient(180deg, transparent 0%, color-mix(in srgb, ${surfaceCard} 55%, transparent) 52%, color-mix(in srgb, ${surfaceCard} 94%, transparent) 100%)`,
+  );
+
+  const primaryHex = variant.primary ?? modeBubble?.primary;
   if (primaryHex) {
     const isLightPrimary = relativeLuminance(primaryHex) > 0.6;
     root.style.setProperty("--primary", primaryHex);
@@ -268,16 +332,15 @@ export function applyThemeEngine(params?: {
     root.style.setProperty("--ring", primaryHex);
   }
 
-  // Adopta los colores del tema en vez de un amarillo fijo
   root.style.setProperty("--totem-bg", secondaryBg);
   root.style.setProperty("--totem-fg", ink);
   root.style.setProperty("--totem-border", primaryHex ?? borderHex);
 
   const effectiveWallpaper =
     settings.wallpaperUrl ||
-    modeBubble?.background_url ||
     variant.background_url ||
     chosen.background_url ||
+    modeBubble?.background_url ||
     null;
 
   root.dataset.wallpaperActive = effectiveWallpaper ? "true" : "false";
