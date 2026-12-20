@@ -535,9 +535,8 @@ function ProfilePage() {
 
   return (
     <div className="space-y-4">
-      {/* Tarjeta principal con banner difuminado configurable (0 a 5) */}
-      <section className="relative overflow-hidden rounded-3xl border bg-card/70 backdrop-blur">
-        <div className="relative h-36 w-full overflow-hidden bg-gradient-to-br from-primary/35 via-secondary/70 to-card sm:h-44">
+      <section className="relative overflow-hidden rounded-3xl border bg-card/85 backdrop-blur">
+        <div className="relative h-36 w-full overflow-hidden bg-muted sm:h-44">
           {bannerUrl && (
             <img
               src={bannerUrl}
@@ -546,7 +545,13 @@ function ProfilePage() {
               className="h-full w-full scale-105 object-cover transition-[filter] duration-150"
             />
           )}
-          <div className="pointer-events-none absolute inset-0 bg-gradient-to-b from-black/15 via-card/55 to-card" />
+          <div
+            className="pointer-events-none absolute inset-0"
+            style={{
+              backgroundImage:
+                "var(--card-scrim, linear-gradient(180deg, transparent 0%, color-mix(in srgb, var(--card) 55%, transparent) 52%, var(--card) 100%))",
+            }}
+          />
 
           <input
             ref={bannerRef}
@@ -566,7 +571,6 @@ function ProfilePage() {
             {uploadingBanner ? "Subiendo…" : "Banner"}
           </button>
 
-          {/* Dos íconos circulares apilados: Lápiz (Editor de perfil) arriba de Tuerca (Ajustes) */}
           <div className="absolute right-3 top-3 z-10 flex flex-col gap-2" data-no-swipe="true">
             <button
               type="button"
@@ -637,7 +641,6 @@ function ProfilePage() {
             )}
           </div>
 
-          {/* Contadores alineados en fila: Amigos, Totems y Me gusta */}
           <div className="grid grid-cols-3 gap-1.5 text-xs">
             <div className="flex min-w-0 items-center justify-center gap-1 rounded-full border bg-secondary/65 px-2.5 py-1.5">
               <Users className="size-3.5 shrink-0 text-muted-foreground" />
@@ -661,12 +664,10 @@ function ProfilePage() {
             </div>
           </div>
 
-          {/* Descripción debajo de los contadores */}
           {me.profile.bio && (
             <p className="whitespace-pre-line text-sm text-muted-foreground">{me.profile.bio}</p>
           )}
 
-          {/* Redes sociales en su formato actual */}
           {SOCIALS.some((x) => savedSocials[x.key]) && (
             <div className="flex flex-wrap gap-2">
               {SOCIALS.filter((x) => savedSocials[x.key]).map((x) => (
@@ -683,7 +684,6 @@ function ProfilePage() {
             </div>
           )}
 
-          {/* Título Tags y solo los tags activados */}
           <div className="space-y-2 pt-1">
             <p className="text-sm font-medium">Tags</p>
             {enabledTags.length > 0 ? (
@@ -704,8 +704,7 @@ function ProfilePage() {
         </div>
       </section>
 
-      {/* Burbuja de contenido con 5 íconos */}
-      <section className="space-y-4 rounded-3xl border bg-card/70 p-4 backdrop-blur sm:p-6">
+      <section className="space-y-4 rounded-3xl border bg-card/85 p-4 backdrop-blur sm:p-6">
         <div
           className="grid grid-cols-5 gap-1 rounded-2xl bg-secondary/60 p-1.5"
           data-no-swipe="true"
@@ -781,7 +780,6 @@ function ProfilePage() {
           </button>
         </div>
 
-        {/* Primeros 3 íconos: cuadrícula cuadrada; al oprimir abre cuadro de diálogo estilo Moore */}
         {(activeTab === "posts" || activeTab === "liked" || activeTab === "saved") && (
           <div>
             {squareItems.length ? (
@@ -823,7 +821,6 @@ function ProfilePage() {
           </div>
         )}
 
-        {/* 4to ícono: Mis retos en lista vertical */}
         {activeTab === "challenges" && (
           <div>
             <h2 className="text-lg font-semibold">Mis retos</h2>
@@ -847,7 +844,6 @@ function ProfilePage() {
           </div>
         )}
 
-        {/* 5to ícono: Historial de totems en lista vertical */}
         {activeTab === "totems" && (
           <div>
             <h2 className="text-lg font-semibold">Historial de totems</h2>
@@ -885,8 +881,7 @@ function ProfilePage() {
         )}
       </section>
 
-      {/* Cerrar sesión separado de la barra de contenido */}
-      <section className="rounded-3xl border bg-card/70 p-4 backdrop-blur">
+      <section className="rounded-3xl border bg-card/85 p-4 backdrop-blur">
         <Button
           type="button"
           variant="outline"
@@ -899,7 +894,6 @@ function ProfilePage() {
         </Button>
       </section>
 
-      {/* Cuadro de diálogo estilo Moore al oprimir una publicación (sin X por defecto) */}
       <Dialog open={Boolean(selectedPost)} onOpenChange={(open) => !open && setSelectedPost(null)}>
         <DialogContent className="flex h-[93dvh] w-full max-w-2xl flex-col overflow-hidden rounded-3xl border bg-card/95 p-0 text-foreground shadow-2xl [&>button]:hidden">
           <DialogTitle className="sr-only">
@@ -907,7 +901,7 @@ function ProfilePage() {
           </DialogTitle>
 
           <div className="flex-1 space-y-4 overflow-y-auto p-3 sm:p-5">
-            <div className="relative overflow-hidden rounded-2xl border bg-black/30">
+            <div className="relative overflow-hidden rounded-2xl border bg-background/60">
               {selectedPostSrc ? (
                 <img
                   src={selectedPostSrc}
@@ -955,32 +949,32 @@ function ProfilePage() {
                     className={cn(
                       "inline-flex min-w-0 items-center justify-center gap-1 whitespace-nowrap rounded-full border px-2 py-2 text-[11px] font-semibold transition-colors sm:px-3.5 sm:text-xs",
                       selectedLikedByMe
-                      ? "border-rose-500/40 bg-rose-500/15 text-rose-400"
-                      : "bg-background/70 text-foreground hover:bg-background",
+                        ? "border-rose-500/40 bg-rose-500/15 text-rose-400"
+                        : "bg-background/70 text-foreground hover:bg-background",
                     )}
-                    >
+                  >
                     <Heart className={cn("size-3.5 shrink-0", selectedLikedByMe && "fill-current")} />
                     <span className="truncate">Me gusta</span>
                     <span className="font-bold">{selectedPostLikesCount}</span>
                   </button>
 
                   {selectedPostSrc ? (
-                <button
-                  type="button"
-                  onClick={() =>
-                    downloadImage(
-                      selectedPostSrc,
-                      selectedPost.title || "publicacion-moore",
-                    )
-                  }
-                  className="inline-flex min-w-0 items-center justify-center gap-1 whitespace-nowrap rounded-full border bg-background/70 px-2 py-2 text-[11px] font-semibold text-foreground transition-colors hover:bg-background sm:px-3.5 sm:text-xs"
-                  >
-                  <Download className="size-3.5 shrink-0" />
-                  <span className="truncate">Descargar</span>
-                </button>
-              ) : (
-                <div />
-              )}
+                    <button
+                      type="button"
+                      onClick={() =>
+                        downloadImage(
+                          selectedPostSrc,
+                          selectedPost.title || "publicacion-moore",
+                        )
+                      }
+                      className="inline-flex min-w-0 items-center justify-center gap-1 whitespace-nowrap rounded-full border bg-background/70 px-2 py-2 text-[11px] font-semibold text-foreground transition-colors hover:bg-background sm:px-3.5 sm:text-xs"
+                    >
+                      <Download className="size-3.5 shrink-0" />
+                      <span className="truncate">Descargar</span>
+                    </button>
+                  ) : (
+                    <div />
+                  )}
 
                   <button
                     type="button"
@@ -989,10 +983,10 @@ function ProfilePage() {
                     className={cn(
                       "inline-flex min-w-0 items-center justify-center gap-1 whitespace-nowrap rounded-full px-2 py-2 text-[11px] font-bold transition-colors sm:px-4 sm:text-xs",
                       selectedSavedByMe
-                      ? "bg-primary text-primary-foreground"
-                      : "bg-dream text-primary-foreground shadow-sm",
+                        ? "bg-primary text-primary-foreground"
+                        : "bg-dream text-primary-foreground shadow-sm",
                     )}
-                    >
+                  >
                     <Bookmark className={cn("size-3.5 shrink-0", selectedSavedByMe && "fill-current")} />
                     <span className="truncate">{selectedSavedByMe ? "Guardado" : "Guardar"}</span>
                   </button>
@@ -1048,7 +1042,6 @@ function ProfilePage() {
         </DialogContent>
       </Dialog>
 
-      {/* Modal: Editar publicación propia desde el visor */}
       <Dialog open={editPostOpen} onOpenChange={(o) => !o && setEditPostOpen(false)}>
         <DialogContent>
           <DialogHeader>
@@ -1093,7 +1086,6 @@ function ProfilePage() {
         </DialogContent>
       </Dialog>
 
-      {/* Modal: Editor de perfil */}
       <Dialog open={editorOpen} onOpenChange={(o) => !o && setEditorOpen(false)}>
         <DialogContent className="max-h-[88vh] overflow-y-auto">
           <DialogHeader>
@@ -1131,7 +1123,6 @@ function ProfilePage() {
               />
             </div>
 
-            {/* Barra del 0 al 5 para el difuminado del banner */}
             <div className="space-y-2 rounded-2xl border bg-secondary/35 p-3.5">
               <div className="flex items-center justify-between gap-2">
                 <Label htmlFor="banner-blur-slider" className="text-sm font-medium">
