@@ -1,117 +1,220 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Check, Minus, Plus, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-
-type Props = {
-  open: boolean;
-  value: string;
-  title?: string;
-  onClose: () => void;
-  onConfirm: (hex: string) => void;
-};
+import { cn } from "@/lib/utils";
 
 function clamp(n: number, min: number, max: number) {
-  return Math.max(min, Math.min(max, n));
+  return Math.min(max, Math.max(min, n));
 }
 
-function normalizeHex(raw: string): string | null {
-  const clean = raw.trim().replace(/^#/, "");
+function hsvToHex(h: number, s: number, v: number): string {
+  const hue = ((h % 360) + 360) % 360;
+  const sat = clamp(s, 0, 100) / 100;
+  const val = clamp(v, 0, 100) / 100;
+  const c = val * sat;
+  const x = c * (1 - Math.abs(((hue / 60) % 2) - 1));
+  const m = val - c;
+  let r = 0;
+  let g = 0;
+  let b = 0;
+
+  if (hue < 60) [r, g, b] = [c, x, 0];
+  else if (hue < 120) [r, g, b] = [x, c, 0];
+  else if (hue < 180) [r, g, b] = [0, c, x];
+  else if (hue < 240) [r, g, b] = [0, x, c];
+  else if (hue < 300) [r, g, b] = [x, 0, c];
+  else [r, g, b] = [c, 0, x];
+
+  const toHex = (n: number) =>
+    Math.round((n + m) * 255)
+      .toString(16)
+      .padStart(2, "0")
+      .toUpperCase();
+
+  return `#${toHex(r)}${toHex(g)}${toHex(b)}`;
+}
+
+function hexToHsv(hex: string): { h: number; s: number; v: number } | null {
+  const clean = hex.trim().replace(/^#/, "");
   if (!/^[0-9a-fA-F]{6}$/.test(clean)) return null;
-  return `#${clean.toUpperCase()}`;
-}
+  const r = parseInt(clean.slice(0, 2), 16) / 255;
+  const g = parseInt(clean.slice(2, 4), 16) / 255;
+  const b = parseInt(clean.slice(4, 6), 16) / 255;
 
-function hexToHsl(hex: string) {
-  const norm = normalizeHex(hex) ?? "#1E1B2E";
-  const r = parseInt(norm.slice(1, 3), 16) / 255;
-  const g = parseInt(norm.slice(3, 5), 16) / 255;
-  const b = parseInt(norm.slice(5, 7), 16) / 255;
   const max = Math.max(r, g, b);
   const min = Math.min(r, g, b);
   const d = max - min;
-  const l = (max + min) / 2;
-  const s = d === 0 ? 0 : d / (1 - Math.abs(2 * l - 1));
+  const v = max * 100;
+  const s = max === 0 ? 0 : (d / max) * 100;
+
   let h = 0;
   if (d !== 0) {
     if (max === r) h = ((g - b) / d + (g < b ? 6 : 0)) * 60;
     else if (max === g) h = ((b - r) / d + 2) * 60;
     else h = ((r - g) / d + 4) * 60;
   }
-  return { h: Math.round(h), s: Math.round(s * 100), l: Math.round(l * 100) };
-}
-
-function hslToHex(h: number, s: number, l: number) {
-  const hue = ((h % 360) + 360) % 360;
-  const sat = clamp(s, 0, 100) / 100;
-  const light = clamp(l, 0, 100) / 100;
-  const c = (1 - Math.abs(2 * light - 1)) * sat;
-  const x = c * (1 - Math.abs(((hue / 60) % 2) - 1));
-  const m = light - c / 2;
-  let r1 = 0, g1 = 0, b1 = 0;
-  if (hue < 60) [r1, g1] = [c, x];
-  else if (hue < 120) [r1, g1] = [x, c];
-  else if (hue < 180) [g1, b1] = [c, x];
-  else if (hue < 240) [g1, b1] = [x, c];
-  else if (hue < 300) [r1, b1] = [x, c];
-  else [r1, b1] = [c, x];
-  const hex = (v: number) =>
-    Math.round((v + m) * 255).toString(16).padStart(2, "0").toUpperCase();
-  return `#${hex(r1)}${hex(g1)}${hex(b1)}`;
+  return { h, s, v };
 }
 
 export function IbisColorPickerModal({
   open,
+  title = "Seleccionar color",
   value,
-  title = "Editar Interfaz",
   onClose,
   onConfirm,
-}: Props) {
+}: {
+  open: boolean;
+  title?: string;
+  value: string;
+  onClose: () => void;
+  onConfirm: (hex: string) => void;
+}) {
+  const initial = hexToHsv(value) ?? { h: 270, s: 65, v: 85 };
+  const [hue, setHue] = useState(initial.h);
+  const [sat, setSat] = useState(initial.s);
+  const [val, setVal] = useState(initial.v);
+  const [hexInput, setHexInput] = useState(
+    value.startsWith("#") ? value.toUpperCase() : `#${value.toUpperCase()}`,
+  );
+
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const modeRef = useRef<"ring" | "diamond" | null>(null);
   const wasOpenRef = useRef(false);
-  const ringRef = useRef<HTMLDivElement | null>(null);
-  const draggingRingRef = useRef(false);
 
-  const [hue, setHue] = useState(249);
-  const [sat, setSat] = useState(41);
-  const [light, setLight] = useState(18);
-  const [hexText, setHexText] = useState("#1E1B2E");
-
-  // Solo sincroniza al abrir (evita pisar el arrastre en cada render)
+  // Sincroniza solo cuando se abre el modal para no pisar el gesto táctil
   useEffect(() => {
     if (open && !wasOpenRef.current) {
-      const hsl = hexToHsl(value);
-      const norm = normalizeHex(value) ?? "#1E1B2E";
-      setHue(hsl.h);
-      setSat(hsl.s);
-      setLight(hsl.l);
-      setHexText(norm);
+      const parsed = hexToHsv(value) ?? { h: 270, s: 65, v: 85 };
+      setHue(parsed.h);
+      setSat(parsed.s);
+      setVal(parsed.v);
+      setHexInput(value.startsWith("#") ? value.toUpperCase() : `#${value.toUpperCase()}`);
     }
     wasOpenRef.current = open;
   }, [open, value]);
 
-  const currentHex = useMemo(() => hslToHex(hue, sat, light), [hue, sat, light]);
+  const currentHex = hsvToHex(hue, sat, val);
 
   useEffect(() => {
-    if (open) setHexText(currentHex);
+    if (open) setHexInput(currentHex);
   }, [currentHex, open]);
 
-  function applyHueFromPoint(clientX: number, clientY: number) {
-    const el = ringRef.current;
-    if (!el) return;
-    const rect = el.getBoundingClientRect();
-    const angle =
-      (Math.atan2(clientY - (rect.top + rect.height / 2), clientX - (rect.left + rect.width / 2)) *
-        180) /
-        Math.PI +
-      90;
-    setHue(Math.round(((angle % 360) + 360) % 360));
+  // Bloquea scroll del fondo mientras está abierto
+  useEffect(() => {
+    if (!open || typeof document === "undefined") return;
+    const prevHtmlOverflow = document.documentElement.style.overflow;
+    const prevBodyOverflow = document.body.style.overflow;
+    document.documentElement.style.overflow = "hidden";
+    document.body.style.overflow = "hidden";
+    return () => {
+      document.documentElement.style.overflow = prevHtmlOverflow;
+      document.body.style.overflow = prevBodyOverflow;
+    };
+  }, [open]);
+
+  useEffect(() => {
+    if (!open) return;
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+
+    const size = 340;
+    const dpr = window.devicePixelRatio || 1;
+    canvas.width = size * dpr;
+    canvas.height = size * dpr;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+    const cx = size / 2;
+    const cy = size / 2;
+    const outerR = 162;
+    const innerR = 124;
+
+    ctx.clearRect(0, 0, size, size);
+
+    for (let deg = 0; deg < 360; deg += 1) {
+      const a0 = ((deg - 0.8) * Math.PI) / 180;
+      const a1 = ((deg + 0.8) * Math.PI) / 180;
+      ctx.beginPath();
+      ctx.moveTo(cx + Math.cos(a0) * innerR, cy + Math.sin(a0) * innerR);
+      ctx.arc(cx, cy, outerR, a0, a1);
+      ctx.arc(cx, cy, innerR, a1, a0, true);
+      ctx.closePath();
+      ctx.fillStyle = `hsl(${deg}, 100%, 50%)`;
+      ctx.fill();
+    }
+
+    const boxR = innerR - 14;
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.rotate(Math.PI / 4);
+    const half = boxR * 0.72;
+
+    const gradH = ctx.createLinearGradient(-half, 0, half, 0);
+    gradH.addColorStop(0, "#FFFFFF");
+    gradH.addColorStop(1, `hsl(${hue}, 100%, 50%)`);
+    ctx.fillStyle = gradH;
+    ctx.fillRect(-half, -half, half * 2, half * 2);
+
+    const gradV = ctx.createLinearGradient(0, -half, 0, half);
+    gradV.addColorStop(0, "rgba(0,0,0,0)");
+    gradV.addColorStop(1, "#000000");
+    ctx.fillStyle = gradV;
+    ctx.fillRect(-half, -half, half * 2, half * 2);
+
+    const px = -half + (sat / 100) * half * 2;
+    const py = half - (val / 100) * half * 2;
+    ctx.beginPath();
+    ctx.arc(px, py, 8.5, 0, Math.PI * 2);
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = "#FFFFFF";
+    ctx.stroke();
+    ctx.restore();
+
+    const rad = (hue * Math.PI) / 180;
+    const midR = (outerR + innerR) / 2;
+    const rx = cx + Math.cos(rad) * midR;
+    const ry = cy + Math.sin(rad) * midR;
+    ctx.beginPath();
+    ctx.arc(rx, ry, 11, 0, Math.PI * 2);
+    ctx.lineWidth = 3.5;
+    ctx.strokeStyle = "#FFFFFF";
+    ctx.stroke();
+  }, [open, hue, sat, val]);
+
+  function updateFromPointer(e: React.PointerEvent<HTMLCanvasElement>, start: boolean) {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const rect = canvas.getBoundingClientRect();
+    const size = rect.width;
+    const cx = size / 2;
+    const cy = size / 2;
+    const x = e.clientX - rect.left - cx;
+    const y = e.clientY - rect.top - cy;
+    const dist = Math.hypot(x, y);
+    const innerR = (124 / 340) * size;
+
+    if (start) {
+      modeRef.current = dist >= innerR - 8 ? "ring" : "diamond";
+    }
+
+    if (modeRef.current === "ring") {
+      const deg = ((Math.atan2(y, x) * 180) / Math.PI + 360) % 360;
+      setHue(deg);
+    } else if (modeRef.current === "diamond") {
+      const cos = Math.cos(-Math.PI / 4);
+      const sin = Math.sin(-Math.PI / 4);
+      const rx = x * cos - y * sin;
+      const ry = x * sin + y * cos;
+      const half = (innerR - 14) * 0.72;
+      setSat(clamp(((rx + half) / (half * 2)) * 100, 0, 100));
+      setVal(clamp(((half - ry) / (half * 2)) * 100, 0, 100));
+    }
   }
 
   if (!open || typeof document === "undefined") return null;
-
-  const rad = ((hue - 90) * Math.PI) / 180;
-  const knobX = Math.cos(rad) * 104;
-  const knobY = Math.sin(rad) * 104;
 
   return createPortal(
     <div
@@ -125,126 +228,147 @@ export function IbisColorPickerModal({
         e.stopPropagation();
         if (e.target === e.currentTarget) onClose();
       }}
-      className="fixed inset-0 z-[1300] flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm touch-none pointer-events-auto"
+      className="fixed inset-0 z-[1300] flex items-center justify-center bg-black/75 px-3 pt-3 pb-[calc(env(safe-area-inset-bottom)+1.5rem)] backdrop-blur-sm touch-none pointer-events-auto"
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-md rounded-3xl border bg-card p-5 text-card-foreground shadow-2xl touch-none select-none"
+        className="flex max-h-[92dvh] w-full max-w-md flex-col overflow-hidden rounded-3xl border bg-card text-card-foreground shadow-2xl"
       >
-        <div className="flex items-center justify-between">
-          <h2 className="text-xl font-bold">{title}</h2>
-          <button
-            type="button"
-            aria-label="Cerrar"
-            onClick={onClose}
-            className="grid size-9 place-items-center rounded-full hover:bg-secondary"
-          >
-            <X className="size-5" />
-          </button>
+        <div className="flex shrink-0 items-center justify-between border-b px-4 py-3">
+          <h3 className="text-base font-bold">{title}</h3>
+          <Button type="button" variant="ghost" size="icon" onClick={onClose}>
+            <X className="size-4" />
+          </Button>
         </div>
 
-        <div className="my-5 flex items-center justify-center">
-          <div
-            ref={ringRef}
-            onPointerDown={(e) => {
-              e.stopPropagation();
-              e.currentTarget.setPointerCapture(e.pointerId);
-              draggingRingRef.current = true;
-              applyHueFromPoint(e.clientX, e.clientY);
-            }}
-            onPointerMove={(e) => {
-              if (!draggingRingRef.current) return;
-              e.stopPropagation();
-              applyHueFromPoint(e.clientX, e.clientY);
-            }}
-            onPointerUp={(e) => {
-              e.stopPropagation();
-              draggingRingRef.current = false;
-            }}
-            onPointerCancel={() => {
-              draggingRingRef.current = false;
-            }}
-            className="relative grid size-60 place-items-center rounded-full touch-none"
-            style={{
-              background:
-                "conic-gradient(from 0deg, #ff0000, #ffff00, #00ff00, #00ffff, #0000ff, #ff00ff, #ff0000)",
-              WebkitMaskImage:
-                "radial-gradient(circle, transparent 0 84px, #000 85px 100%)",
-              maskImage:
-                "radial-gradient(circle, transparent 0 84px, #000 85px 100%)",
-            }}
-          >
-            <div
-              className="pointer-events-none absolute size-6 -translate-x-1/2 -translate-y-1/2 rounded-full border-4 border-white shadow"
-              style={{
-                left: `calc(50% + ${knobX}px)`,
-                top: `calc(50% + ${knobY}px)`,
-                backgroundColor: hslToHex(hue, 100, 50),
+        <div className="flex-1 space-y-3 overflow-y-auto px-4 py-3">
+          <div className="grid grid-cols-2 overflow-hidden rounded-2xl border">
+            <div className="h-8" style={{ backgroundColor: value }} title="Actual" />
+            <div className="h-8" style={{ backgroundColor: currentHex }} title="Nuevo" />
+          </div>
+
+          <div className="flex justify-center py-1">
+            <canvas
+              ref={canvasRef}
+              onPointerDown={(e) => {
+                e.stopPropagation();
+                e.currentTarget.setPointerCapture(e.pointerId);
+                updateFromPointer(e, true);
               }}
+              onPointerMove={(e) => {
+                if (!modeRef.current) return;
+                e.stopPropagation();
+                updateFromPointer(e, false);
+              }}
+              onPointerUp={(e) => {
+                e.stopPropagation();
+                modeRef.current = null;
+              }}
+              onPointerCancel={() => {
+                modeRef.current = null;
+              }}
+              className="size-[min(78vw,310px)] touch-none select-none rounded-full"
             />
           </div>
-        </div>
 
-        <div className="space-y-3">
-          <Row
-            label="Tono"
-            valueText={`${hue}°`}
-            min={0}
-            max={360}
-            value={hue}
-            onChange={setHue}
-            track="linear-gradient(90deg, #ff0000, #ffff00, #00ff00, #00ffff, #0000ff, #ff00ff, #ff0000)"
-          />
-          <Row
-            label="Saturación"
-            valueText={`${sat}%`}
-            min={0}
-            max={100}
-            value={sat}
-            onChange={setSat}
-            track={`linear-gradient(90deg, ${hslToHex(hue, 0, light)}, ${hslToHex(hue, 100, light)})`}
-          />
-          <Row
-            label="Luminosidad"
-            valueText={`${light}%`}
-            min={0}
-            max={100}
-            value={light}
-            onChange={setLight}
-            track={`linear-gradient(90deg, #000000, ${hslToHex(hue, sat, 50)}, #ffffff)`}
-          />
+          <div className="space-y-2">
+            {[
+              {
+                label: "Tono",
+                val: Math.round(hue),
+                max: 360,
+                unit: "°",
+                bg: "linear-gradient(90deg,red,#ff0,#0f0,#0ff,#00f,#f0f,red)",
+                onChange: (n: number) => setHue(clamp(n, 0, 360)),
+              },
+              {
+                label: "Saturación",
+                val: Math.round(sat),
+                max: 100,
+                unit: "%",
+                bg: `linear-gradient(90deg, ${hsvToHex(hue, 0, val)}, ${hsvToHex(hue, 100, val)})`,
+                onChange: (n: number) => setSat(clamp(n, 0, 100)),
+              },
+              {
+                label: "Luminosidad",
+                val: Math.round(val),
+                max: 100,
+                unit: "%",
+                bg: `linear-gradient(90deg, #000000, ${hsvToHex(hue, sat, 100)})`,
+                onChange: (n: number) => setVal(clamp(n, 0, 100)),
+              },
+            ].map((bar) => (
+              <div key={bar.label} className="space-y-1">
+                <div className="flex items-center justify-between text-xs text-muted-foreground">
+                  <span>{bar.label}</span>
+                  <span>
+                    {bar.val}
+                    {bar.unit}
+                  </span>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => bar.onChange(bar.val - 1)}
+                    className="grid size-7 place-items-center rounded-full border bg-secondary/60"
+                  >
+                    <Minus className="size-3.5" />
+                  </button>
+                  <input
+                    type="range"
+                    min={0}
+                    max={bar.max}
+                    value={bar.val}
+                    onChange={(e) => bar.onChange(Number(e.target.value))}
+                    style={{ background: bar.bg }}
+                    className={cn(
+                      "h-3 flex-1 cursor-pointer appearance-none rounded-full border touch-none",
+                    )}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => bar.onChange(bar.val + 1)}
+                    className="grid size-7 place-items-center rounded-full border bg-secondary/60"
+                  >
+                    <Plus className="size-3.5" />
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
 
-          <div className="space-y-1.5">
-            <span className="text-xs text-muted-foreground">Código HEX</span>
+          <div className="space-y-1">
+            <label className="text-xs font-medium text-muted-foreground">Código HEX</label>
             <Input
-              value={hexText}
+              value={hexInput}
               onChange={(e) => {
-                const raw = e.target.value;
-                setHexText(raw);
-                const parsed = normalizeHex(raw);
+                const next = e.target.value.toUpperCase();
+                setHexInput(next);
+                const parsed = hexToHsv(next);
                 if (parsed) {
-                  const hsl = hexToHsl(parsed);
-                  setHue(hsl.h);
-                  setSat(hsl.s);
-                  setLight(hsl.l);
+                  setHue(parsed.h);
+                  setSat(parsed.s);
+                  setVal(parsed.v);
                 }
               }}
+              placeholder="#7C3AED"
+              maxLength={7}
               className="font-mono uppercase"
             />
           </div>
         </div>
 
-        <div className="mt-5 grid grid-cols-2 gap-3">
-          <Button type="button" variant="secondary" className="rounded-2xl" onClick={onClose}>
+        <div className="grid shrink-0 grid-cols-2 gap-2 border-t bg-card/95 px-4 py-3">
+          <Button type="button" variant="outline" onClick={onClose} className="rounded-full">
             Cancelar
           </Button>
           <Button
             type="button"
-            className="rounded-2xl"
             onClick={() => {
-              onConfirm(currentHex);
+              onConfirm(hexToHsv(hexInput) ? currentHex : value);
               onClose();
             }}
+            className="rounded-full bg-dream"
           >
             <Check className="mr-1.5 size-4" />
             Establecer
@@ -253,57 +377,5 @@ export function IbisColorPickerModal({
       </div>
     </div>,
     document.body,
-  );
-}
-
-function Row({
-  label,
-  valueText,
-  min,
-  max,
-  value,
-  track,
-  onChange,
-}: {
-  label: string;
-  valueText: string;
-  min: number;
-  max: number;
-  value: number;
-  track: string;
-  onChange: (v: number) => void;
-}) {
-  return (
-    <div className="space-y-1">
-      <div className="flex justify-between text-xs text-muted-foreground">
-        <span>{label}</span>
-        <span className="font-mono">{valueText}</span>
-      </div>
-      <div className="flex items-center gap-2">
-        <button
-          type="button"
-          onClick={() => onChange(clamp(value - 1, min, max))}
-          className="grid size-8 place-items-center rounded-full bg-secondary"
-        >
-          <Minus className="size-3.5" />
-        </button>
-        <input
-          type="range"
-          min={min}
-          max={max}
-          value={value}
-          onChange={(e) => onChange(Number(e.target.value))}
-          style={{ background: track }}
-          className="h-2.5 w-full appearance-none rounded-full touch-none"
-        />
-        <button
-          type="button"
-          onClick={() => onChange(clamp(value + 1, min, max))}
-          className="grid size-8 place-items-center rounded-full bg-secondary"
-        >
-          <Plus className="size-3.5" />
-        </button>
-      </div>
-    </div>
   );
 }
