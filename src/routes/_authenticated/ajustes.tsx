@@ -99,8 +99,8 @@ function mapThemesForEngine(rawThemes: Theme[] | undefined): CommunityTheme[] {
       id: String(row.id),
       name: String(row.name ?? "Tema"),
       supportsVariants: Boolean(row.supports_variants),
-      day: (row.day_variant as ThemeVariant | undefined) ?? undefined,
-      night: (row.night_variant as ThemeVariant | undefined) ?? undefined,
+      day: normalizeThemeVariant(row.day_variant),
+      night: normalizeThemeVariant(row.night_variant),
       bg: (row.background_color as string | undefined) ?? undefined,
       card:
         (row.surface_color as string | undefined) ??
