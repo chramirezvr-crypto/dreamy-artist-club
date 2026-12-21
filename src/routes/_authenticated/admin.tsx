@@ -151,8 +151,12 @@ export const Route = createFileRoute("/_authenticated/admin")({
   component: AdminPage,
 });
 
-function errMsg(e: unknown) {
-  return e instanceof Error ? e.message : err.message;
+function errMsg(e: unknown): string {
+  if (e instanceof Error) return e.message;
+  if (e && typeof e === "object" && "message" in e) {
+    return String((e as { message: unknown }).message);
+  }
+  return "Algo salió mal";
 }
 
 function AdminPage() {
