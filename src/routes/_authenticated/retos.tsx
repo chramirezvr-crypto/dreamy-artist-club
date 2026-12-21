@@ -11,7 +11,6 @@ import {
   Clock,
   ExternalLink,
   FolderKanban,
-  Gamepad2,
   HelpCircle,
   MoreVertical,
   Send,
@@ -228,15 +227,18 @@ function Board() {
 
   const myId = me?.profile.id;
 
+  const registeredGameTypes = Object.keys(MINIGAME_REGISTRY);
+
   const { data: miniActivities = [], isLoading: loadingMiniActivities } = useQuery({
-    queryKey: ["mini-activities"],
+    queryKey: ["mini-activities", registeredGameTypes.join(",")],
     enabled: mainTab === "actividades",
     queryFn: async () => {
+      if (registeredGameTypes.length === 0) return [];
       const { data: rows, error } = await supabase
         .from("activities")
         .select("*")
         .eq("is_active", true)
-        .not("game_type", "is", null)
+        .in("game_type", registeredGameTypes)
         .order("created_at", { ascending: false });
       if (error) return [];
       return ((rows ?? []) as MiniActivityRow[]).map((r) => ({
@@ -245,6 +247,21 @@ function Board() {
       }));
     },
   });
+
+  const { data: allMiniScores = [] } = useQuery({
+    queryKey: ["mini-activities-my-scores", myId],
+    enabled: mainTab === "actividades" && Boolean(myId),
+    queryFn: async () => {
+      const { data: rows, error } = await supabase
+        .from("activity_scores")
+        .select("activity_id, best_score, attempts")
+        .eq("user_id", myId!);
+      if (error) return [];
+      return (rows ?? []) as Array<{ activity_id: string; best_score: number; attempts: number }>;
+    },
+  });
+
+  const myScoresByActivity = new Map(allMiniScores.map((s) => [s.activity_id, s]));
 
   const selectedMiniId = activeMiniActivity?.id ?? miniActivities[0]?.id ?? null;
 
@@ -284,7 +301,10 @@ function Board() {
     },
   });
 
-  const myBestScore = leaderboard.find((r) => r.user_id === myId)?.best_score ?? 0;
+  const myBestScore =
+    (selectedMiniId ? myScoresByActivity.get(selectedMiniId)?.best_score : undefined) ??
+    leaderboard.find((r) => r.user_id === myId)?.best_score ??
+    0;
   const claimedTierKeys = new Set(myClaims.map((c) => c.tier_key));
 
   const submitScoreMutation = useMutation({
@@ -303,6 +323,7 @@ function Board() {
       setPlayingMiniGame(false);
       toast.success(`Puntaje registrado: ${Math.round(payload.score)} pts`);
       qc.invalidateQueries({ queryKey: ["activity-leaderboard", selectedMiniId] });
+      qc.invalidateQueries({ queryKey: ["mini-activities-my-scores", myId] });
     },
     onError: (err: unknown) => {
       setPlayingMiniGame(false);
@@ -724,15 +745,7 @@ function Board() {
           : "Retos";
 
   const helpText =
-    mainTab === "actividades"
-      ? "Juega minijuegos nativos de la app para registrar tu mejor puntaje, subir en el ranking y reclamar Dreamy totems por tramo."
-      : section === "expired"
-        ? "Retos cuya fecha límite ya venció. Se mantienen aquí para no saturar el tablero principal."
-        : section === "completed"
-          ? "Retos que ya completaste y por los que sumaste Dreamy totems."
-          : section === "confirmed"
-            ? "Retos confirmados y entregas enviadas en espera de que un administrador los marque como Completado."
-            : "Toca un reto para abrirlo y entregar tu arte sin compresión. Usa Filtrar para tipo u orden.";
+    "Participa en actividades, gana puntos y totems. En Retos puedes confirmar participación y subir tu arte sin compresión; en Actividades juegas minijuegos nativos para subir en el ranking y reclamar Dreamy totems por tramo.";
 
   const dynamicCapsuleLabel = getCompactBadgeLabel(typeFilter, sortBy);
   const modalParticipation = selectedActivity
@@ -1150,7 +1163,7 @@ function Board() {
 
   return (
     <div>
-      {/* Encabezado: Retos y Actividades lado a lado, iluminando el activo */}
+      {/* Encabezado: Retos y Actividades lado a lado; activa en blanco y desactivada en gris */}
       <div className="relative flex items-center justify-between gap-2">
         <div className="flex min-w-0 items-center gap-2 sm:gap-3">
           {mainTab === "retos" && section !== "board" && (
@@ -1166,15 +1179,15 @@ function Board() {
             </Button>
           )}
 
-          <nav aria-label="Sección de Retos y Actividades" className="flex items-center gap-1.5 sm:gap-2">
+          <nav aria-label="Sección de Retos y Actividades" className="flex items-center gap-2 sm:gap-3">
             <button
               type="button"
               onClick={() => switchMainTab("retos")}
               className={cn(
-                "rounded-full px-3.5 py-1.5 text-lg font-semibold transition-all sm:px-4 sm:py-2 sm:text-2xl sm:font-bold",
+                "px-1.5 py-1 text-lg font-semibold transition-colors sm:text-2xl sm:font-bold",
                 mainTab === "retos"
-                  ? "bg-primary/20 text-primary shadow-[0_0_22px_color-mix(in_srgb,var(--primary)_45%,transparent)] ring-1 ring-primary/50"
-                  : "text-muted-foreground/75 hover:bg-secondary/60 hover:text-foreground",
+                  ? "text-white"
+                  : "text-muted-foreground/65 hover:text-white/85",
               )}
             >
               {retosLabel}
@@ -1184,13 +1197,12 @@ function Board() {
               type="button"
               onClick={() => switchMainTab("actividades")}
               className={cn(
-                "inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-lg font-semibold transition-all sm:px-4 sm:py-2 sm:text-2xl sm:font-bold",
+                "px-1.5 py-1 text-lg font-semibold transition-colors sm:text-2xl sm:font-bold",
                 mainTab === "actividades"
-                  ? "bg-primary/20 text-primary shadow-[0_0_22px_color-mix(in_srgb,var(--primary)_45%,transparent)] ring-1 ring-primary/50"
-                  : "text-muted-foreground/75 hover:bg-secondary/60 hover:text-foreground",
+                  ? "text-white"
+                  : "text-muted-foreground/65 hover:text-white/85",
               )}
             >
-              <Gamepad2 className="size-4 sm:size-5" />
               Actividades
             </button>
           </nav>
@@ -1242,16 +1254,18 @@ function Board() {
       {mainTab === "actividades" ? (
         <div className="mt-6 space-y-5">
           {loadingMiniActivities ? (
-            <p className="text-muted-foreground">Cargando actividades…</p>
+            <p className="text-muted-foreground">Cargando minijuegos…</p>
           ) : miniActivities.length === 0 ? (
             <div className="rounded-2xl border border-dashed p-8 text-center text-sm text-muted-foreground">
-              Aún no hay minijuegos activos publicados en <code className="text-foreground">activities</code>.
+              Aún no hay minijuegos activos registrados en el catálogo de actividades.
             </div>
           ) : (
             <>
-              <div className="flex gap-2 overflow-x-auto pb-1 no-scrollbar">
+              {/* Selector externo con contador de puntos por actividad */}
+              <div className="flex gap-2.5 overflow-x-auto pb-1 no-scrollbar">
                 {miniActivities.map((act) => {
                   const selected = act.id === activeMiniActivity?.id;
+                  const pts = myScoresByActivity.get(act.id)?.best_score ?? 0;
                   return (
                     <button
                       key={act.id}
@@ -1262,13 +1276,21 @@ function Board() {
                         setLastScoreResult(null);
                       }}
                       className={cn(
-                        "shrink-0 rounded-full border px-4 py-1.5 text-sm font-medium transition-colors",
+                        "flex shrink-0 items-center gap-2 rounded-full border px-4 py-1.5 text-sm font-medium transition-colors",
                         selected
                           ? "border-primary bg-primary text-primary-foreground"
                           : "bg-card/70 text-muted-foreground hover:text-foreground",
                       )}
                     >
-                      {act.title}
+                      <span>{act.title}</span>
+                      <span
+                        className={cn(
+                          "rounded-full px-2 py-0.5 text-[11px] font-bold tabular-nums",
+                          selected ? "bg-black/25 text-white" : "bg-secondary text-foreground",
+                        )}
+                      >
+                        {pts} pts
+                      </span>
                     </button>
                   );
                 })}
@@ -1291,7 +1313,9 @@ function Board() {
                       </div>
                       <div className="rounded-2xl border bg-background/60 px-3 py-2 text-right">
                         <p className="text-[11px] text-muted-foreground">Tu récord</p>
-                        <p className="text-lg font-bold text-primary">{myBestScore} pts</p>
+                        <p className="text-lg font-bold text-primary tabular-nums">
+                          {myBestScore} pts
+                        </p>
                       </div>
                     </div>
 
@@ -1322,7 +1346,6 @@ function Board() {
                           onClick={() => setPlayingMiniGame(true)}
                           className="w-full rounded-full bg-dream"
                         >
-                          <Gamepad2 className="mr-2 size-4" />
                           {submitScoreMutation.isPending
                             ? "Guardando puntaje…"
                             : MiniGameComponent
@@ -1334,7 +1357,6 @@ function Board() {
                       </div>
                     )}
 
-                    {/* Recompensas por tramo */}
                     {(activeMiniActivity.reward_tiers?.length ?? 0) > 0 && (
                       <div className="space-y-2 border-t pt-4">
                         <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
@@ -1402,7 +1424,7 @@ function Board() {
                                 />
                                 <span className="truncate text-sm font-medium">{name}</span>
                               </div>
-                              <span className="shrink-0 text-sm font-bold text-primary">
+                              <span className="shrink-0 text-sm font-bold text-primary tabular-nums">
                                 {row.best_score} pts
                               </span>
                             </div>
