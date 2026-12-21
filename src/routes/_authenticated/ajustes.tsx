@@ -40,6 +40,7 @@ import { getStoredNavStyle, setStoredNavStyle, type NavStyle } from "@/lib/nav-s
 import {
   ADMIN_THEME_DEFAULTS_KEY,
   applyThemeEngine,
+  normalizeThemeVariant,
   readUserThemeSettings,
   rescaleImageToHD,
   resolveEffectiveMode,
