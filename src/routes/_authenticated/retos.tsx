@@ -11,8 +11,10 @@ import {
   Clock,
   ExternalLink,
   FolderKanban,
+  Gamepad2,
   HelpCircle,
   MoreVertical,
+  Palette,
   Send,
   SlidersHorizontal,
   Trophy,
@@ -41,7 +43,7 @@ import { cn } from "@/lib/utils";
 type TypeFilter = ActivityType | "all";
 type SectionView = "board" | "confirmed" | "completed" | "expired";
 type SortBy = "default" | "date" | "name" | "totems";
-type RetoLayer = "detail" | "repositories" | "delivery" | "help";
+type RetoLayer = "detail" | "repositories" | "delivery" | "help" | "minigame";
 type MainTab = "retos" | "actividades";
 
 type RetosSearch = {
@@ -191,6 +193,37 @@ function cleanPlayerName(p?: { display_name?: string | null; username?: string |
   return (p?.username ?? "Artista").replace(/^@+/, "");
 }
 
+function MinigamePreviewArtwork({ gameType, title }: { gameType: string; title: string }) {
+  if (gameType === "color_match" || gameType === "color_mixing_match") {
+    return (
+      <div className="relative flex h-36 w-full items-end overflow-hidden rounded-2xl border bg-gradient-to-br from-rose-500/80 via-amber-400/75 to-sky-500/80 p-3.5">
+        <div className="grid w-full grid-cols-2 gap-2">
+          <div className="rounded-xl border border-white/25 bg-fuchsia-500/80 px-2.5 py-1.5 text-[11px] font-semibold text-white backdrop-blur">
+            Objetivo RGB
+          </div>
+          <div className="rounded-xl border border-white/25 bg-cyan-400/80 px-2.5 py-1.5 text-[11px] font-semibold text-slate-950 backdrop-blur">
+            Mezcla
+          </div>
+        </div>
+        <span className="absolute right-3 top-3 inline-flex items-center gap-1 rounded-full bg-black/55 px-2.5 py-1 text-[11px] font-medium text-white backdrop-blur">
+          <Palette className="size-3.5" />
+          Vista previa
+        </span>
+      </div>
+    );
+  }
+
+  return (
+    <div className="relative flex h-36 w-full items-end overflow-hidden rounded-2xl border bg-gradient-to-br from-primary/35 via-card to-secondary/70 p-3.5">
+      <span className="text-xs font-medium text-muted-foreground">{title}</span>
+      <span className="absolute right-3 top-3 inline-flex items-center gap-1 rounded-full bg-black/55 px-2.5 py-1 text-[11px] font-medium text-white backdrop-blur">
+        <Gamepad2 className="size-3.5" />
+        Minijuego
+      </span>
+    </div>
+  );
+}
+
 function Board() {
   const { tipo, vista, orden, tab } = Route.useSearch();
   const navigate = Route.useNavigate();
@@ -215,8 +248,9 @@ function Board() {
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
 
-  // Estado para pestaña Actividades / Minijuegos
+  // Estado para pestaña Actividades / Minijuegos (vista previa + ventana flotante)
   const [activeMinigame, setActiveMinigame] = useState<MinigameRow | null>(null);
+  const [minigameModalOpen, setMinigameModalOpen] = useState(false);
   const [playingMinigame, setPlayingMinigame] = useState(false);
   const [lastScoreResult, setLastScoreResult] = useState<MinigameFinishPayload | null>(null);
 
@@ -263,17 +297,11 @@ function Board() {
 
   const myScoresByMinigame = new Map(allMyScores.map((s) => [s.minigame_id, s]));
 
-  const selectedMinigameId = activeMinigame?.id ?? minigames[0]?.id ?? null;
-
-  useEffect(() => {
-    if (mainTab === "actividades" && !activeMinigame && minigames.length > 0) {
-      setActiveMinigame(minigames[0]);
-    }
-  }, [mainTab, activeMinigame, minigames]);
+  const selectedMinigameId = activeMinigame?.id ?? null;
 
   const { data: leaderboard = [] } = useQuery({
     queryKey: ["minigame-leaderboard", selectedMinigameId],
-    enabled: mainTab === "actividades" && Boolean(selectedMinigameId),
+    enabled: mainTab === "actividades" && minigameModalOpen && Boolean(selectedMinigameId),
     queryFn: async () => {
       const { data: rows, error } = await supabase
         .from("minigame_scores")
@@ -289,7 +317,7 @@ function Board() {
 
   const { data: myClaims = [] } = useQuery({
     queryKey: ["minigame-claims", selectedMinigameId, myId],
-    enabled: mainTab === "actividades" && Boolean(selectedMinigameId && myId),
+    enabled: mainTab === "actividades" && minigameModalOpen && Boolean(selectedMinigameId && myId),
     queryFn: async () => {
       const { data: rows, error } = await supabase
         .from("minigame_reward_claims")
@@ -368,6 +396,11 @@ function Board() {
       setSelectedFile(null);
       setSelectedActivity(null);
     }
+    if (layer === "minigame") {
+      setPlayingMinigame(false);
+      setMinigameModalOpen(false);
+      setActiveMinigame(null);
+    }
     if (layer === "help") {
       setHelpOpen(false);
     }
@@ -383,6 +416,7 @@ function Board() {
     }
     if (layer === "repositories") setRepoDrawerOpen(true);
     if (layer === "delivery") setDeliveryComposerOpen(true);
+    if (layer === "minigame") setMinigameModalOpen(true);
     if (layer === "help") setHelpOpen(true);
   }, []);
 
@@ -419,13 +453,14 @@ function Board() {
   }, [closeLayerLocal]);
 
   useEffect(() => {
-    if (!selectedActivity) return;
+    if (!selectedActivity && !minigameModalOpen) return;
     const prevOverflow = document.body.style.overflow;
     document.body.style.overflow = "hidden";
 
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
-        if (deliveryComposerOpen) closeLayer("delivery");
+        if (minigameModalOpen) closeLayer("minigame");
+        else if (deliveryComposerOpen) closeLayer("delivery");
         else if (repoDrawerOpen) closeLayer("repositories");
         else closeLayer("detail");
       }
@@ -435,7 +470,7 @@ function Board() {
       document.body.style.overflow = prevOverflow;
       window.removeEventListener("keydown", onKeyDown);
     };
-  }, [selectedActivity, deliveryComposerOpen, repoDrawerOpen, closeLayer]);
+  }, [selectedActivity, minigameModalOpen, deliveryComposerOpen, repoDrawerOpen, closeLayer]);
 
   useEffect(() => {
     if (!selectedFile) {
@@ -492,6 +527,15 @@ function Board() {
       window.removeEventListener("message", onMessage);
     };
   }, [selectedActivity, myId]);
+
+  function openMinigameModal(game: MinigameRow) {
+    setMenuOpen(false);
+    setFilterMenuOpen(false);
+    setPlayingMinigame(false);
+    setLastScoreResult(null);
+    setActiveMinigame(game);
+    openLayer("minigame");
+  }
 
   function openChallengeModal(activity: ActivityWithMedia) {
     setMenuOpen(false);
@@ -665,6 +709,7 @@ function Board() {
     setMenuOpen(false);
     setFilterMenuOpen(false);
     setPlayingMinigame(false);
+    setMinigameModalOpen(false);
     setLastScoreResult(null);
     updateSearch({ tab: nextTab });
   }
@@ -745,7 +790,7 @@ function Board() {
           : "Retos";
 
   const helpText =
-    "Participa en actividades, gana puntos y totems. En Retos puedes confirmar participación y subir tu arte sin compresión; en Actividades juegas minijuegos nativos para subir en el ranking y reclamar Dreamy totems por tramo.";
+    "Participa en actividades, gana puntos y totems. En Retos puedes confirmar participación y subir tu arte sin compresión; en Actividades toca la vista previa de un minijuego para abrirlo en ventana flotante, subir en el ranking y reclamar Dreamy totems por tramo.";
 
   const dynamicCapsuleLabel = getCompactBadgeLabel(typeFilter, sortBy);
   const modalParticipation = selectedActivity
@@ -761,6 +806,181 @@ function Board() {
     ? MINIGAME_REGISTRY[activeMinigame.game_type]
     : undefined;
   const MinigameComponent = selectedMinigameDef?.component;
+
+  const minigameModalPortal =
+    activeMinigame && minigameModalOpen && typeof document !== "undefined"
+      ? createPortal(
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label={activeMinigame.title}
+            onClick={() => closeLayer("minigame")}
+            className="fixed inset-0 z-[1060] flex items-center justify-center bg-black/80 p-3 backdrop-blur-sm sm:p-5"
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="flex max-h-[90dvh] w-full max-w-3xl flex-col overflow-hidden rounded-3xl border bg-card text-card-foreground shadow-2xl"
+            >
+              <div className="flex shrink-0 items-center justify-between gap-3 border-b bg-card/95 px-5 py-3.5">
+                <div className="flex min-w-0 items-center gap-2.5">
+                  <Badge variant="secondary">
+                    {selectedMinigameDef?.title ?? activeMinigame.game_type}
+                  </Badge>
+                  <h2 className="truncate text-base font-bold sm:text-lg">
+                    {activeMinigame.title}
+                  </h2>
+                </div>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon"
+                  aria-label="Cerrar minijuego"
+                  onClick={() => closeLayer("minigame")}
+                >
+                  <X className="size-5" />
+                </Button>
+              </div>
+
+              <div className="grid flex-1 gap-5 overflow-y-auto p-5 lg:grid-cols-[1.35fr_1fr]">
+                <div className="space-y-4">
+                  <div className="flex items-start justify-between gap-3">
+                    {activeMinigame.description && (
+                      <p className="text-sm text-muted-foreground">
+                        {activeMinigame.description}
+                      </p>
+                    )}
+                    <div className="shrink-0 rounded-2xl border bg-background/60 px-3 py-2 text-right">
+                      <p className="text-[11px] text-muted-foreground">Tu récord</p>
+                      <p className="text-lg font-bold text-primary tabular-nums">
+                        {myBestScore} pts
+                      </p>
+                    </div>
+                  </div>
+
+                  {playingMinigame && MinigameComponent ? (
+                    <Suspense
+                      fallback={
+                        <p className="py-10 text-center text-sm text-muted-foreground">
+                          Cargando minijuego…
+                        </p>
+                      }
+                    >
+                      <MinigameComponent
+                        activityId={activeMinigame.id}
+                        config={activeMinigame.config ?? selectedMinigameDef?.defaultConfig}
+                        onFinish={(payload) => submitScoreMutation.mutate(payload)}
+                      />
+                    </Suspense>
+                  ) : (
+                    <div className="space-y-3 rounded-2xl border bg-background/50 p-4">
+                      <MinigamePreviewArtwork
+                        gameType={activeMinigame.game_type}
+                        title={activeMinigame.title}
+                      />
+                      {lastScoreResult && (
+                        <p className="text-sm font-medium text-emerald-400">
+                          Última partida: {Math.round(lastScoreResult.score)} pts
+                        </p>
+                      )}
+                      <Button
+                        type="button"
+                        disabled={!MinigameComponent || submitScoreMutation.isPending}
+                        onClick={() => setPlayingMinigame(true)}
+                        className="w-full rounded-full bg-dream"
+                      >
+                        {submitScoreMutation.isPending
+                          ? "Guardando puntaje…"
+                          : MinigameComponent
+                            ? myBestScore > 0
+                              ? "Jugar de nuevo"
+                              : "Empezar partida"
+                            : "Minijuego no registrado"}
+                      </Button>
+                    </div>
+                  )}
+
+                  {(activeMinigame.reward_tiers?.length ?? 0) > 0 && (
+                    <div className="space-y-2 border-t pt-4">
+                      <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                        Recompensas por puntaje
+                      </p>
+                      <div className="grid gap-2 sm:grid-cols-2">
+                        {activeMinigame.reward_tiers!.map((tier) => {
+                          const claimed = claimedTierKeys.has(tier.key);
+                          const unlocked = myBestScore >= tier.min_score;
+                          return (
+                            <div
+                              key={tier.key}
+                              className="flex items-center justify-between gap-2 rounded-2xl border bg-background/60 p-3"
+                            >
+                              <div>
+                                <p className="text-sm font-semibold">
+                                  {tier.label ?? `${tier.min_score} pts`}
+                                </p>
+                                <Totems value={tier.totems} />
+                              </div>
+                              <Button
+                                size="sm"
+                                disabled={claimed || !unlocked || claimRewardMutation.isPending}
+                                onClick={() => claimRewardMutation.mutate(tier.key)}
+                                className="rounded-full"
+                              >
+                                {claimed ? "Reclamado" : unlocked ? "Reclamar" : "Bloqueado"}
+                              </Button>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+                </div>
+
+                {/* Ranking */}
+                <div className="space-y-3 rounded-3xl border bg-background/45 p-4">
+                  <div className="flex items-center gap-2">
+                    <Trophy className="size-4 text-amber-400" />
+                    <h3 className="text-base font-bold">Ranking</h3>
+                  </div>
+
+                  {leaderboard.length === 0 ? (
+                    <p className="py-6 text-center text-xs text-muted-foreground">
+                      Aún no hay puntajes registrados en este minijuego.
+                    </p>
+                  ) : (
+                    <div className="space-y-2">
+                      {leaderboard.map((row, idx) => {
+                        const name = cleanPlayerName(row.profiles);
+                        return (
+                          <div
+                            key={row.id}
+                            className="flex items-center justify-between gap-3 rounded-2xl border bg-card/70 px-3 py-2"
+                          >
+                            <div className="flex min-w-0 items-center gap-2.5">
+                              <span className="w-5 text-center text-xs font-bold text-muted-foreground">
+                                #{idx + 1}
+                              </span>
+                              <UserAvatar
+                                url={row.profiles?.avatar_url}
+                                name={name}
+                                className="size-8"
+                              />
+                              <span className="truncate text-sm font-medium">{name}</span>
+                            </div>
+                            <span className="shrink-0 text-sm font-bold text-primary tabular-nums">
+                              {row.best_score} pts
+                            </span>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              </div>
+            </div>
+          </div>,
+          document.body,
+        )
+      : null;
 
   const deliveryComposerNode = selectedActivity && deliveryComposerOpen && (
     <div className="space-y-4 rounded-2xl border bg-background/80 p-4">
@@ -1252,7 +1472,7 @@ function Board() {
       )}
 
       {mainTab === "actividades" ? (
-        <div className="mt-6 space-y-5">
+        <div className="mt-6">
           {loadingMinigames ? (
             <p className="text-muted-foreground">Cargando minijuegos…</p>
           ) : minigames.length === 0 ? (
@@ -1260,182 +1480,56 @@ function Board() {
               Aún no hay minijuegos activos registrados en <code className="text-foreground">minigames</code>.
             </div>
           ) : (
-            <>
-              {/* Selector externo con contador de puntos por minijuego */}
-              <div className="flex gap-2.5 overflow-x-auto pb-1 no-scrollbar">
-                {minigames.map((game) => {
-                  const selected = game.id === activeMinigame?.id;
-                  const pts = myScoresByMinigame.get(game.id)?.best_score ?? 0;
-                  return (
-                    <button
-                      key={game.id}
-                      type="button"
-                      onClick={() => {
-                        setActiveMinigame(game);
-                        setPlayingMinigame(false);
-                        setLastScoreResult(null);
-                      }}
-                      className={cn(
-                        "flex shrink-0 items-center gap-2 rounded-full border px-4 py-1.5 text-sm font-medium transition-colors",
-                        selected
-                          ? "border-primary bg-primary text-primary-foreground"
-                          : "bg-card/70 text-muted-foreground hover:text-foreground",
-                      )}
-                    >
-                      <span>{game.title}</span>
-                      <span
-                        className={cn(
-                          "rounded-full px-2 py-0.5 text-[11px] font-bold tabular-nums",
-                          selected ? "bg-black/25 text-white" : "bg-secondary text-foreground",
-                        )}
-                      >
-                        {pts} pts
+            <div className="grid gap-4 md:grid-cols-2">
+              {minigames.map((game) => {
+                const def = MINIGAME_REGISTRY[game.game_type];
+                const best = myScoresByMinigame.get(game.id)?.best_score ?? 0;
+                const maxTotems = (game.reward_tiers ?? []).reduce(
+                  (acc, t) => Math.max(acc, t.totems ?? 0),
+                  0,
+                );
+
+                return (
+                  <article
+                    key={game.id}
+                    onClick={() => openMinigameModal(game)}
+                    className="flex cursor-pointer flex-col rounded-2xl border bg-card/70 p-5 backdrop-blur transition-all hover:border-primary/50 hover:bg-card/90 active:scale-[0.99]"
+                    data-testid="minigame-card"
+                  >
+                    <MinigamePreviewArtwork gameType={game.game_type} title={game.title} />
+
+                    <div className="mt-3.5 flex items-start justify-between gap-3">
+                      <Badge variant="secondary">{def?.title ?? game.game_type}</Badge>
+                      <span className="rounded-full bg-secondary px-2.5 py-0.5 text-xs font-bold tabular-nums text-foreground">
+                        Récord: {best} pts
                       </span>
-                    </button>
-                  );
-                })}
-              </div>
-
-              {activeMinigame && (
-                <div className="grid gap-5 lg:grid-cols-[1.4fr_1fr]">
-                  <div className="space-y-4 rounded-3xl border bg-card/70 p-5 backdrop-blur">
-                    <div className="flex items-start justify-between gap-3">
-                      <div>
-                        <Badge variant="secondary">
-                          {selectedMinigameDef?.title ?? activeMinigame.game_type}
-                        </Badge>
-                        <h2 className="mt-2 text-xl font-bold">{activeMinigame.title}</h2>
-                        {activeMinigame.description && (
-                          <p className="mt-1 text-sm text-muted-foreground">
-                            {activeMinigame.description}
-                          </p>
-                        )}
-                      </div>
-                      <div className="rounded-2xl border bg-background/60 px-3 py-2 text-right">
-                        <p className="text-[11px] text-muted-foreground">Tu récord</p>
-                        <p className="text-lg font-bold text-primary tabular-nums">
-                          {myBestScore} pts
-                        </p>
-                      </div>
                     </div>
 
-                    {playingMinigame && MinigameComponent ? (
-                      <Suspense
-                        fallback={
-                          <p className="py-8 text-center text-sm text-muted-foreground">
-                            Cargando minijuego…
-                          </p>
-                        }
-                      >
-                        <MinigameComponent
-                          activityId={activeMinigame.id}
-                          config={activeMinigame.config ?? selectedMinigameDef?.defaultConfig}
-                          onFinish={(payload) => submitScoreMutation.mutate(payload)}
-                        />
-                      </Suspense>
-                    ) : (
-                      <div className="space-y-3 rounded-2xl border bg-background/50 p-4">
-                        {lastScoreResult && (
-                          <p className="text-sm font-medium text-emerald-400">
-                            Última partida: {Math.round(lastScoreResult.score)} pts
-                          </p>
-                        )}
-                        <Button
-                          type="button"
-                          disabled={!MinigameComponent || submitScoreMutation.isPending}
-                          onClick={() => setPlayingMinigame(true)}
-                          className="w-full rounded-full bg-dream"
-                        >
-                          {submitScoreMutation.isPending
-                            ? "Guardando puntaje…"
-                            : MinigameComponent
-                              ? myBestScore > 0
-                                ? "Jugar de nuevo"
-                                : "Jugar ahora"
-                              : "Minijuego no registrado"}
-                        </Button>
-                      </div>
-                    )}
-
-                    {(activeMinigame.reward_tiers?.length ?? 0) > 0 && (
-                      <div className="space-y-2 border-t pt-4">
-                        <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-                          Recompensas por puntaje
-                        </p>
-                        <div className="grid gap-2 sm:grid-cols-2">
-                          {activeMinigame.reward_tiers!.map((tier) => {
-                            const claimed = claimedTierKeys.has(tier.key);
-                            const unlocked = myBestScore >= tier.min_score;
-                            return (
-                              <div
-                                key={tier.key}
-                                className="flex items-center justify-between gap-2 rounded-2xl border bg-background/60 p-3"
-                              >
-                                <div>
-                                  <p className="text-sm font-semibold">
-                                    {tier.label ?? `${tier.min_score} pts`}
-                                  </p>
-                                  <Totems value={tier.totems} />
-                                </div>
-                                <Button
-                                  size="sm"
-                                  disabled={claimed || !unlocked || claimRewardMutation.isPending}
-                                  onClick={() => claimRewardMutation.mutate(tier.key)}
-                                  className="rounded-full"
-                                >
-                                  {claimed ? "Reclamado" : unlocked ? "Reclamar" : "Bloqueado"}
-                                </Button>
-                              </div>
-                            );
-                          })}
-                        </div>
-                      </div>
-                    )}
-                  </div>
-
-                  {/* Ranking */}
-                  <div className="space-y-3 rounded-3xl border bg-card/70 p-5 backdrop-blur">
-                    <div className="flex items-center gap-2">
-                      <Trophy className="size-4 text-amber-400" />
-                      <h3 className="text-base font-bold">Ranking</h3>
-                    </div>
-
-                    {leaderboard.length === 0 ? (
-                      <p className="py-6 text-center text-xs text-muted-foreground">
-                        Aún no hay puntajes registrados en este minijuego.
+                    <h2 className="mt-2.5 text-xl font-semibold">{game.title}</h2>
+                    {game.description && (
+                      <p className="mt-1 flex-1 text-sm text-muted-foreground">
+                        {game.description}
                       </p>
-                    ) : (
-                      <div className="space-y-2">
-                        {leaderboard.map((row, idx) => {
-                          const name = cleanPlayerName(row.profiles);
-                          return (
-                            <div
-                              key={row.id}
-                              className="flex items-center justify-between gap-3 rounded-2xl border bg-background/50 px-3 py-2"
-                            >
-                              <div className="flex min-w-0 items-center gap-2.5">
-                                <span className="w-5 text-center text-xs font-bold text-muted-foreground">
-                                  #{idx + 1}
-                                </span>
-                                <UserAvatar
-                                  url={row.profiles?.avatar_url}
-                                  name={name}
-                                  className="size-8"
-                                />
-                                <span className="truncate text-sm font-medium">{name}</span>
-                              </div>
-                              <span className="shrink-0 text-sm font-bold text-primary tabular-nums">
-                                {row.best_score} pts
-                              </span>
-                            </div>
-                          );
-                        })}
-                      </div>
                     )}
-                  </div>
-                </div>
-              )}
-            </>
+
+                    <div className="mt-4 flex items-center justify-between gap-3">
+                      {maxTotems > 0 ? <Totems value={maxTotems} /> : <span />}
+                      <Button
+                        type="button"
+                        size="sm"
+                        className="rounded-full bg-dream"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          openMinigameModal(game);
+                        }}
+                      >
+                        Abrir juego
+                      </Button>
+                    </div>
+                  </article>
+                );
+              })}
+            </div>
           )}
         </div>
       ) : (
@@ -1673,6 +1767,7 @@ function Board() {
         </>
       )}
 
+      {minigameModalPortal}
       {modalPortal}
       {repositoriesPortal}
       {externalDeliveryPortal}
