@@ -15,6 +15,7 @@ import {
   applyThemeEngine,
   canAdaptThemeToDay,
   installGlobalThemeListener,
+  normalizeThemeVariant,
   readUserThemeSettings,
   writeUserThemeSettings,
   type CommunityTheme,
@@ -157,14 +158,14 @@ function Layout() {
   // Hidrata el motor de temas con los temas de la comunidad sin resetearlos al desmontar
   useEffect(() => {
     const settings = readUserThemeSettings();
-    const mappedThemes: CommunityTheme[] = (themes ?? []).map((t) => {
+        const mappedThemes: CommunityTheme[] = (themes ?? []).map((t) => {
       const row = t as Record<string, unknown>;
       return {
         id: String(row.id),
         name: String(row.name ?? "Tema"),
         supportsVariants: Boolean(row.supports_variants),
-        day: (row.day_variant as ThemeVariant | undefined) ?? undefined,
-        night: (row.night_variant as ThemeVariant | undefined) ?? undefined,
+        day: normalizeThemeVariant(row.day_variant),
+        night: normalizeThemeVariant(row.night_variant),
         bg: (row.background_color as string | undefined) ?? undefined,
         card:
           (row.surface_color as string | undefined) ??
