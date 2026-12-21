@@ -152,7 +152,7 @@ export const Route = createFileRoute("/_authenticated/admin")({
 });
 
 function errMsg(e: unknown) {
-  return e instanceof Error ? e.message : "Algo salió mal";
+  return e instanceof Error ? e.message : "err.message";
 }
 
 function AdminPage() {
