@@ -1,5 +1,5 @@
 import { lazy } from "react";
-import type { ComponentType } from "react";
+import type { ComponentType, LazyExoticComponent } from "react";
 
 export type MinigameFinishPayload = {
   score: number; // 0 - 1000
@@ -13,12 +13,16 @@ export type MinigameProps = {
   onFinish: (payload: MinigameFinishPayload) => void;
 };
 
+export type MinigameComponent =
+  | ComponentType<MinigameProps>
+  | LazyExoticComponent<ComponentType<MinigameProps>>;
+
 export type MinigameDefinition = {
   id: string;
   title: string;
   description: string;
   defaultConfig: Record<string, unknown>;
-  component: ComponentType<MinigameProps>;
+  component: MinigameComponent;
 };
 
 export const MINIGAME_REGISTRY: Record<string, MinigameDefinition> = {
@@ -30,3 +34,11 @@ export const MINIGAME_REGISTRY: Record<string, MinigameDefinition> = {
     component: lazy(() => import("./ColorMatchGame")),
   },
 };
+
+export function listRegisteredMinigames(): MinigameDefinition[] {
+  return Object.values(MINIGAME_REGISTRY);
+}
+
+export function getMinigameDefinition(gameType: string): MinigameDefinition | undefined {
+  return MINIGAME_REGISTRY[gameType];
+}
