@@ -2,7 +2,13 @@ import { useMemo, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import type { MinigameProps } from "./registry";
 
-function randomRgb() {
+type RgbColor = {
+  r: number;
+  g: number;
+  b: number;
+};
+
+function randomRgb(): RgbColor {
   return {
     r: Math.floor(Math.random() * 256),
     g: Math.floor(Math.random() * 256),
@@ -10,23 +16,21 @@ function randomRgb() {
   };
 }
 
-function similarityScore(
-  a: { r: number; g: number; b: number },
-  b: { r: number; g: number; b: number },
-) {
-  const dist = Math.sqrt((a.r - b.r) ** 2 + (a.g - b.g) ** 2 + (a.b - b.b) ** 2);
-  const maxDist = Math.sqrt(255 ** 2 * 3);
+function similarityScore(a: RgbColor, b: RgbColor): number {
+  const dist = Math.hypot(a.r - b.r, a.g - b.g, a.b - b.b);
+  const maxDist = Math.hypot(255, 255, 255);
   return Math.max(0, Math.round((1 - dist / maxDist) * 1000));
 }
 
 export default function ColorMatchGame({ config, onFinish }: MinigameProps) {
   const totalRounds = Math.max(1, Number(config?.rounds ?? 3) || 3);
-  const startedAtRef = useRef(Date.now());
+  const startedAtRef = useRef<number>(Date.now());
 
   const [round, setRound] = useState(1);
-  const [target, setTarget] = useState(() => randomRgb());
-  const [guess, setGuess] = useState({ r: 128, g: 128, b: 128 });
+  const [target, setTarget] = useState<RgbColor>(() => randomRgb());
+  const [guess, setGuess] = useState<RgbColor>({ r: 128, g: 128, b: 128 });
   const [scores, setScores] = useState<number[]>([]);
+  const [lastRoundScore, setLastRoundScore] = useState<number | null>(null);
 
   const targetCss = useMemo(
     () => `rgb(${target.r}, ${target.g}, ${target.b})`,
@@ -40,6 +44,7 @@ export default function ColorMatchGame({ config, onFinish }: MinigameProps) {
   function handleConfirmRound() {
     const roundScore = similarityScore(target, guess);
     const nextScores = [...scores, roundScore];
+    setLastRoundScore(roundScore);
 
     if (round < totalRounds) {
       setScores(nextScores);
@@ -54,7 +59,7 @@ export default function ColorMatchGame({ config, onFinish }: MinigameProps) {
     );
     onFinish({
       score: avgScore,
-      durationMs: Date.now() - startedAtRef.current,
+      durationMs: Math.max(0, Date.now() - startedAtRef.current),
       accuracy: avgScore / 10,
     });
   }
@@ -62,33 +67,47 @@ export default function ColorMatchGame({ config, onFinish }: MinigameProps) {
   return (
     <div className="space-y-4 rounded-3xl border bg-card/80 p-4">
       <div className="flex items-center justify-between text-xs text-muted-foreground">
-        <span>Ronda {round} de {totalRounds}</span>
-        <span>Escala: 0–1000</span>
+        <span>
+          Ronda {round} de {totalRounds}
+        </span>
+        <span>
+          {lastRoundScore !== null ? `Última: ${lastRoundScore} pts · ` : ""}
+          Escala: 0–1000
+        </span>
       </div>
 
       <div className="grid grid-cols-2 gap-3">
         <div className="space-y-1.5 text-center">
-          <div className="h-24 w-full rounded-2xl border" style={{ backgroundColor: targetCss }} />
+          <div
+            className="h-24 w-full rounded-2xl border"
+            style={{ backgroundColor: targetCss }}
+          />
           <p className="text-xs font-medium">Objetivo</p>
         </div>
         <div className="space-y-1.5 text-center">
-          <div className="h-24 w-full rounded-2xl border" style={{ backgroundColor: guessCss }} />
+          <div
+            className="h-24 w-full rounded-2xl border"
+            style={{ backgroundColor: guessCss }}
+          />
           <p className="text-xs font-medium">Tu mezcla</p>
         </div>
       </div>
 
       {(["r", "g", "b"] as const).map((channel) => (
         <label key={channel} className="block space-y-1 text-xs">
-          <span className="uppercase">{channel}: {guess[channel]}</span>
+          <span className="uppercase tabular-nums">
+            {channel}: {guess[channel]}
+          </span>
           <input
             type="range"
             min={0}
             max={255}
             value={guess[channel]}
-            onChange={(e) =>
-              setGuess((prev) => ({ ...prev, [channel]: Number(e.target.value) }))
-            }
-            className="w-full"
+            onChange={(e) => {
+              const val = Number(e.target.value);
+              setGuess((prev) => ({ ...prev, [channel]: val }));
+            }}
+            className="w-full touch-pan-y"
           />
         </label>
       ))}
