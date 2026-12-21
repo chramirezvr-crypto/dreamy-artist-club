@@ -73,7 +73,7 @@ type RewardTier = {
   label?: string;
 };
 
-type MiniActivityRow = {
+type MinigameRow = {
   id: string;
   title: string;
   description?: string | null;
@@ -85,9 +85,9 @@ type MiniActivityRow = {
   is_active: boolean;
 };
 
-type ActivityScoreRow = {
+type MinigameScoreRow = {
   id: string;
-  activity_id: string;
+  minigame_id: string;
   user_id: string;
   best_score: number;
   attempts: number;
@@ -216,8 +216,8 @@ function Board() {
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
 
   // Estado para pestaña Actividades / Minijuegos
-  const [activeMiniActivity, setActiveMiniActivity] = useState<MiniActivityRow | null>(null);
-  const [playingMiniGame, setPlayingMiniGame] = useState(false);
+  const [activeMinigame, setActiveMinigame] = useState<MinigameRow | null>(null);
+  const [playingMinigame, setPlayingMinigame] = useState(false);
   const [lastScoreResult, setLastScoreResult] = useState<MinigameFinishPayload | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -229,72 +229,72 @@ function Board() {
 
   const registeredGameTypes = Object.keys(MINIGAME_REGISTRY);
 
-  const { data: miniActivities = [], isLoading: loadingMiniActivities } = useQuery({
-    queryKey: ["mini-activities", registeredGameTypes.join(",")],
+  const { data: minigames = [], isLoading: loadingMinigames } = useQuery({
+    queryKey: ["minigames", registeredGameTypes.join(",")],
     enabled: mainTab === "actividades",
     queryFn: async () => {
       if (registeredGameTypes.length === 0) return [];
       const { data: rows, error } = await supabase
-        .from("activities")
+        .from("minigames")
         .select("*")
         .eq("is_active", true)
         .in("game_type", registeredGameTypes)
         .order("created_at", { ascending: false });
       if (error) return [];
-      return ((rows ?? []) as MiniActivityRow[]).map((r) => ({
+      return ((rows ?? []) as MinigameRow[]).map((r) => ({
         ...r,
         reward_tiers: Array.isArray(r.reward_tiers) ? r.reward_tiers : [],
       }));
     },
   });
 
-  const { data: allMiniScores = [] } = useQuery({
-    queryKey: ["mini-activities-my-scores", myId],
+  const { data: allMyScores = [] } = useQuery({
+    queryKey: ["minigames-my-scores", myId],
     enabled: mainTab === "actividades" && Boolean(myId),
     queryFn: async () => {
       const { data: rows, error } = await supabase
-        .from("activity_scores")
-        .select("activity_id, best_score, attempts")
+        .from("minigame_scores")
+        .select("minigame_id, best_score, attempts")
         .eq("user_id", myId!);
       if (error) return [];
-      return (rows ?? []) as Array<{ activity_id: string; best_score: number; attempts: number }>;
+      return (rows ?? []) as Array<{ minigame_id: string; best_score: number; attempts: number }>;
     },
   });
 
-  const myScoresByActivity = new Map(allMiniScores.map((s) => [s.activity_id, s]));
+  const myScoresByMinigame = new Map(allMyScores.map((s) => [s.minigame_id, s]));
 
-  const selectedMiniId = activeMiniActivity?.id ?? miniActivities[0]?.id ?? null;
+  const selectedMinigameId = activeMinigame?.id ?? minigames[0]?.id ?? null;
 
   useEffect(() => {
-    if (mainTab === "actividades" && !activeMiniActivity && miniActivities.length > 0) {
-      setActiveMiniActivity(miniActivities[0]);
+    if (mainTab === "actividades" && !activeMinigame && minigames.length > 0) {
+      setActiveMinigame(minigames[0]);
     }
-  }, [mainTab, activeMiniActivity, miniActivities]);
+  }, [mainTab, activeMinigame, minigames]);
 
   const { data: leaderboard = [] } = useQuery({
-    queryKey: ["activity-leaderboard", selectedMiniId],
-    enabled: mainTab === "actividades" && Boolean(selectedMiniId),
+    queryKey: ["minigame-leaderboard", selectedMinigameId],
+    enabled: mainTab === "actividades" && Boolean(selectedMinigameId),
     queryFn: async () => {
       const { data: rows, error } = await supabase
-        .from("activity_scores")
+        .from("minigame_scores")
         .select("*, profiles(username, display_name, avatar_url)")
-        .eq("activity_id", selectedMiniId!)
+        .eq("minigame_id", selectedMinigameId!)
         .order("best_score", { ascending: false })
         .order("updated_at", { ascending: true })
         .limit(15);
       if (error) return [];
-      return (rows ?? []) as ActivityScoreRow[];
+      return (rows ?? []) as MinigameScoreRow[];
     },
   });
 
   const { data: myClaims = [] } = useQuery({
-    queryKey: ["activity-claims", selectedMiniId, myId],
-    enabled: mainTab === "actividades" && Boolean(selectedMiniId && myId),
+    queryKey: ["minigame-claims", selectedMinigameId, myId],
+    enabled: mainTab === "actividades" && Boolean(selectedMinigameId && myId),
     queryFn: async () => {
       const { data: rows, error } = await supabase
-        .from("activity_reward_claims")
+        .from("minigame_reward_claims")
         .select("tier_key, totems_granted")
-        .eq("activity_id", selectedMiniId!)
+        .eq("minigame_id", selectedMinigameId!)
         .eq("user_id", myId!);
       if (error) return [];
       return (rows ?? []) as RewardClaimRow[];
@@ -302,16 +302,16 @@ function Board() {
   });
 
   const myBestScore =
-    (selectedMiniId ? myScoresByActivity.get(selectedMiniId)?.best_score : undefined) ??
+    (selectedMinigameId ? myScoresByMinigame.get(selectedMinigameId)?.best_score : undefined) ??
     leaderboard.find((r) => r.user_id === myId)?.best_score ??
     0;
   const claimedTierKeys = new Set(myClaims.map((c) => c.tier_key));
 
   const submitScoreMutation = useMutation({
     mutationFn: async (payload: MinigameFinishPayload) => {
-      if (!selectedMiniId) throw new Error("Actividad no disponible");
-      const { error } = await supabase.rpc("submit_activity_score", {
-        p_activity_id: selectedMiniId,
+      if (!selectedMinigameId) throw new Error("Minijuego no disponible");
+      const { error } = await supabase.rpc("submit_minigame_score", {
+        p_minigame_id: selectedMinigameId,
         p_score: Math.round(payload.score),
         p_duration_ms: Math.round(payload.durationMs),
       });
@@ -320,22 +320,22 @@ function Board() {
     },
     onSuccess: (payload) => {
       setLastScoreResult(payload);
-      setPlayingMiniGame(false);
+      setPlayingMinigame(false);
       toast.success(`Puntaje registrado: ${Math.round(payload.score)} pts`);
-      qc.invalidateQueries({ queryKey: ["activity-leaderboard", selectedMiniId] });
-      qc.invalidateQueries({ queryKey: ["mini-activities-my-scores", myId] });
+      qc.invalidateQueries({ queryKey: ["minigame-leaderboard", selectedMinigameId] });
+      qc.invalidateQueries({ queryKey: ["minigames-my-scores", myId] });
     },
     onError: (err: unknown) => {
-      setPlayingMiniGame(false);
+      setPlayingMinigame(false);
       toast.error(err instanceof Error ? err.message : "No se pudo guardar el puntaje.");
     },
   });
 
   const claimRewardMutation = useMutation({
     mutationFn: async (tierKey: string) => {
-      if (!selectedMiniId) throw new Error("Actividad no disponible");
-      const { data: granted, error } = await supabase.rpc("claim_activity_reward", {
-        p_activity_id: selectedMiniId,
+      if (!selectedMinigameId) throw new Error("Minijuego no disponible");
+      const { data: granted, error } = await supabase.rpc("claim_minigame_reward", {
+        p_minigame_id: selectedMinigameId,
         p_tier_key: tierKey,
       });
       if (error) throw error;
@@ -343,7 +343,7 @@ function Board() {
     },
     onSuccess: (granted) => {
       toast.success(`¡Reclamaste ${granted} Dreamy totems!`);
-      qc.invalidateQueries({ queryKey: ["activity-claims", selectedMiniId, myId] });
+      qc.invalidateQueries({ queryKey: ["minigame-claims", selectedMinigameId, myId] });
       qc.invalidateQueries({ queryKey: ["me"] });
     },
     onError: (err: unknown) => {
@@ -664,7 +664,7 @@ function Board() {
   function switchMainTab(nextTab: MainTab) {
     setMenuOpen(false);
     setFilterMenuOpen(false);
-    setPlayingMiniGame(false);
+    setPlayingMinigame(false);
     setLastScoreResult(null);
     updateSearch({ tab: nextTab });
   }
@@ -757,10 +757,10 @@ function Board() {
   const activityRepos = selectedActivity?.repositories ?? [];
   const hasRepositories = activityRepos.length > 0;
 
-  const selectedMiniDef = activeMiniActivity
-    ? MINIGAME_REGISTRY[activeMiniActivity.game_type]
+  const selectedMinigameDef = activeMinigame
+    ? MINIGAME_REGISTRY[activeMinigame.game_type]
     : undefined;
-  const MiniGameComponent = selectedMiniDef?.component;
+  const MinigameComponent = selectedMinigameDef?.component;
 
   const deliveryComposerNode = selectedActivity && deliveryComposerOpen && (
     <div className="space-y-4 rounded-2xl border bg-background/80 p-4">
@@ -1253,26 +1253,26 @@ function Board() {
 
       {mainTab === "actividades" ? (
         <div className="mt-6 space-y-5">
-          {loadingMiniActivities ? (
+          {loadingMinigames ? (
             <p className="text-muted-foreground">Cargando minijuegos…</p>
-          ) : miniActivities.length === 0 ? (
+          ) : minigames.length === 0 ? (
             <div className="rounded-2xl border border-dashed p-8 text-center text-sm text-muted-foreground">
-              Aún no hay minijuegos activos registrados en el catálogo de actividades.
+              Aún no hay minijuegos activos registrados en <code className="text-foreground">minigames</code>.
             </div>
           ) : (
             <>
-              {/* Selector externo con contador de puntos por actividad */}
+              {/* Selector externo con contador de puntos por minijuego */}
               <div className="flex gap-2.5 overflow-x-auto pb-1 no-scrollbar">
-                {miniActivities.map((act) => {
-                  const selected = act.id === activeMiniActivity?.id;
-                  const pts = myScoresByActivity.get(act.id)?.best_score ?? 0;
+                {minigames.map((game) => {
+                  const selected = game.id === activeMinigame?.id;
+                  const pts = myScoresByMinigame.get(game.id)?.best_score ?? 0;
                   return (
                     <button
-                      key={act.id}
+                      key={game.id}
                       type="button"
                       onClick={() => {
-                        setActiveMiniActivity(act);
-                        setPlayingMiniGame(false);
+                        setActiveMinigame(game);
+                        setPlayingMinigame(false);
                         setLastScoreResult(null);
                       }}
                       className={cn(
@@ -1282,7 +1282,7 @@ function Board() {
                           : "bg-card/70 text-muted-foreground hover:text-foreground",
                       )}
                     >
-                      <span>{act.title}</span>
+                      <span>{game.title}</span>
                       <span
                         className={cn(
                           "rounded-full px-2 py-0.5 text-[11px] font-bold tabular-nums",
@@ -1296,18 +1296,18 @@ function Board() {
                 })}
               </div>
 
-              {activeMiniActivity && (
+              {activeMinigame && (
                 <div className="grid gap-5 lg:grid-cols-[1.4fr_1fr]">
                   <div className="space-y-4 rounded-3xl border bg-card/70 p-5 backdrop-blur">
                     <div className="flex items-start justify-between gap-3">
                       <div>
                         <Badge variant="secondary">
-                          {selectedMiniDef?.title ?? activeMiniActivity.game_type}
+                          {selectedMinigameDef?.title ?? activeMinigame.game_type}
                         </Badge>
-                        <h2 className="mt-2 text-xl font-bold">{activeMiniActivity.title}</h2>
-                        {activeMiniActivity.description && (
+                        <h2 className="mt-2 text-xl font-bold">{activeMinigame.title}</h2>
+                        {activeMinigame.description && (
                           <p className="mt-1 text-sm text-muted-foreground">
-                            {activeMiniActivity.description}
+                            {activeMinigame.description}
                           </p>
                         )}
                       </div>
@@ -1319,7 +1319,7 @@ function Board() {
                       </div>
                     </div>
 
-                    {playingMiniGame && MiniGameComponent ? (
+                    {playingMinigame && MinigameComponent ? (
                       <Suspense
                         fallback={
                           <p className="py-8 text-center text-sm text-muted-foreground">
@@ -1327,9 +1327,9 @@ function Board() {
                           </p>
                         }
                       >
-                        <MiniGameComponent
-                          activityId={activeMiniActivity.id}
-                          config={activeMiniActivity.config ?? selectedMiniDef?.defaultConfig}
+                        <MinigameComponent
+                          activityId={activeMinigame.id}
+                          config={activeMinigame.config ?? selectedMinigameDef?.defaultConfig}
                           onFinish={(payload) => submitScoreMutation.mutate(payload)}
                         />
                       </Suspense>
@@ -1342,13 +1342,13 @@ function Board() {
                         )}
                         <Button
                           type="button"
-                          disabled={!MiniGameComponent || submitScoreMutation.isPending}
-                          onClick={() => setPlayingMiniGame(true)}
+                          disabled={!MinigameComponent || submitScoreMutation.isPending}
+                          onClick={() => setPlayingMinigame(true)}
                           className="w-full rounded-full bg-dream"
                         >
                           {submitScoreMutation.isPending
                             ? "Guardando puntaje…"
-                            : MiniGameComponent
+                            : MinigameComponent
                               ? myBestScore > 0
                                 ? "Jugar de nuevo"
                                 : "Jugar ahora"
@@ -1357,13 +1357,13 @@ function Board() {
                       </div>
                     )}
 
-                    {(activeMiniActivity.reward_tiers?.length ?? 0) > 0 && (
+                    {(activeMinigame.reward_tiers?.length ?? 0) > 0 && (
                       <div className="space-y-2 border-t pt-4">
                         <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
                           Recompensas por puntaje
                         </p>
                         <div className="grid gap-2 sm:grid-cols-2">
-                          {activeMiniActivity.reward_tiers!.map((tier) => {
+                          {activeMinigame.reward_tiers!.map((tier) => {
                             const claimed = claimedTierKeys.has(tier.key);
                             const unlocked = myBestScore >= tier.min_score;
                             return (
@@ -1402,7 +1402,7 @@ function Board() {
 
                     {leaderboard.length === 0 ? (
                       <p className="py-6 text-center text-xs text-muted-foreground">
-                        Aún no hay puntajes registrados en esta actividad.
+                        Aún no hay puntajes registrados en este minijuego.
                       </p>
                     ) : (
                       <div className="space-y-2">
