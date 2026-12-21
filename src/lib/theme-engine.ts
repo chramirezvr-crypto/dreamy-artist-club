@@ -8,10 +8,53 @@ export interface ThemeVariant {
   bg?: string;
   card?: string;
   primary?: string;
+  glow?: string;
+  accent?: string;
   text?: string;
   border?: string;
   background_url?: string | null;
+  // Compatibilidad con los campos guardados en BD
+  background_color?: string;
+  surface_color?: string;
+  primary_color?: string;
+  glow_color?: string;
+  accent_color?: string;
 }
+
+export function normalizeThemeVariant(raw: unknown): ThemeVariant | undefined {
+  if (!raw || typeof raw !== "object") return undefined;
+  const r = raw as Record<string, unknown>;
+  const bg = (r.bg as string | undefined) ?? (r.background_color as string | undefined);
+  const card =
+    (r.card as string | undefined) ??
+    (r.surface_color as string | undefined) ??
+    bg;
+  const primary = (r.primary as string | undefined) ?? (r.primary_color as string | undefined);
+  const glow = (r.glow as string | undefined) ?? (r.glow_color as string | undefined);
+  const accent = (r.accent as string | undefined) ?? (r.accent_color as string | undefined);
+  const border = r.border as string | undefined;
+  const text = r.text as string | undefined;
+  const background_url = (r.background_url as string | null | undefined) ?? null;
+
+  if (!bg && !card && !primary) return undefined;
+
+  return {
+    bg,
+    card,
+    primary,
+    glow,
+    accent,
+    border,
+    text,
+    background_url,
+    background_color: bg,
+    surface_color: card,
+    primary_color: primary,
+    glow_color: glow,
+    accent_color: accent,
+  };
+}
+
 
 export interface CommunityTheme {
   id: string;
@@ -154,10 +197,11 @@ export function canAdaptThemeToDay(
 ): { allowed: boolean; reason: string; theme: CommunityTheme } {
   const s = settings ?? readUserThemeSettings();
   const theme = resolveSelectedTheme(s, defaults, extraThemes);
+  const day = normalizeThemeVariant(theme.day);
   const hasDayVariant = Boolean(
     theme.supportsVariants &&
-      theme.day &&
-      (theme.day.bg || theme.day.card || theme.day.primary),
+      day &&
+      (day.bg || day.card || day.primary || day.background_color || day.surface_color),
   );
 
   if (theme.id === "builtin-bw" || hasDayVariant) {
@@ -249,14 +293,17 @@ export function applyThemeEngine(params?: {
   };
   const now = params?.now ?? new Date();
 
-  let effectiveMode = resolveEffectiveMode(settings, now);
+    let effectiveMode = resolveEffectiveMode(settings, now);
   const chosen = resolveSelectedTheme(settings, defaults, params?.themes);
+
+  const rawDay = normalizeThemeVariant(chosen.day);
+  const rawNight = normalizeThemeVariant(chosen.night);
 
   // Si el tema no soporta variantes y está en modo claro, evitamos buguear su paleta
   const hasDayVariant = Boolean(
     chosen.supportsVariants &&
-      chosen.day &&
-      (chosen.day.bg || chosen.day.card || chosen.day.primary),
+      rawDay &&
+      (rawDay.bg || rawDay.card || rawDay.primary || rawDay.background_color || rawDay.surface_color),
   );
   if (effectiveMode === "light" && chosen.id !== "builtin-bw" && !hasDayVariant) {
     effectiveMode = "dark";
@@ -269,8 +316,8 @@ export function applyThemeEngine(params?: {
 
   const variant: ThemeVariant = chosen.supportsVariants
     ? effectiveMode === "light"
-      ? (chosen.day ?? BUILTIN_BW_THEMES[0].day!)
-      : (chosen.night ?? BUILTIN_BW_THEMES[0].night!)
+      ? (rawDay ?? BUILTIN_BW_THEMES[0].day!)
+      : (rawNight ?? BUILTIN_BW_THEMES[0].night!)
     : {
         bg: chosen.bg ?? "#0b0b0c",
         card: chosen.card ?? "#141416",
@@ -385,8 +432,8 @@ export async function hydrateAndApplyThemeEngine(): Promise<void> {
           id: String(t.id),
           name: String(t.name ?? "Tema"),
           supportsVariants: Boolean(t.supports_variants),
-          day: (t.day_variant as ThemeVariant | undefined) ?? undefined,
-          night: (t.night_variant as ThemeVariant | undefined) ?? undefined,
+          day: normalizeThemeVariant(t.day_variant),
+          night: normalizeThemeVariant(t.night_variant),
           bg: (t.background_color as string | undefined) ?? undefined,
           card: (t.surface_color as string | undefined) ?? (t.background_color as string | undefined),
           primary: (t.primary_color as string | undefined) ?? undefined,
