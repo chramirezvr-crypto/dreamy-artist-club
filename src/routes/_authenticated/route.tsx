@@ -22,6 +22,14 @@ import {
   type ThemeVariant,
 } from "@/lib/theme-engine";
 import { AvisosModal } from "@/components/dreamy/avisos-modal";
+import { NotificationReminderModal, OnboardingTourModal } from "@/components/dreamy/onboarding-tour";
+import {
+  fetchRemoteOnboarding,
+  saveOnboardingCompleted,
+  savePushSnooze,
+  shouldShowPushReminder,
+} from "@/lib/onboarding";
+import { subscribeToPush } from "@/lib/push";
 import {
   getStoredNavStyle,
   NAV_STYLE_CHANGE_EVENT,
@@ -54,10 +62,69 @@ function Layout() {
   const navigate = useNavigate();
   const pathname = useRouterState({ select: (s) => s.location.pathname });
   const { data: themes } = useThemes();
-
+  
   const [avisosOpen, setAvisosOpen] = useState(false);
   const [hasUnreadAvisos, setHasUnreadAvisos] = useState(false);
   const [navStyle, setNavStyle] = useState<NavStyle>(() => getStoredNavStyle());
+  const [tourOpen, setTourOpen] = useState(false);
+const [reminderOpen, setReminderOpen] = useState(false);
+const [enablingPush, setEnablingPush] = useState(false);
+const myId = me?.profile?.id;
+const canSeeTour =
+  Boolean(myId) &&
+  !me?.profile?.is_banned &&
+  (me?.isAdmin || me?.profile?.membership_status === "approved");
+
+useEffect(() => {
+  if (!myId || !canSeeTour) return;
+  let cancelled = false;
+
+  async function check() {
+    const prefs = await fetchRemoteOnboarding(myId!);
+    if (cancelled) return;
+    if (!prefs.onboarding_completed) setTourOpen(true);
+    else if (shouldShowPushReminder(prefs)) setReminderOpen(true);
+  }
+
+  check();
+  // Vuelve a revisar al regresar a la app y cada 30 minutos
+  const onVisible = () => document.visibilityState === "visible" && check();
+  document.addEventListener("visibilitychange", onVisible);
+  const timer = setInterval(check, 30 * 60 * 1000);
+  return () => {
+    cancelled = true;
+    document.removeEventListener("visibilitychange", onVisible);
+    clearInterval(timer);
+  };
+}, [myId, canSeeTour]);
+
+async function finishTour() {
+  setTourOpen(false);
+  if (myId) await saveOnboardingCompleted(myId, true);
+}
+
+async function remindLater() {
+  setReminderOpen(false);
+  if (myId) await savePushSnooze(myId);
+}
+
+async function enablePush() {
+  if (!myId) return false;
+  setEnablingPush(true);
+  try {
+    const ok = await subscribeToPush(myId, import.meta.env["VITE_VAPID_PUBLIC_KEY"]);
+    if (ok) {
+      setReminderOpen(false);
+      toast.success("Notificaciones activadas");
+    }
+    return ok;
+  } catch (e) {
+    toast.error(e instanceof Error ? e.message : "No se pudieron activar las notificaciones");
+    return false;
+  } finally {
+    setEnablingPush(false);
+  }
+}
 
   // Estado de transición horizontal en <main>
   const [dragX, setDragX] = useState(0);
@@ -420,6 +487,20 @@ function Layout() {
       </main>
 
       <AvisosModal open={avisosOpen} onOpenChange={setAvisosOpen} isAdmin={me?.isAdmin} />
+<OnboardingTourModal
+  open={tourOpen}
+  enablingPush={enablingPush}
+  onClose={finishTour}
+  onComplete={finishTour}
+  onRemindLater={remindLater}
+  onEnableNotifications={enablePush}
+/>
+<NotificationReminderModal
+  open={reminderOpen && !tourOpen}
+  enablingPush={enablingPush}
+  onRemindLater={remindLater}
+  onEnableNotifications={enablePush}
+/>
 
       {isBubble ? (
         <nav
