@@ -8,7 +8,9 @@ import {
   Plus,
   RotateCcw,
   Settings,
+  ShieldCheck,
   SlidersHorizontal,
+  Sparkles,
   Users,
   X,
 } from "lucide-react";
@@ -18,6 +20,7 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Textarea } from "@/components/ui/textarea";
 import { UserAvatar } from "@/components/dreamy/brand";
 import { useMe } from "@/lib/session";
 import { cn } from "@/lib/utils";
@@ -31,6 +34,11 @@ type ConversationRow = {
   max_messages_keep: number;
   created_by?: string | null;
   updated_at: string;
+  is_collab?: boolean;
+  collab_intent?: string | null;
+  delivery_deadline?: string | null;
+  closes_at?: string | null;
+  trusted_admin_id?: string | null;
 };
 
 type MemberSummary = {
@@ -49,7 +57,7 @@ type LastMessageSummary = {
   created_at: string;
 };
 
-type ListLayer = "newChat" | "newGroup" | "settings";
+type ListLayer = "newChat" | "newGroup" | "newCollab" | "settings";
 
 export const Route = createFileRoute("/_authenticated/mensajes/")({
   head: () => ({
@@ -92,6 +100,7 @@ function MessagesListPage() {
   const [fabOpen, setFabOpen] = useState(false);
   const [newChatOpen, setNewChatOpen] = useState(false);
   const [newGroupOpen, setNewGroupOpen] = useState(false);
+  const [newCollabOpen, setNewCollabOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
 
   const [contactSearch, setContactSearch] = useState("");
@@ -101,12 +110,21 @@ function MessagesListPage() {
   const [selectedGroupMemberIds, setSelectedGroupMemberIds] = useState<string[]>([]);
   const [retentionLimit, setRetentionLimit] = useState<number>(80);
 
+  // Estado para Colaboración
+  const [collabTitle, setCollabTitle] = useState("");
+  const [collabIntent, setCollabIntent] = useState("");
+  const [collabDeliveryDeadline, setCollabDeliveryDeadline] = useState("");
+  const [collabClosesAt, setCollabClosesAt] = useState("");
+  const [selectedTrustedAdminId, setSelectedTrustedAdminId] = useState<string>("");
+  const [selectedCollabMemberIds, setSelectedCollabMemberIds] = useState<string[]>([]);
+
   const layerStackRef = useRef<ListLayer[]>([]);
   const ignoringPopRef = useRef(false);
 
   const closeLayerLocal = useCallback((layer: ListLayer) => {
     if (layer === "newChat") setNewChatOpen(false);
     if (layer === "newGroup") setNewGroupOpen(false);
+    if (layer === "newCollab") setNewCollabOpen(false);
     if (layer === "settings") setSettingsOpen(false);
   }, []);
 
@@ -119,6 +137,7 @@ function MessagesListPage() {
     }
     if (layer === "newChat") setNewChatOpen(true);
     if (layer === "newGroup") setNewGroupOpen(true);
+    if (layer === "newCollab") setNewCollabOpen(true);
     if (layer === "settings") setSettingsOpen(true);
   }, []);
 
@@ -168,7 +187,7 @@ function MessagesListPage() {
     [navigate],
   );
 
-  const hasOpenModal = newChatOpen || newGroupOpen || settingsOpen;
+  const hasOpenModal = newChatOpen || newGroupOpen || newCollabOpen || settingsOpen;
 
   const { data: members = [] } = useQuery({
     queryKey: ["chat-members-list"],
@@ -180,6 +199,23 @@ function MessagesListPage() {
         .order("username", { ascending: true });
       if (error) throw error;
       return (data ?? []) as MemberSummary[];
+    },
+  });
+
+  const { data: adminContacts = [] } = useQuery({
+    queryKey: ["collab-admin-contacts"],
+    enabled: Boolean(myId),
+    queryFn: async () => {
+      const { data: rpcData, error: rpcErr } = await supabase.rpc("get_admin_contacts");
+      if (!rpcErr && Array.isArray(rpcData)) {
+        return rpcData as MemberSummary[];
+      }
+      const { data: roles } = await supabase
+        .from("user_roles")
+        .select("user_id")
+        .eq("role", "admin");
+      const adminIds = new Set((roles ?? []).map((r) => r.user_id));
+      return members.filter((m) => adminIds.has(m.id));
     },
   });
 
@@ -361,6 +397,94 @@ function MessagesListPage() {
     },
   });
 
+  const createCollab = useMutation({
+    mutationFn: async () => {
+      if (!myId) throw new Error("Sesión no disponible.");
+      const cleanTitle = collabTitle.trim();
+      const cleanIntent = collabIntent.trim();
+      if (!cleanTitle) throw new Error("Escribe el título de la colaboración.");
+      if (!cleanIntent) throw new Error("Escribe la intención de la colaboración.");
+      if (!collabDeliveryDeadline) throw new Error("Selecciona la fecha límite de entrega.");
+      if (!collabClosesAt) throw new Error("Selecciona la fecha de cierre de la colaboración.");
+      if (!selectedTrustedAdminId) {
+        throw new Error("Debes añadir un administrador de confianza.");
+      }
+
+      const deliveryIso = new Date(collabDeliveryDeadline).toISOString();
+      const closeIso = new Date(collabClosesAt).toISOString();
+      if (new Date(closeIso).getTime() < new Date(deliveryIso).getTime()) {
+        throw new Error("La fecha de cierre no puede ser anterior a la de entrega.");
+      }
+
+      const { data: created, error: convErr } = await supabase
+        .from("conversations")
+        .insert({
+          type: "group",
+          title: cleanTitle,
+          description: cleanIntent,
+          collab_intent: cleanIntent,
+          is_collab: true,
+          delivery_deadline: deliveryIso,
+          closes_at: closeIso,
+          trusted_admin_id: selectedTrustedAdminId,
+          only_admins_can_send: false,
+          max_messages_keep: 999999,
+          created_by: myId,
+        })
+        .select("id")
+        .single();
+      if (convErr || !created) {
+        throw convErr ?? new Error("No se pudo crear la colaboración.");
+      }
+
+      const uniqueIds = Array.from(
+        new Set([myId, selectedTrustedAdminId, ...selectedCollabMemberIds]),
+      );
+      const memberRows = uniqueIds.map((uid) => ({
+        conversation_id: created.id,
+        user_id: uid,
+        role: uid === myId || uid === selectedTrustedAdminId ? "admin" : "member",
+      }));
+
+      const { error: memErr } = await supabase.from("conversation_members").insert(memberRows);
+      if (memErr) throw memErr;
+
+      // Aviso a administradores en el chat de Avisos (si existe)
+      const noticesRow = conversations.find((c) => c.type === "notices");
+      if (noticesRow) {
+        const creatorLabel = cleanMemberName(me?.profile);
+        const trustedAdminLabel = cleanMemberName(
+          adminContacts.find((a) => a.id === selectedTrustedAdminId),
+        );
+        await supabase.from("messages").insert({
+          conversation_id: noticesRow.id,
+          sender_id: myId,
+          body: `Nueva colaboración creada por @${creatorLabel}: "${cleanTitle}" · Admin de confianza: @${trustedAdminLabel}.`,
+          is_hd_original: false,
+        });
+      }
+
+      return created.id;
+    },
+    onSuccess: (convId) => {
+      toast.success("Colaboración creada y aviso enviado a administradores.");
+      setCollabTitle("");
+      setCollabIntent("");
+      setCollabDeliveryDeadline("");
+      setCollabClosesAt("");
+      setSelectedTrustedAdminId("");
+      setSelectedCollabMemberIds([]);
+      closeLayer("newCollab");
+      qc.invalidateQueries({ queryKey: ["conversations", myId] });
+      qc.invalidateQueries({ queryKey: ["all-direct-member-pairs"] });
+      goToConversation(convId);
+    },
+    onError: (err: unknown) => {
+      console.error("[createCollab]", err);
+      toast.error(formatSupabaseError(err, "No se pudo crear la colaboración."));
+    },
+  });
+
   const saveRetentionSettings = useMutation({
     mutationFn: async () => {
       if (!isAdmin) throw new Error("Solo los administradores pueden cambiar estos ajustes.");
@@ -369,12 +493,15 @@ function MessagesListPage() {
       const { error } = await supabase
         .from("conversations")
         .update({ max_messages_keep: safeLimit })
-        .neq("type", "notices");
+        .neq("type", "notices")
+        .eq("is_collab", false);
       if (error) throw error;
       return safeLimit;
     },
     onSuccess: (safeLimit) => {
-      toast.success(`Límite actualizado a ${safeLimit} mensajes (máx. 100). Avisos no se borra.`);
+      toast.success(
+        `Límite actualizado a ${safeLimit} mensajes (máx. 100). Avisos y colaboraciones no se borran.`,
+      );
       closeLayer("settings");
       qc.invalidateQueries({ queryKey: ["conversations", myId] });
     },
@@ -453,6 +580,12 @@ function MessagesListPage() {
     );
   }
 
+  function toggleCollabMember(uid: string) {
+    setSelectedCollabMemberIds((prev) =>
+      prev.includes(uid) ? prev.filter((x) => x !== uid) : [...prev, uid],
+    );
+  }
+
   const isBubbles = chatStyle === "bubbles";
 
   const fabPortal =
@@ -489,6 +622,18 @@ function MessagesListPage() {
                   Nuevo chat
                 </button>
 
+                <button
+                  type="button"
+                  onClick={() => {
+                    setFabOpen(false);
+                    openLayer("newCollab");
+                  }}
+                  className="inline-flex items-center gap-2 rounded-full border bg-card px-4 py-2.5 text-sm font-semibold shadow-lg transition-transform active:scale-95"
+                >
+                  <Sparkles className="size-4 text-primary" />
+                  Colaboración
+                </button>
+
                 {isAdmin && (
                   <>
                     <button
@@ -508,7 +653,9 @@ function MessagesListPage() {
                       onClick={() => {
                         setFabOpen(false);
                         const currentLimit =
-                          otherConvs[0]?.max_messages_keep ?? noticesConv?.max_messages_keep ?? 80;
+                          otherConvs.find((c) => !c.is_collab)?.max_messages_keep ??
+                          noticesConv?.max_messages_keep ??
+                          80;
                         setRetentionLimit(Math.min(100, Math.max(1, currentLimit)));
                         openLayer("settings");
                       }}
@@ -601,11 +748,17 @@ function MessagesListPage() {
           {otherConvs.map((conv) => {
             const meta = getConvTitleAndAvatar(conv);
             const lastMsg = getLastMessageFor(conv.id);
-            const previewText = lastMsg?.image_url
-              ? lastMsg.is_hd_original
-                ? "Foto en HD (sin compresión)"
-                : "Foto"
-              : lastMsg?.body || "Sin mensajes aún";
+            const isClosedCollab =
+              Boolean(conv.is_collab) &&
+              Boolean(conv.closes_at) &&
+              new Date(conv.closes_at!).getTime() <= Date.now();
+            const previewText = isClosedCollab
+              ? "La actividad finalizó"
+              : lastMsg?.image_url
+                ? lastMsg.is_hd_original
+                  ? "Foto en HD (sin compresión)"
+                  : "Foto"
+                : lastMsg?.body || conv.collab_intent || "Sin mensajes aún";
 
             return (
               <button
@@ -621,7 +774,19 @@ function MessagesListPage() {
               >
                 <UserAvatar url={meta.avatarUrl} name={meta.title} className="size-12 shrink-0" />
                 <div className="min-w-0 flex-1">
-                  <p className="truncate font-semibold text-foreground">{meta.title}</p>
+                  <div className="flex items-center gap-2">
+                    <p className="truncate font-semibold text-foreground">{meta.title}</p>
+                    {conv.is_collab && (
+                      <span className="shrink-0 rounded-full bg-primary/15 px-2 py-0.5 text-[10px] font-semibold text-primary">
+                        Colab
+                      </span>
+                    )}
+                    {isClosedCollab && (
+                      <span className="shrink-0 rounded-full bg-secondary px-2 py-0.5 text-[10px] font-medium text-muted-foreground">
+                        Finalizada
+                      </span>
+                    )}
+                  </div>
                   <p className="truncate text-sm text-muted-foreground">{previewText}</p>
                 </div>
               </button>
@@ -673,6 +838,141 @@ function MessagesListPage() {
               })}
             </div>
           </div>
+        </DialogContent>
+      </Dialog>
+
+      {/* Modal: Nueva colaboración (miembros y admins) */}
+      <Dialog
+        open={newCollabOpen}
+        onOpenChange={(o) => {
+          if (!o) closeLayer("newCollab");
+        }}
+      >
+        <DialogContent className="max-h-[88dvh] overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
+              <Sparkles className="size-4 text-primary" /> Nueva colaboración
+            </DialogTitle>
+          </DialogHeader>
+          <form
+            className="space-y-4"
+            onSubmit={(e) => {
+              e.preventDefault();
+              createCollab.mutate();
+            }}
+          >
+            <div className="space-y-2">
+              <Label htmlFor="collab-title">Título de la colaboración</Label>
+              <Input
+                id="collab-title"
+                value={collabTitle}
+                onChange={(e) => setCollabTitle(e.target.value)}
+                placeholder="Ej. Zine de personajes de invierno"
+                maxLength={80}
+              />
+            </div>
+
+            <div className="space-y-2">
+              <Label htmlFor="collab-intent">Intención de la colaboración</Label>
+              <Textarea
+                id="collab-intent"
+                value={collabIntent}
+                onChange={(e) => setCollabIntent(e.target.value)}
+                placeholder="Describe de qué tratará, formato o temática…"
+                rows={3}
+                maxLength={300}
+              />
+            </div>
+
+            <div className="grid gap-3 sm:grid-cols-2">
+              <div className="space-y-2">
+                <Label htmlFor="collab-delivery">Fecha límite de entrega</Label>
+                <Input
+                  id="collab-delivery"
+                  type="datetime-local"
+                  value={collabDeliveryDeadline}
+                  onChange={(e) => setCollabDeliveryDeadline(e.target.value)}
+                />
+              </div>
+
+              <div className="space-y-2">
+                <Label htmlFor="collab-close">Fecha de cierre</Label>
+                <Input
+                  id="collab-close"
+                  type="datetime-local"
+                  value={collabClosesAt}
+                  onChange={(e) => setCollabClosesAt(e.target.value)}
+                />
+              </div>
+            </div>
+
+            <div className="space-y-2">
+              <Label className="flex items-center gap-1.5">
+                <ShieldCheck className="size-4 text-primary" />
+                Administrador de confianza (obligatorio)
+              </Label>
+              <div className="max-h-36 space-y-1 overflow-y-auto rounded-2xl border p-2">
+                {adminContacts.length === 0 ? (
+                  <p className="px-2 py-1 text-xs text-muted-foreground">
+                    No hay administradores disponibles.
+                  </p>
+                ) : (
+                  adminContacts.map((adm) => {
+                    const label = cleanMemberName(adm);
+                    const picked = selectedTrustedAdminId === adm.id;
+                    return (
+                      <button
+                        key={adm.id}
+                        type="button"
+                        onClick={() => setSelectedTrustedAdminId(adm.id)}
+                        className={cn(
+                          "flex w-full items-center justify-between rounded-xl px-2.5 py-1.5 text-left text-sm transition-colors",
+                          picked ? "bg-primary/15 font-medium text-primary" : "hover:bg-secondary",
+                        )}
+                      >
+                        <span className="truncate">{label}</span>
+                        <span className="text-xs">{picked ? "Asignado" : "Elegir"}</span>
+                      </button>
+                    );
+                  })
+                )}
+              </div>
+            </div>
+
+            <div className="space-y-2">
+              <Label>Miembros participantes</Label>
+              <div className="max-h-40 space-y-1 overflow-y-auto rounded-2xl border p-2">
+                {members
+                  .filter((m) => m.id !== myId)
+                  .map((m) => {
+                    const label = cleanMemberName(m);
+                    const checked = selectedCollabMemberIds.includes(m.id);
+                    return (
+                      <button
+                        key={m.id}
+                        type="button"
+                        onClick={() => toggleCollabMember(m.id)}
+                        className={cn(
+                          "flex w-full items-center justify-between rounded-xl px-2.5 py-1.5 text-left text-sm transition-colors",
+                          checked ? "bg-primary/15 font-medium text-primary" : "hover:bg-secondary",
+                        )}
+                      >
+                        <span className="truncate">{label}</span>
+                        <span className="text-xs">{checked ? "Seleccionado" : "Agregar"}</span>
+                      </button>
+                    );
+                  })}
+              </div>
+            </div>
+
+            <p className="text-xs text-muted-foreground">
+              Conserva todos los mensajes (sin purga de 100). Al pasar la fecha de cierre se bloqueará el envío con &ldquo;La actividad finalizó&rdquo; para poder descargar todo antes de eliminarla.
+            </p>
+
+            <Button type="submit" disabled={createCollab.isPending} className="w-full rounded-full bg-dream">
+              {createCollab.isPending ? "Creando colaboración…" : "Crear colaboración"}
+            </Button>
+          </form>
         </DialogContent>
       </Dialog>
 
@@ -794,7 +1094,7 @@ function MessagesListPage() {
                 }
               />
               <p className="text-xs text-muted-foreground">
-                Aplica a chats directos y grupos. El chat de Avisos nunca borra mensajes por este límite.
+                Aplica a chats directos y grupos normales. Avisos y colaboraciones no se borran por este límite.
               </p>
             </div>
 
