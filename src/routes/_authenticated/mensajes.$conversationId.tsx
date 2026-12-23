@@ -66,6 +66,11 @@ type ConversationDetail = {
   created_by?: string | null;
   theme_id?: string | null;
   lock_theme?: boolean | null;
+  is_collab?: boolean | null;
+  collab_intent?: string | null;
+  delivery_deadline?: string | null;
+  closes_at?: string | null;
+  trusted_admin_id?: string | null;
 };
 
 type MemberProfileLite = {
@@ -88,6 +93,7 @@ type LayerKind =
   | "headerMenu"
   | "messageActionMenu"
   | "confirmDelete"
+  | "confirmDeleteGroup"
   | "editMessage"
   | "miniProfile"
   | "themePicker"
@@ -157,6 +163,18 @@ function formatMessageTime(iso: string) {
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return "";
   return date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false });
+}
+
+function formatDateTimeShort(iso?: string | null) {
+  if (!iso) return "No definida";
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return "No definida";
+  return date.toLocaleString([], {
+    day: "2-digit",
+    month: "short",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
 }
 
 function getStatusDotClass(status: MessageStatus) {
@@ -237,6 +255,7 @@ function ChatRoomPage() {
   const [menuOpen, setMenuOpen] = useState(false);
   const [messageMenuOpen, setMessageMenuOpen] = useState(false);
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
+  const [confirmDeleteGroupOpen, setConfirmDeleteGroupOpen] = useState(false);
   const [selectedMessage, setSelectedMessage] = useState<MessageRow | null>(null);
   const [floatingAnchor, setFloatingAnchor] = useState<{ top: number; left: number } | null>(null);
   const [editModalOpen, setEditModalOpen] = useState(false);
@@ -279,6 +298,7 @@ function ChatRoomPage() {
       setFloatingAnchor(null);
     }
     if (layer === "confirmDelete") setConfirmDeleteOpen(false);
+    if (layer === "confirmDeleteGroup") setConfirmDeleteGroupOpen(false);
     if (layer === "editMessage") setEditModalOpen(false);
     if (layer === "miniProfile") setMiniProfileOpen(false);
     if (layer === "themePicker") setThemePickerOpen(false);
@@ -296,6 +316,7 @@ function ChatRoomPage() {
     if (layer === "headerMenu") setMenuOpen(true);
     if (layer === "messageActionMenu") setMessageMenuOpen(true);
     if (layer === "confirmDelete") setConfirmDeleteOpen(true);
+    if (layer === "confirmDeleteGroup") setConfirmDeleteGroupOpen(true);
     if (layer === "editMessage") setEditModalOpen(true);
     if (layer === "miniProfile") setMiniProfileOpen(true);
     if (layer === "themePicker") setThemePickerOpen(true);
@@ -383,7 +404,7 @@ function ChatRoomPage() {
   useEffect(() => {
     if (conversation) {
       setGroupNameInput(conversation.title ?? "");
-      setGroupDescInput(conversation.description ?? "");
+      setGroupDescInput(conversation.collab_intent || conversation.description || "");
       setOnlyAdminsInput(Boolean(conversation.only_admins_can_send));
       setLockThemeInput(Boolean(conversation.lock_theme));
       if (conversation.theme_id) {
@@ -391,6 +412,21 @@ function ChatRoomPage() {
       }
     }
   }, [conversation]);
+
+  const isCollab = Boolean(conversation?.is_collab);
+  const isCollabClosed = useMemo(() => {
+    if (!isCollab || !conversation?.closes_at) return false;
+    return new Date(conversation.closes_at).getTime() <= Date.now();
+  }, [isCollab, conversation?.closes_at]);
+
+  const canManageGroup = useMemo(() => {
+    if (!myId || conversation?.type !== "group") return false;
+    if (isAdmin) return true;
+    if (!isCollab) return false;
+    return conversation.created_by === myId || conversation.trusted_admin_id === myId;
+  }, [myId, conversation, isAdmin, isCollab]);
+
+  const effectiveQueryLimit = isCollab ? 1000 : retentionLimit;
 
   const { data: adminThemes = FALLBACK_THEMES } = useQuery({
     queryKey: ["public-chat-themes"],
@@ -514,6 +550,7 @@ function ChatRoomPage() {
     menuOpen ||
     messageMenuOpen ||
     confirmDeleteOpen ||
+    confirmDeleteGroupOpen ||
     editModalOpen ||
     miniProfileOpen ||
     themePickerOpen ||
@@ -525,7 +562,7 @@ function ChatRoomPage() {
     isLoading,
     refetch: refetchMessages,
   } = useQuery({
-    queryKey: ["messages", conversationId, retentionLimit],
+    queryKey: ["messages", conversationId, effectiveQueryLimit],
     refetchInterval: hasOpenOverlay ? false : 1000,
     refetchIntervalInBackground: false,
     queryFn: async () => {
@@ -534,7 +571,7 @@ function ChatRoomPage() {
         .select("*, profiles(username, display_name, avatar_url)")
         .eq("conversation_id", conversationId)
         .order("created_at", { ascending: false })
-        .limit(retentionLimit);
+        .limit(effectiveQueryLimit);
       if (error) throw error;
       return ((data ?? []) as MessageRow[]).reverse();
     },
@@ -552,7 +589,7 @@ function ChatRoomPage() {
           filter: `conversation_id=eq.${conversationId}`,
         },
         () => {
-          qc.invalidateQueries({ queryKey: ["messages", conversationId, retentionLimit] });
+          qc.invalidateQueries({ queryKey: ["messages", conversationId, effectiveQueryLimit] });
         },
       )
       .subscribe();
@@ -560,7 +597,7 @@ function ChatRoomPage() {
     return () => {
       void supabase.removeChannel(channel);
     };
-  }, [conversationId, retentionLimit, qc]);
+  }, [conversationId, effectiveQueryLimit, qc]);
 
   useEffect(() => {
     if (!myId || messages.length === 0) return;
@@ -574,10 +611,10 @@ function ChatRoomPage() {
         .update({ status: "read" })
         .in("id", unreadFromOthers)
         .then(() => {
-          qc.invalidateQueries({ queryKey: ["messages", conversationId, retentionLimit] });
+          qc.invalidateQueries({ queryKey: ["messages", conversationId, effectiveQueryLimit] });
         });
     }
-  }, [messages, myId, conversationId, retentionLimit, qc]);
+  }, [messages, myId, conversationId, effectiveQueryLimit, qc]);
 
   useEffect(() => {
     didInitialScrollRef.current = false;
@@ -609,6 +646,7 @@ function ChatRoomPage() {
   const sendMessage = useMutation({
     mutationFn: async (retryFailedMsg?: MessageRow) => {
       if (!myId || !conversation) throw new Error("Sesión o chat no disponible.");
+      if (isCollabClosed) throw new Error("La actividad finalizó.");
 
       if (retryFailedMsg) {
         const { error: updErr } = await supabase
@@ -680,12 +718,12 @@ function ChatRoomPage() {
       setText("");
       setSelectedFile(null);
       setSendUncompressedHd(false);
-      qc.invalidateQueries({ queryKey: ["messages", conversationId, retentionLimit] });
+      qc.invalidateQueries({ queryKey: ["messages", conversationId, effectiveQueryLimit] });
       qc.invalidateQueries({ queryKey: ["latest-messages-preview"] });
     },
-    onError: () => {
-      toast.error("No se pudo enviar el mensaje.");
-      qc.invalidateQueries({ queryKey: ["messages", conversationId, retentionLimit] });
+    onError: (err: unknown) => {
+      toast.error(err instanceof Error ? err.message : "No se pudo enviar el mensaje.");
+      qc.invalidateQueries({ queryKey: ["messages", conversationId, effectiveQueryLimit] });
     },
   });
 
@@ -703,7 +741,7 @@ function ChatRoomPage() {
       closeLayer("editMessage");
       closeLayer("messageActionMenu");
       setSelectedMessage(null);
-      qc.invalidateQueries({ queryKey: ["messages", conversationId, retentionLimit] });
+      qc.invalidateQueries({ queryKey: ["messages", conversationId, effectiveQueryLimit] });
     },
     onError: (err: unknown) => {
       toast.error(err instanceof Error ? err.message : "No se pudo editar.");
@@ -728,7 +766,7 @@ function ChatRoomPage() {
     onSuccess: () => {
       closeLayer("messageActionMenu");
       setSelectedMessage(null);
-      qc.invalidateQueries({ queryKey: ["messages", conversationId, retentionLimit] });
+      qc.invalidateQueries({ queryKey: ["messages", conversationId, effectiveQueryLimit] });
     },
     onError: () => toast.error("No se pudo guardar la reacción."),
   });
@@ -745,11 +783,31 @@ function ChatRoomPage() {
       closeLayer("confirmDelete");
       closeLayer("messageActionMenu");
       setSelectedMessage(null);
-      qc.invalidateQueries({ queryKey: ["messages", conversationId, retentionLimit] });
+      qc.invalidateQueries({ queryKey: ["messages", conversationId, effectiveQueryLimit] });
       qc.invalidateQueries({ queryKey: ["latest-messages-preview"] });
     },
     onError: (err: unknown) => {
       toast.error(err instanceof Error ? err.message : "No se pudo eliminar el mensaje.");
+    },
+  });
+
+  const deleteGroupMutation = useMutation({
+    mutationFn: async () => {
+      if (!canManageGroup || conversation?.type !== "group") {
+        throw new Error("No tienes permiso para eliminar este grupo.");
+      }
+      const { error } = await supabase.from("conversations").delete().eq("id", conversationId);
+      if (error) throw error;
+    },
+    onSuccess: () => {
+      toast.success("Grupo eliminado");
+      layerStackRef.current = [];
+      qc.invalidateQueries({ queryKey: ["conversations", myId] });
+      qc.invalidateQueries({ queryKey: ["latest-messages-preview"] });
+      navigate({ to: "/mensajes" });
+    },
+    onError: (err: unknown) => {
+      toast.error(err instanceof Error ? err.message : "No se pudo eliminar el grupo.");
     },
   });
 
@@ -763,7 +821,7 @@ function ChatRoomPage() {
     },
     onSuccess: () => {
       toast.success("Chat reiniciado");
-      qc.invalidateQueries({ queryKey: ["messages", conversationId, retentionLimit] });
+      qc.invalidateQueries({ queryKey: ["messages", conversationId, effectiveQueryLimit] });
     },
     onError: () => toast.error("No se pudo reiniciar el chat."),
   });
@@ -805,12 +863,13 @@ function ChatRoomPage() {
 
   const saveGroupSettings = useMutation({
     mutationFn: async () => {
-      if (!isAdmin || conversation?.type !== "group") {
-        throw new Error("Solo los administradores pueden editar ajustes del grupo.");
+      if (!canManageGroup || conversation?.type !== "group") {
+        throw new Error("No tienes permiso para editar ajustes del grupo.");
       }
       const payload = {
         title: groupNameInput.trim() || conversation.title || "Grupo",
         description: groupDescInput.trim() || null,
+        collab_intent: isCollab ? groupDescInput.trim() || null : conversation.collab_intent ?? null,
         only_admins_can_send: onlyAdminsInput,
         theme_id: groupThemeInput,
         lock_theme: lockThemeInput,
@@ -825,7 +884,7 @@ function ChatRoomPage() {
           })
           .eq("id", conversationId);
         if (fallback.error) throw fallback.error;
-        toast.warning("Guardado parcial: agrega theme_id y lock_theme en Supabase.");
+        toast.warning("Guardado parcial: revisa las columnas del grupo en Supabase.");
       }
     },
     onSuccess: () => {
@@ -841,8 +900,8 @@ function ChatRoomPage() {
 
   const addMembersMutation = useMutation({
     mutationFn: async (userIds: string[]) => {
-      if (!isAdmin || conversation?.type !== "group") {
-        throw new Error("Solo los administradores pueden añadir miembros.");
+      if (!canManageGroup || conversation?.type !== "group") {
+        throw new Error("No tienes permiso para añadir miembros.");
       }
       if (userIds.length === 0) return;
       const rows = userIds.map((uid) => ({
@@ -865,7 +924,7 @@ function ChatRoomPage() {
   });
 
   async function handleGroupAvatarUpload(file: File) {
-    if (!isAdmin || conversation?.type !== "group") return;
+    if (!canManageGroup || conversation?.type !== "group") return;
     if (!file.type.startsWith("image/")) {
       toast.error("Elige una imagen válida.");
       return;
@@ -1011,6 +1070,7 @@ function ChatRoomPage() {
 
   const canSendInRoom = (() => {
     if (!conversation || !myId) return false;
+    if (isCollabClosed) return false;
     if (conversation.type === "notices") return isAdmin;
     if (conversation.type === "group" && conversation.only_admins_can_send) return isAdmin;
     return true;
@@ -1038,7 +1098,7 @@ function ChatRoomPage() {
           />
           <DialogTitle className="sr-only">{headerMeta.title}</DialogTitle>
 
-          {/* Encabezado con z-40 para que el menú de 3 puntos nunca quede detrás de las burbujas */}
+          {/* Encabezado */}
           {messageMenuOpen && selectedMessage ? (
             <header className="relative z-40 flex shrink-0 items-center justify-between gap-2 border-b bg-card/95 px-2 py-2.5 backdrop-blur">
               <div className="flex min-w-0 items-center gap-2">
@@ -1075,7 +1135,7 @@ function ChatRoomPage() {
                   </Button>
                 )}
 
-                {selectedMessage.sender_id === myId && selectedMessage.body && (
+                {selectedMessage.sender_id === myId && selectedMessage.body && !isCollabClosed && (
                   <Button
                     type="button"
                     variant="ghost"
@@ -1141,9 +1201,18 @@ function ChatRoomPage() {
                     name={headerMeta.title}
                     className="size-9 shrink-0"
                   />
-                  <h1 className="truncate text-sm font-bold text-foreground sm:text-base">
-                    {headerMeta.title}
-                  </h1>
+                  <div className="min-w-0">
+                    <h1 className="truncate text-sm font-bold text-foreground sm:text-base">
+                      {headerMeta.title}
+                    </h1>
+                    {isCollab && (
+                      <p className="truncate text-[10px] font-medium text-primary">
+                        {isCollabClosed
+                          ? "La actividad finalizó"
+                          : `Entrega: ${formatDateTimeShort(conversation?.delivery_deadline)}`}
+                      </p>
+                    )}
+                  </div>
                 </button>
               </div>
 
@@ -1240,17 +1309,19 @@ function ChatRoomPage() {
                           Actualizar chat
                         </button>
 
-                        <button
-                          type="button"
-                          onClick={() => {
-                            closeLayer("headerMenu");
-                            resetChatMutation.mutate();
-                          }}
-                          className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-sm hover:bg-secondary"
-                        >
-                          <Trash2 className="size-4 text-muted-foreground" />
-                          Reiniciar chat
-                        </button>
+                        {!isCollab && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              closeLayer("headerMenu");
+                              resetChatMutation.mutate();
+                            }}
+                            className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-sm hover:bg-secondary"
+                          >
+                            <Trash2 className="size-4 text-muted-foreground" />
+                            Reiniciar chat
+                          </button>
+                        )}
 
                         {conversation?.type === "direct" && otherUserId && (
                           <button
@@ -1273,7 +1344,7 @@ function ChatRoomPage() {
             </header>
           )}
 
-          {/* Ventana flotante cerca del mensaje seleccionado al hacer doble toque */}
+          {/* Ventana flotante cerca del mensaje seleccionado */}
           {messageMenuOpen && selectedMessage && floatingAnchor && (
             <div
               style={{ top: floatingAnchor.top, left: floatingAnchor.left }}
@@ -1297,6 +1368,19 @@ function ChatRoomPage() {
             ref={messagesContainerRef}
             className="relative z-10 flex-1 space-y-2 overflow-y-auto bg-transparent px-3 py-3"
           >
+            {isCollab && (
+              <div className="rounded-2xl border bg-card/85 px-3.5 py-2.5 text-xs backdrop-blur">
+                <p className="font-semibold text-primary">Colaboración</p>
+                {conversation?.collab_intent && (
+                  <p className="mt-0.5 text-foreground/90">{conversation.collab_intent}</p>
+                )}
+                <p className="mt-1 text-muted-foreground">
+                  Entrega: {formatDateTimeShort(conversation?.delivery_deadline)} · Cierre:{" "}
+                  {formatDateTimeShort(conversation?.closes_at)}
+                </p>
+              </div>
+            )}
+
             {isLoading ? (
               <p className="py-10 text-center text-sm text-muted-foreground">Cargando mensajes…</p>
             ) : messages.length === 0 ? (
@@ -1390,7 +1474,7 @@ function ChatRoomPage() {
 
                         <span className="ml-auto inline-flex shrink-0 items-center gap-1 text-[10px] opacity-80">
                           {msg.edited_at && <span>editado</span>}
-                          {msg.status === "failed" && mine && (
+                          {msg.status === "failed" && mine && !isCollabClosed && (
                             <button
                               type="button"
                               onClick={() => sendMessage.mutate(msg)}
@@ -1441,7 +1525,7 @@ function ChatRoomPage() {
           </div>
 
           {/* Previsualización HD */}
-          {previewUrl && selectedFile && (
+          {previewUrl && selectedFile && !isCollabClosed && (
             <div className="relative z-20 mx-3 mb-2 shrink-0 space-y-2.5 rounded-3xl border bg-card/95 p-3 shadow-lg backdrop-blur">
               <div className="flex items-center justify-between gap-2">
                 <span className="truncate text-xs font-medium text-muted-foreground">
@@ -1544,10 +1628,12 @@ function ChatRoomPage() {
                 </button>
               </form>
             ) : (
-              <div className="rounded-full border bg-secondary/50 px-4 py-2.5 text-center text-xs text-muted-foreground">
-                {conversation?.type === "notices"
-                  ? "Solo los administradores pueden publicar en Avisos."
-                  : "Solo los administradores pueden enviar mensajes en este grupo."}
+              <div className="rounded-full border bg-secondary/70 px-4 py-2.5 text-center text-xs font-medium text-muted-foreground">
+                {isCollabClosed
+                  ? "La actividad finalizó"
+                  : conversation?.type === "notices"
+                    ? "Solo los administradores pueden publicar en Avisos."
+                    : "Solo los administradores pueden enviar mensajes en este grupo."}
               </div>
             )}
           </div>
@@ -1585,6 +1671,42 @@ function ChatRoomPage() {
               className="rounded-full"
             >
               Eliminar
+            </Button>
+          </div>
+        </DialogContent>
+      </Dialog>
+
+      {/* Confirmación para eliminar grupo */}
+      <Dialog
+        open={confirmDeleteGroupOpen}
+        onOpenChange={(o) => {
+          if (!o) closeLayer("confirmDeleteGroup");
+        }}
+      >
+        <DialogContent className="max-w-xs rounded-3xl">
+          <DialogHeader>
+            <DialogTitle>Eliminar grupo</DialogTitle>
+          </DialogHeader>
+          <p className="text-sm text-muted-foreground">
+            Se eliminará permanentemente este grupo y todos sus mensajes. Asegúrate de haber descargado lo que necesites.
+          </p>
+          <div className="grid grid-cols-2 gap-2 pt-2">
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => closeLayer("confirmDeleteGroup")}
+              className="rounded-full"
+            >
+              Cancelar
+            </Button>
+            <Button
+              type="button"
+              variant="destructive"
+              disabled={deleteGroupMutation.isPending}
+              onClick={() => deleteGroupMutation.mutate()}
+              className="rounded-full"
+            >
+              {deleteGroupMutation.isPending ? "Eliminando…" : "Eliminar grupo"}
             </Button>
           </div>
         </DialogContent>
@@ -1693,35 +1815,37 @@ function ChatRoomPage() {
               </div>
             )}
 
-            <div className="space-y-1.5">
-              <Label className="flex items-center gap-1.5">
-                <History className="size-3.5" />
-                Mensajes visibles en este chat
-              </Label>
-              <div className="grid grid-cols-2 gap-2">
-                {([20, 100] as const).map((limitVal) => (
-                  <button
-                    key={limitVal}
-                    type="button"
-                    onClick={() => {
-                      setRetentionLimit(limitVal);
-                      localStorage.setItem(
-                        `dreamy_chat_retention_${conversationId}`,
-                        String(limitVal),
-                      );
-                    }}
-                    className={cn(
-                      "rounded-2xl border py-2 text-xs font-semibold",
-                      retentionLimit === limitVal
-                        ? "border-primary bg-primary/15 text-primary"
-                        : "bg-secondary/50 text-muted-foreground",
-                    )}
-                  >
-                    Últimos {limitVal}
-                  </button>
-                ))}
+            {!isCollab && (
+              <div className="space-y-1.5">
+                <Label className="flex items-center gap-1.5">
+                  <History className="size-3.5" />
+                  Mensajes visibles en este chat
+                </Label>
+                <div className="grid grid-cols-2 gap-2">
+                  {([20, 100] as const).map((limitVal) => (
+                    <button
+                      key={limitVal}
+                      type="button"
+                      onClick={() => {
+                        setRetentionLimit(limitVal);
+                        localStorage.setItem(
+                          `dreamy_chat_retention_${conversationId}`,
+                          String(limitVal),
+                        );
+                      }}
+                      className={cn(
+                        "rounded-2xl border py-2 text-xs font-semibold",
+                        retentionLimit === limitVal
+                          ? "border-primary bg-primary/15 text-primary"
+                          : "bg-secondary/50 text-muted-foreground",
+                      )}
+                    >
+                      Últimos {limitVal}
+                    </button>
+                  ))}
+                </div>
               </div>
-            </div>
+            )}
 
             <Button
               type="button"
@@ -1832,9 +1956,11 @@ function ChatRoomPage() {
       >
         <DialogContent className="flex h-[100dvh] w-[100vw] max-w-none flex-col overflow-y-auto rounded-none border-0 bg-background p-4 [&>button]:hidden">
           <div className="flex items-center justify-between border-b pb-3">
-            <DialogTitle className="text-base font-bold">Ajustes del grupo</DialogTitle>
+            <DialogTitle className="text-base font-bold">
+              {isCollab ? "Ajustes de la colaboración" : "Ajustes del grupo"}
+            </DialogTitle>
             <div className="flex items-center gap-1.5">
-              {isAdmin && (
+              {canManageGroup && (
                 <Button
                   type="button"
                   variant="outline"
@@ -1869,7 +1995,7 @@ function ChatRoomPage() {
                   name={conversation?.title || "Grupo"}
                   className="size-24 text-2xl"
                 />
-                {isAdmin && (
+                {canManageGroup && (
                   <>
                     <input
                       ref={groupAvatarInputRef}
@@ -1895,7 +2021,22 @@ function ChatRoomPage() {
               <p className="text-xs text-muted-foreground">{groupMembers.length} miembros</p>
             </div>
 
-            {isAdmin ? (
+            {isCollab && (
+              <div className="space-y-1 rounded-2xl border bg-card/70 p-3.5 text-xs">
+                <p className="font-semibold text-primary">Fechas de colaboración</p>
+                <p className="text-muted-foreground">
+                  Límite de entrega: {formatDateTimeShort(conversation?.delivery_deadline)}
+                </p>
+                <p className="text-muted-foreground">
+                  Cierre automático: {formatDateTimeShort(conversation?.closes_at)}
+                </p>
+                <p className="text-muted-foreground">
+                  Estado: {isCollabClosed ? "La actividad finalizó" : "Activa (conserva todo el historial)"}
+                </p>
+              </div>
+            )}
+
+            {canManageGroup ? (
               <div className="space-y-4">
                 <div className="space-y-1.5">
                   <Label htmlFor="edit-group-name">Nombre del grupo</Label>
@@ -1903,18 +2044,20 @@ function ChatRoomPage() {
                     id="edit-group-name"
                     value={groupNameInput}
                     onChange={(e) => setGroupNameInput(e.target.value)}
-                    maxLength={60}
+                    maxLength={80}
                   />
                 </div>
 
                 <div className="space-y-1.5">
-                  <Label htmlFor="edit-group-desc">Descripción del grupo</Label>
+                  <Label htmlFor="edit-group-desc">
+                    {isCollab ? "Intención de la colaboración" : "Descripción del grupo"}
+                  </Label>
                   <Input
                     id="edit-group-desc"
                     value={groupDescInput}
                     onChange={(e) => setGroupDescInput(e.target.value)}
                     placeholder="Descripción o reglas del grupo…"
-                    maxLength={180}
+                    maxLength={300}
                   />
                 </div>
 
@@ -1965,10 +2108,10 @@ function ChatRoomPage() {
               </div>
             ) : (
               <div className="space-y-4">
-                {conversation?.description && (
+                {(conversation?.collab_intent || conversation?.description) && (
                   <div className="rounded-2xl border bg-card/70 p-3.5 text-sm">
                     <p className="mb-1 text-xs font-semibold text-muted-foreground">Descripción</p>
-                    <p>{conversation.description}</p>
+                    <p>{conversation.collab_intent || conversation.description}</p>
                   </div>
                 )}
 
@@ -2019,7 +2162,7 @@ function ChatRoomPage() {
               </div>
             )}
 
-            {/* Lista de miembros (mínimo 5 visibles + despliegue vertical) */}
+            {/* Lista de miembros */}
             <div className="space-y-2 rounded-2xl border bg-card/60 p-3">
               <div className="flex items-center justify-between">
                 <span className="text-xs font-semibold text-muted-foreground">
@@ -2064,6 +2207,21 @@ function ChatRoomPage() {
                 ))}
               </div>
             </div>
+
+            {/* Eliminar grupo */}
+            {canManageGroup && (
+              <div className="rounded-2xl border border-destructive/30 bg-destructive/5 p-3">
+                <Button
+                  type="button"
+                  variant="destructive"
+                  onClick={() => openLayer("confirmDeleteGroup")}
+                  className="w-full rounded-full"
+                >
+                  <Trash2 className="mr-1.5 size-4" />
+                  Eliminar grupo
+                </Button>
+              </div>
+            )}
           </div>
         </DialogContent>
       </Dialog>
