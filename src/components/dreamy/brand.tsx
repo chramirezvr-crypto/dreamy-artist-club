@@ -2,18 +2,36 @@ import { Sparkles } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useSettings } from "@/lib/branding";
 
-export function Logo({ className }: { className?: string }) {
+export function Logo({ className, compact }: { className?: string; compact?: boolean }) {
   const { data: s } = useSettings();
   return (
-    <span className={cn("inline-flex items-center gap-2 font-display text-xl font-bold", className)}>
+    <span
+      className={cn(
+        "inline-flex items-center font-display font-bold",
+        compact ? "gap-1.5 text-base" : "gap-2 text-xl",
+        className,
+      )}
+    >
       {s?.logo_url ? (
-        <img src={s.logo_url} alt="" className="size-8 shrink-0 rounded-full object-cover shadow-glow" />
+        <img
+          src={s.logo_url}
+          alt=""
+          className={cn(
+            "shrink-0 rounded-full object-cover shadow-glow",
+            compact ? "size-7" : "size-8",
+          )}
+        />
       ) : (
-        <span className="grid size-8 place-items-center rounded-full bg-dream text-primary-foreground shadow-glow">
-          <Sparkles className="size-4" />
+        <span
+          className={cn(
+            "grid shrink-0 place-items-center rounded-full bg-dream text-primary-foreground shadow-glow",
+            compact ? "size-7" : "size-8",
+          )}
+        >
+          <Sparkles className={compact ? "size-3.5" : "size-4"} />
         </span>
       )}
-      <span>
+      <span className="truncate">
         Dreamy <span className="italic text-primary">&amp;</span> Artist
       </span>
     </span>
