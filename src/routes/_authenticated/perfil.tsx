@@ -16,6 +16,8 @@ import {
   Pencil,
   Plus,
   Settings,
+  Shield,
+  Sparkles,
   Trophy,
   Users,
   X,
@@ -31,7 +33,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { TotemIcon, UserAvatar } from "@/components/dreamy/brand";
 import { AvatarLightbox } from "@/components/dreamy/avatar-lightbox";
 import { useTags } from "@/lib/branding";
-import { useMe } from "@/lib/session";
+import { useMe, type CommunityRoleBadge, type AquelarreSummary } from "@/lib/session";
 import { STATUS_LABEL, formatDate } from "@/lib/dreamy";
 import { cn } from "@/lib/utils";
 
@@ -82,6 +84,9 @@ function ProfilePage() {
   const [displayName, setDisplayName] = useState("");
   const [socials, setSocials] = useState<Record<string, string>>({});
   const [bannerBlur, setBannerBlur] = useState<number>(1);
+  const [selectedAquelarreId, setSelectedAquelarreId] = useState<string>("");
+  const [selectedExtraRoleIds, setSelectedExtraRoleIds] = useState<string[]>([]);
+
   const [uploading, setUploading] = useState(false);
   const [uploadingBanner, setUploadingBanner] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
@@ -111,8 +116,36 @@ function ProfilePage() {
             ? Number(savedLocal)
             : 1;
       setBannerBlur(Math.min(5, Math.max(0, Number.isFinite(rawBlur) ? rawBlur : 1)));
+      setSelectedAquelarreId(String(profileRecord.aquelarre_id ?? ""));
+      setSelectedExtraRoleIds((me.communityRoles ?? []).map((r) => r.id));
     }
   }, [me]);
+
+  const { data: aquelarres = [] } = useQuery({
+    queryKey: ["aquelarres-list"],
+    enabled: !!uid,
+    queryFn: async () => {
+      const { data, error } = await supabase
+        .from("aquelarres")
+        .select("id, name, slug, color_hex, badge_url")
+        .order("name", { ascending: true });
+      if (error) return [] as AquelarreSummary[];
+      return (data ?? []) as AquelarreSummary[];
+    },
+  });
+
+  const { data: extraRolesCatalog = [] } = useQuery({
+    queryKey: ["community-roles-catalog"],
+    enabled: !!uid,
+    queryFn: async () => {
+      const { data, error } = await supabase
+        .from("community_roles")
+        .select("id, name, slug, color_hex")
+        .order("name", { ascending: true });
+      if (error) return [] as CommunityRoleBadge[];
+      return (data ?? []) as CommunityRoleBadge[];
+    },
+  });
 
   const { data: logs } = useQuery({
     queryKey: ["logs", uid],
@@ -269,6 +302,8 @@ function ProfilePage() {
       const clampedBlur = Math.min(5, Math.max(0, Math.round(bannerBlur)));
       localStorage.setItem(`dreamy_banner_blur_${uid}`, String(clampedBlur));
 
+      const nextAquelarreId = selectedAquelarreId.trim() || null;
+
       const { error } = await supabase
         .from("profiles")
         .update({
@@ -276,6 +311,7 @@ function ProfilePage() {
           display_name: displayName.trim() || null,
           socials: cleanSocials(socials),
           banner_blur: clampedBlur,
+          aquelarre_id: nextAquelarreId,
         })
         .eq("id", uid);
 
@@ -289,6 +325,20 @@ function ProfilePage() {
           })
           .eq("id", uid);
         if (fallbackErr) throw fallbackErr;
+      }
+
+      const cappedRoles = selectedExtraRoleIds.slice(0, 2);
+      const { error: delRolesErr } = await supabase
+        .from("profile_community_roles")
+        .delete()
+        .eq("profile_id", uid);
+      if (!delRolesErr && cappedRoles.length > 0) {
+        await supabase.from("profile_community_roles").insert(
+          cappedRoles.map((roleId) => ({
+            profile_id: uid,
+            role_id: roleId,
+          })),
+        );
       }
     },
     onSuccess: () => {
@@ -498,6 +548,17 @@ function ProfilePage() {
     }
   }
 
+  function toggleExtraRole(roleId: string) {
+    setSelectedExtraRoleIds((prev) => {
+      if (prev.includes(roleId)) return prev.filter((id) => id !== roleId);
+      if (prev.length >= 2) {
+        toast.info("Solo puedes elegir hasta 2 roles extra (además de tu aquelarre y Miembro).");
+        return prev;
+      }
+      return [...prev, roleId];
+    });
+  }
+
   const relatedSuggestions = useMemo(() => {
     if (!selectedPost) return [] as PostSquareItem[];
     const pool = allMooreFeed.length > 0 ? allMooreFeed : uploadedPosts;
@@ -520,6 +581,15 @@ function ProfilePage() {
   const squareItems =
     activeTab === "posts" ? uploadedPosts : activeTab === "liked" ? likedPosts : savedPosts;
 
+  const roleBadgeLabel =
+    me.systemRole === "owner"
+      ? "Owner"
+      : me.systemRole === "admin"
+        ? "Admin"
+        : me.systemRole === "moderator"
+          ? "Moderador"
+          : "Miembro";
+
   const selectedPostSrc = selectedPost?.image_url || selectedPost?.media_url || "";
   const selectedPostLikesCount = selectedPost
     ? allMooreLikes.filter((l) => l.post_id === selectedPost.id).length
@@ -535,6 +605,7 @@ function ProfilePage() {
 
   return (
     <div className="space-y-4">
+      {/* Burbuja 1: Perfil principal (Banner, Avatar, Roles, Aquelarre, Bio, Redes) */}
       <section className="relative overflow-hidden rounded-3xl border bg-card/85 backdrop-blur">
         <div className="relative h-36 w-full overflow-hidden bg-muted sm:h-44">
           {bannerUrl && (
@@ -627,7 +698,29 @@ function ProfilePage() {
               onChange={(e) => e.target.files?.[0] && uploadAvatar(e.target.files[0])}
             />
 
-            <Badge variant="secondary">{me.isAdmin ? "Admin" : "Miembro"}</Badge>
+            <div className="flex flex-wrap items-center justify-end gap-1.5">
+              {me.aquelarre && (
+                <span
+                  style={{ borderColor: me.aquelarre.color_hex, color: me.aquelarre.color_hex }}
+                  className="inline-flex items-center gap-1.5 rounded-full border bg-background/80 px-2.5 py-0.5 text-xs font-semibold"
+                >
+                  {me.aquelarre.badge_url ? (
+                    <img
+                      src={me.aquelarre.badge_url}
+                      alt={me.aquelarre.name}
+                      className="size-3.5 rounded-full object-cover"
+                    />
+                  ) : (
+                    <Sparkles className="size-3" />
+                  )}
+                  {me.aquelarre.name}
+                </span>
+              )}
+              <Badge variant="secondary" className="gap-1">
+                <Shield className="size-3" />
+                {roleBadgeLabel}
+              </Badge>
+            </div>
           </div>
 
           {uploading && <p className="text-xs text-muted-foreground">Subiendo foto…</p>}
@@ -640,6 +733,24 @@ function ProfilePage() {
               <p className="truncate text-sm text-muted-foreground">@{me.profile.username}</p>
             )}
           </div>
+
+          {(me.communityRoles ?? []).length > 0 && (
+            <div className="flex flex-wrap gap-1.5">
+              {me.communityRoles.map((role) => (
+                <span
+                  key={role.id}
+                  style={{
+                    borderColor: `${role.color_hex}88`,
+                    backgroundColor: `${role.color_hex}22`,
+                    color: role.color_hex,
+                  }}
+                  className="inline-flex items-center rounded-full border px-2.5 py-0.5 text-xs font-medium"
+                >
+                  @{role.slug}
+                </span>
+              ))}
+            </div>
+          )}
 
           <div className="grid grid-cols-3 gap-1.5 text-xs">
             <div className="flex min-w-0 items-center justify-center gap-1 rounded-full border bg-secondary/65 px-2.5 py-1.5">
@@ -683,27 +794,38 @@ function ProfilePage() {
               ))}
             </div>
           )}
-
-          <div className="space-y-2 pt-1">
-            <p className="text-sm font-medium">Tags</p>
-            {enabledTags.length > 0 ? (
-              <div className="flex flex-wrap gap-2">
-                {enabledTags.map((t) => (
-                  <span
-                    key={t.id}
-                    className="rounded-full border border-transparent bg-dream px-3 py-1 text-xs text-primary-foreground"
-                  >
-                    #{t.name}
-                  </span>
-                ))}
-              </div>
-            ) : (
-              <p className="text-xs text-muted-foreground">No tienes tags activados todavía.</p>
-            )}
-          </div>
         </div>
       </section>
 
+      {/* Burbuja 2: Tags separados de los roles y aquelarres */}
+      <section className="space-y-2.5 rounded-3xl border bg-card/85 p-4 backdrop-blur sm:px-5">
+        <div className="flex items-center justify-between">
+          <h2 className="text-sm font-semibold">Tags</h2>
+          <button
+            type="button"
+            onClick={() => setEditorOpen(true)}
+            className="text-xs font-medium text-primary hover:underline"
+          >
+            Editar
+          </button>
+        </div>
+        {enabledTags.length > 0 ? (
+          <div className="flex flex-wrap gap-2">
+            {enabledTags.map((t) => (
+              <span
+                key={t.id}
+                className="rounded-full border border-transparent bg-dream px-3 py-1 text-xs text-primary-foreground"
+              >
+                #{t.name}
+              </span>
+            ))}
+          </div>
+        ) : (
+          <p className="text-xs text-muted-foreground">No tienes tags activados todavía.</p>
+        )}
+      </section>
+
+      {/* Burbuja 3: Publicaciones, retos e historial */}
       <section className="space-y-4 rounded-3xl border bg-card/85 p-4 backdrop-blur sm:p-6">
         <div
           className="grid grid-cols-5 gap-1 rounded-2xl bg-secondary/60 p-1.5"
@@ -881,6 +1003,7 @@ function ProfilePage() {
         )}
       </section>
 
+      {/* Burbuja 4: Cerrar sesión */}
       <section className="rounded-3xl border bg-card/85 p-4 backdrop-blur">
         <Button
           type="button"
@@ -1122,6 +1245,58 @@ function ProfilePage() {
                 placeholder="Cuéntanos qué te inspira…"
               />
             </div>
+
+            {aquelarres.length > 0 && (
+              <div className="space-y-2">
+                <Label htmlFor="aquelarre-select">Mi aquelarre (solo 1)</Label>
+                <select
+                  id="aquelarre-select"
+                  value={selectedAquelarreId}
+                  onChange={(e) => setSelectedAquelarreId(e.target.value)}
+                  className="w-full rounded-xl border bg-card px-3 py-2 text-sm"
+                >
+                  <option value="">Sin aquelarre</option>
+                  {aquelarres.map((aq) => (
+                    <option key={aq.id} value={aq.id}>
+                      {aq.name} (@{aq.slug})
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+
+            {extraRolesCatalog.length > 0 && (
+              <div className="space-y-2">
+                <p className="text-sm font-medium">
+                  Roles extra ({selectedExtraRoleIds.length}/2)
+                </p>
+                <p className="text-xs text-muted-foreground">
+                  Sirven para @menciones y no chocan con tus tags.
+                </p>
+                <div className="flex flex-wrap gap-2">
+                  {extraRolesCatalog.map((role) => {
+                    const active = selectedExtraRoleIds.includes(role.id);
+                    return (
+                      <button
+                        key={role.id}
+                        type="button"
+                        aria-pressed={active}
+                        onClick={() => toggleExtraRole(role.id)}
+                        className={cn(
+                          "inline-flex items-center gap-1 rounded-full border px-3 py-1 text-xs transition-colors",
+                          active
+                            ? "border-primary bg-primary/20 text-primary"
+                            : "bg-secondary/50 text-muted-foreground hover:text-foreground",
+                        )}
+                      >
+                        {active ? <Check className="size-3" /> : <Plus className="size-3" />}
+                        @{role.slug}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
 
             <div className="space-y-2 rounded-2xl border bg-secondary/35 p-3.5">
               <div className="flex items-center justify-between gap-2">
