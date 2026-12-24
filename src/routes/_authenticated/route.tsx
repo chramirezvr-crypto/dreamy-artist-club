@@ -1,6 +1,19 @@
 import { createFileRoute, Link, Outlet, redirect, useNavigate, useRouterState } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Compass, Home, LayoutGrid, Megaphone, MessageCircle, Shield, UserRound, Users } from "lucide-react";
+import {
+  Compass,
+  Gamepad2,
+  Home,
+  Info,
+  LayoutGrid,
+  Megaphone,
+  MessageCircle,
+  Shield,
+  Trophy,
+  UserRound,
+  Users,
+  X,
+} from "lucide-react";
 import { supabase } from "@/lib/db";
 import { Button } from "@/components/ui/button";
 import { Logo, Totems } from "@/components/dreamy/brand";
@@ -47,13 +60,26 @@ export const Route = createFileRoute("/_authenticated")({
   component: Layout,
 });
 
-const MAIN_NAV_LINKS = [
+const LEFT_NAV_LINKS = [
   { to: "/principal" as const, label: "Principal", icon: Home },
   { to: "/moore" as const, label: "Moore", icon: Compass },
-  { to: "/retos" as const, label: "Retos", icon: LayoutGrid },
+];
+
+const RIGHT_NAV_LINKS = [
+  { to: "/mensajes" as const, label: "Mensajes", icon: MessageCircle },
+  { to: "/perfil" as const, label: "Perfil", icon: UserRound },
+];
+
+const MAIN_NAV_LINKS = [...LEFT_NAV_LINKS, ...RIGHT_NAV_LINKS];
+
+const DESKTOP_NAV_LINKS = [
+  { to: "/principal" as const, label: "Principal", icon: Home },
+  { to: "/moore" as const, label: "Moore", icon: Compass },
+  { to: "/retos" as const, label: "Retos", icon: Trophy },
   { to: "/miembros" as const, label: "Miembros", icon: Users },
   { to: "/mensajes" as const, label: "Mensajes", icon: MessageCircle },
   { to: "/perfil" as const, label: "Perfil", icon: UserRound },
+  { to: "/acerca" as const, label: "Acerca", icon: Info },
 ];
 
 function Layout() {
@@ -66,6 +92,7 @@ function Layout() {
   const [avisosOpen, setAvisosOpen] = useState(false);
   const [hasUnreadAvisos, setHasUnreadAvisos] = useState(false);
   const [navStyle, setNavStyle] = useState<NavStyle>(() => getStoredNavStyle());
+    const [hubOpen, setHubOpen] = useState(false);
   const [tourOpen, setTourOpen] = useState(false);
 const [reminderOpen, setReminderOpen] = useState(false);
 const [enablingPush, setEnablingPush] = useState(false);
@@ -214,6 +241,10 @@ async function enablePush() {
     );
     const timer = setTimeout(() => setRouteAnim("idle"), 190);
     return () => clearTimeout(timer);
+  }, [pathname]);
+  
+    useEffect(() => {
+    setHubOpen(false);
   }, [pathname]);
 
   function handleOpenAvisos() {
@@ -410,6 +441,10 @@ async function enablePush() {
 
   const showNotificationDot = hasUnreadAvisos || (Boolean(me?.isAdmin) && pendingCount > 0);
   const isBubble = navStyle === "bubble";
+    const isHubActive =
+    pathname.startsWith("/retos") ||
+    pathname.startsWith("/miembros") ||
+    pathname.startsWith("/acerca");
 
   const mainStyle = {
     transform:
@@ -426,29 +461,43 @@ async function enablePush() {
 
   return (
     <div className={cn("min-h-screen overflow-x-clip sm:pb-8", isBubble ? "pb-28" : "pb-24")}>
-      <header className="sticky top-0 z-20 border-b bg-card/85 backdrop-blur">
-        <div className="mx-auto flex max-w-5xl items-center justify-between gap-3 px-4 py-3">
-          <Link to="/principal" className="shrink-0">
-            <Logo className="whitespace-nowrap text-lg" />
+            <header
+        className={cn(
+          "sticky z-20 transition-all duration-200",
+          isBubble
+            ? "top-3 mx-3 rounded-full border bg-card/90 shadow-xl backdrop-blur-md sm:top-0 sm:mx-0 sm:rounded-none sm:border-x-0 sm:border-t-0 sm:border-b sm:bg-card/85 sm:shadow-none"
+            : "top-0 border-b bg-card/85 backdrop-blur",
+        )}
+      >
+        <div
+          className={cn(
+            "mx-auto flex max-w-5xl items-center justify-between gap-2",
+            isBubble ? "px-3 py-2 sm:px-4 sm:py-3" : "px-4 py-2.5 sm:py-3",
+          )}
+        >
+          <Link to="/principal" className="min-w-0 shrink-0">
+            <Logo compact className="whitespace-nowrap sm:text-lg" />
           </Link>
+
           <nav className="hidden items-center gap-1 sm:flex">
-            {MAIN_NAV_LINKS.map((l) => (
+            {DESKTOP_NAV_LINKS.map((l) => (
               <Link
                 key={l.to}
                 to={l.to}
-                className="rounded-full px-3.5 py-2 text-sm text-muted-foreground transition-colors hover:text-foreground"
-                activeProps={{ className: "bg-secondary text-foreground" }}
+                className="rounded-full px-3 py-2 text-sm text-muted-foreground transition-colors hover:text-foreground"
+                activeProps={{ className: "bg-secondary text-foreground font-medium" }}
               >
                 {l.label}
               </Link>
             ))}
           </nav>
-          <div className="flex items-center gap-2">
+
+          <div className="flex shrink-0 items-center gap-1 sm:gap-2">
             <Button
               variant="ghost"
               size="icon"
               onClick={handleOpenAvisos}
-              className="relative"
+              className="relative size-8 rounded-full sm:size-9"
               aria-label="Avisos"
             >
               <Megaphone className="size-4" />
@@ -464,14 +513,14 @@ async function enablePush() {
               <Link
                 to="/admin"
                 aria-label="Administración"
-                className="inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-sm text-muted-foreground transition-colors hover:text-foreground"
+                className="inline-flex size-8 items-center justify-center gap-1.5 rounded-full text-sm text-muted-foreground transition-colors hover:text-foreground sm:h-9 sm:w-auto sm:px-3"
                 activeProps={{ className: "bg-secondary text-foreground" }}
               >
                 <Shield className="size-4" />
                 <span className="hidden sm:inline">Admin</span>
               </Link>
             )}
-            {me && <Totems value={me.profile.totems} />}
+            {me && <Totems value={me.profile.totems} className="px-2 py-0.5 text-xs sm:px-2.5 sm:text-sm" />}
           </div>
         </div>
       </header>
@@ -502,44 +551,138 @@ async function enablePush() {
   onEnableNotifications={enablePush}
 />
 
-      {isBubble ? (
-        <nav
-          aria-label="Navegación inferior"
-          className="fixed inset-x-3 bottom-4 z-20 mx-auto flex max-w-lg items-center justify-around rounded-full border bg-card/90 px-1.5 py-1.5 shadow-xl backdrop-blur-md sm:hidden"
+            {hubOpen && (
+        <div
+          className="fixed inset-0 z-30 flex items-end justify-center bg-background/40 px-4 pb-24 backdrop-blur-[2px] sm:hidden"
+          onClick={() => setHubOpen(false)}
+          role="dialog"
+          aria-modal="true"
+          aria-label="Menú de la comunidad"
         >
-          {MAIN_NAV_LINKS.map((l) => (
-            <Link
-              key={l.to}
-              to={l.to}
-              className="flex flex-1 flex-col items-center gap-0.5 rounded-full px-1.5 py-1.5 text-[10px] text-muted-foreground transition-colors"
-              activeProps={{ className: "bg-secondary font-medium text-primary" }}
-            >
-              <l.icon className="size-4" />
-              <span className="truncate">{l.label}</span>
-            </Link>
-          ))}
-        </nav>
-      ) : (
-        <nav
-          aria-label="Navegación inferior"
-          className="fixed inset-x-0 bottom-0 z-20 flex justify-around border-t bg-card/95 py-2 backdrop-blur sm:hidden"
-        >
-          {MAIN_NAV_LINKS.map((l) => (
-            <Link
-              key={l.to}
-              to={l.to}
-              className="flex flex-col items-center gap-0.5 px-1.5 py-1 text-[10px] text-muted-foreground"
-              activeProps={{ className: "text-primary" }}
-            >
-              <l.icon className="size-4" />
-              <span className="truncate">{l.label}</span>
-            </Link>
-          ))}
-        </nav>
+          <div
+            className="w-full max-w-sm rounded-3xl border bg-card/95 p-3 shadow-2xl backdrop-blur-md"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="mb-2 flex items-center justify-between px-2 pt-1">
+              <span className="font-display text-sm font-semibold text-muted-foreground">
+                Comunidad
+              </span>
+              <button
+                type="button"
+                onClick={() => setHubOpen(false)}
+                aria-label="Cerrar menú"
+                className="grid size-7 place-items-center rounded-full text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"
+              >
+                <X className="size-4" />
+              </button>
+            </div>
+            <div className="grid grid-cols-2 gap-2">
+              <Link
+                to="/retos"
+                search={{}}
+                onClick={() => setHubOpen(false)}
+                className="flex items-center gap-2.5 rounded-2xl border bg-background/60 px-3 py-3 text-sm font-medium transition-colors hover:bg-secondary"
+              >
+                <span className="grid size-9 shrink-0 place-items-center rounded-xl bg-primary/15 text-primary">
+                  <Trophy className="size-4" />
+                </span>
+                <span className="truncate">Retos</span>
+              </Link>
+
+              <Link
+                to="/retos"
+                search={{ tab: "actividades" }}
+                onClick={() => setHubOpen(false)}
+                className="flex items-center gap-2.5 rounded-2xl border bg-background/60 px-3 py-3 text-sm font-medium transition-colors hover:bg-secondary"
+              >
+                <span className="grid size-9 shrink-0 place-items-center rounded-xl bg-primary/15 text-primary">
+                  <Gamepad2 className="size-4" />
+                </span>
+                <span className="truncate">Actividades</span>
+              </Link>
+
+              <Link
+                to="/miembros"
+                onClick={() => setHubOpen(false)}
+                className="flex items-center gap-2.5 rounded-2xl border bg-background/60 px-3 py-3 text-sm font-medium transition-colors hover:bg-secondary"
+              >
+                <span className="grid size-9 shrink-0 place-items-center rounded-xl bg-primary/15 text-primary">
+                  <Users className="size-4" />
+                </span>
+                <span className="truncate">Miembros</span>
+              </Link>
+
+              <Link
+                to="/acerca"
+                onClick={() => setHubOpen(false)}
+                className="flex items-center gap-2.5 rounded-2xl border bg-background/60 px-3 py-3 text-sm font-medium transition-colors hover:bg-secondary"
+              >
+                <span className="grid size-9 shrink-0 place-items-center rounded-xl bg-primary/15 text-primary">
+                  <Info className="size-4" />
+                </span>
+                <span className="truncate">Acerca</span>
+              </Link>
+            </div>
+          </div>
+        </div>
       )}
-    </div>
-  );
-}
+
+      <nav
+        aria-label="Navegación inferior"
+        className={cn(
+          "fixed z-40 flex items-center justify-between sm:hidden",
+          isBubble
+            ? "inset-x-3 bottom-3.5 mx-auto max-w-lg rounded-full border bg-card/90 px-2 py-1.5 shadow-xl backdrop-blur-md"
+            : "inset-x-0 bottom-0 border-t bg-card/95 px-2 py-1.5 backdrop-blur",
+        )}
+      >
+        <div className="flex flex-1 items-center justify-around gap-1">
+          {LEFT_NAV_LINKS.map((l) => (
+            <Link
+              key={l.to}
+              to={l.to}
+              className="flex min-w-0 flex-1 flex-col items-center gap-0.5 rounded-full px-1.5 py-1.5 text-[10px] text-muted-foreground transition-colors"
+              activeProps={{
+                className: "bg-primary font-semibold text-primary-foreground shadow-sm",
+              }}
+            >
+              <l.icon className="size-4 shrink-0" />
+              <span className="truncate">{l.label}</span>
+            </Link>
+          ))}
+        </div>
+
+        <button
+          type="button"
+          onClick={() => setHubOpen((v) => !v)}
+          aria-expanded={hubOpen}
+          aria-label="Abrir menú de comunidad"
+          className={cn(
+            "relative mx-1.5 -mt-6 grid size-14 shrink-0 place-items-center rounded-full border-4 border-background shadow-xl transition-transform active:scale-95",
+            hubOpen || isHubActive
+              ? "bg-primary text-primary-foreground ring-2 ring-primary/40"
+              : "bg-card text-foreground hover:bg-secondary",
+          )}
+        >
+          {hubOpen ? <X className="size-5" /> : <LayoutGrid className="size-5" />}
+        </button>
+
+        <div className="flex flex-1 items-center justify-around gap-1">
+          {RIGHT_NAV_LINKS.map((l) => (
+            <Link
+              key={l.to}
+              to={l.to}
+              className="flex min-w-0 flex-1 flex-col items-center gap-0.5 rounded-full px-1.5 py-1.5 text-[10px] text-muted-foreground transition-colors"
+              activeProps={{
+                className: "bg-primary font-semibold text-primary-foreground shadow-sm",
+              }}
+            >
+              <l.icon className="size-4 shrink-0" />
+              <span className="truncate">{l.label}</span>
+            </Link>
+          ))}
+        </div>
+      </nav>
 
 function InstagramRequired({ userId, onSignOut }: { userId: string; onSignOut: () => void }) {
   const queryClient = useQueryClient();
