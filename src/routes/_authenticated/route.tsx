@@ -1,4 +1,11 @@
-import { createFileRoute, Link, Outlet, redirect, useNavigate, useRouterState } from "@tanstack/react-router";
+import {
+  createFileRoute,
+  Link,
+  Outlet,
+  redirect,
+  useNavigate,
+  useRouterState,
+} from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Compass,
@@ -32,7 +39,6 @@ import {
   readUserThemeSettings,
   writeUserThemeSettings,
   type CommunityTheme,
-  type ThemeVariant,
 } from "@/lib/theme-engine";
 import { AvisosModal } from "@/components/dreamy/avisos-modal";
 import { NotificationReminderModal, OnboardingTourModal } from "@/components/dreamy/onboarding-tour";
@@ -88,70 +94,71 @@ function Layout() {
   const navigate = useNavigate();
   const pathname = useRouterState({ select: (s) => s.location.pathname });
   const { data: themes } = useThemes();
-  
+
   const [avisosOpen, setAvisosOpen] = useState(false);
   const [hasUnreadAvisos, setHasUnreadAvisos] = useState(false);
   const [navStyle, setNavStyle] = useState<NavStyle>(() => getStoredNavStyle());
-    const [hubOpen, setHubOpen] = useState(false);
+  const [hubOpen, setHubOpen] = useState(false);
   const [tourOpen, setTourOpen] = useState(false);
-const [reminderOpen, setReminderOpen] = useState(false);
-const [enablingPush, setEnablingPush] = useState(false);
-const myId = me?.profile?.id;
-const canSeeTour =
-  Boolean(myId) &&
-  !me?.profile?.is_banned &&
-  (me?.isAdmin || me?.profile?.membership_status === "approved");
+  const [reminderOpen, setReminderOpen] = useState(false);
+  const [enablingPush, setEnablingPush] = useState(false);
 
-useEffect(() => {
-  if (!myId || !canSeeTour) return;
-  let cancelled = false;
+  const myId = me?.profile?.id;
+  const canSeeTour =
+    Boolean(myId) &&
+    !me?.profile?.is_banned &&
+    (me?.isAdmin || me?.profile?.membership_status === "approved");
 
-  async function check() {
-    const prefs = await fetchRemoteOnboarding(myId!);
-    if (cancelled) return;
-    if (!prefs.onboarding_completed) setTourOpen(true);
-    else if (shouldShowPushReminder(prefs)) setReminderOpen(true);
-  }
+  useEffect(() => {
+    if (!myId || !canSeeTour) return;
+    let cancelled = false;
 
-  check();
-  // Vuelve a revisar al regresar a la app y cada 30 minutos
-  const onVisible = () => document.visibilityState === "visible" && check();
-  document.addEventListener("visibilitychange", onVisible);
-  const timer = setInterval(check, 30 * 60 * 1000);
-  return () => {
-    cancelled = true;
-    document.removeEventListener("visibilitychange", onVisible);
-    clearInterval(timer);
-  };
-}, [myId, canSeeTour]);
-
-async function finishTour() {
-  setTourOpen(false);
-  if (myId) await saveOnboardingCompleted(myId, true);
-}
-
-async function remindLater() {
-  setReminderOpen(false);
-  if (myId) await savePushSnooze(myId);
-}
-
-async function enablePush() {
-  if (!myId) return false;
-  setEnablingPush(true);
-  try {
-    const ok = await subscribeToPush(myId, import.meta.env["VITE_VAPID_PUBLIC_KEY"]);
-    if (ok) {
-      setReminderOpen(false);
-      toast.success("Notificaciones activadas");
+    async function check() {
+      const prefs = await fetchRemoteOnboarding(myId!);
+      if (cancelled) return;
+      if (!prefs.onboarding_completed) setTourOpen(true);
+      else if (shouldShowPushReminder(prefs)) setReminderOpen(true);
     }
-    return ok;
-  } catch (e) {
-    toast.error(e instanceof Error ? e.message : "No se pudieron activar las notificaciones");
-    return false;
-  } finally {
-    setEnablingPush(false);
+
+    check();
+    // Vuelve a revisar al regresar a la app y cada 30 minutos
+    const onVisible = () => document.visibilityState === "visible" && check();
+    document.addEventListener("visibilitychange", onVisible);
+    const timer = setInterval(check, 30 * 60 * 1000);
+    return () => {
+      cancelled = true;
+      document.removeEventListener("visibilitychange", onVisible);
+      clearInterval(timer);
+    };
+  }, [myId, canSeeTour]);
+
+  async function finishTour() {
+    setTourOpen(false);
+    if (myId) await saveOnboardingCompleted(myId, true);
   }
-}
+
+  async function remindLater() {
+    setReminderOpen(false);
+    if (myId) await savePushSnooze(myId);
+  }
+
+  async function enablePush() {
+    if (!myId) return false;
+    setEnablingPush(true);
+    try {
+      const ok = await subscribeToPush(myId, import.meta.env["VITE_VAPID_PUBLIC_KEY"]);
+      if (ok) {
+        setReminderOpen(false);
+        toast.success("Notificaciones activadas");
+      }
+      return ok;
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "No se pudieron activar las notificaciones");
+      return false;
+    } finally {
+      setEnablingPush(false);
+    }
+  }
 
   // Estado de transición horizontal en <main>
   const [dragX, setDragX] = useState(0);
@@ -242,8 +249,8 @@ async function enablePush() {
     const timer = setTimeout(() => setRouteAnim("idle"), 190);
     return () => clearTimeout(timer);
   }, [pathname]);
-  
-    useEffect(() => {
+
+  useEffect(() => {
     setHubOpen(false);
   }, [pathname]);
 
@@ -256,7 +263,7 @@ async function enablePush() {
   // Hidrata el motor de temas con los temas de la comunidad sin resetearlos al desmontar
   useEffect(() => {
     const settings = readUserThemeSettings();
-        const mappedThemes: CommunityTheme[] = (themes ?? []).map((t) => {
+    const mappedThemes: CommunityTheme[] = (themes ?? []).map((t) => {
       const row = t as Record<string, unknown>;
       return {
         id: String(row.id),
@@ -312,7 +319,7 @@ async function enablePush() {
   }
 
   function handleTouchStart(e: React.TouchEvent<HTMLElement>) {
-    if (avisosOpen || isInsideChatRoom || e.touches.length !== 1) {
+    if (avisosOpen || hubOpen || isInsideChatRoom || e.touches.length !== 1) {
       swipeRef.current.ignore = true;
       return;
     }
@@ -441,7 +448,7 @@ async function enablePush() {
 
   const showNotificationDot = hasUnreadAvisos || (Boolean(me?.isAdmin) && pendingCount > 0);
   const isBubble = navStyle === "bubble";
-    const isHubActive =
+  const isHubActive =
     pathname.startsWith("/retos") ||
     pathname.startsWith("/miembros") ||
     pathname.startsWith("/acerca");
@@ -461,7 +468,7 @@ async function enablePush() {
 
   return (
     <div className={cn("min-h-screen overflow-x-clip sm:pb-8", isBubble ? "pb-28" : "pb-24")}>
-            <header
+      <header
         className={cn(
           "sticky z-20 transition-all duration-200",
           isBubble
@@ -520,7 +527,12 @@ async function enablePush() {
                 <span className="hidden sm:inline">Admin</span>
               </Link>
             )}
-            {me && <Totems value={me.profile.totems} className="px-2 py-0.5 text-xs sm:px-2.5 sm:text-sm" />}
+            {me && (
+              <Totems
+                value={me.profile.totems}
+                className="px-2 py-0.5 text-xs sm:px-2.5 sm:text-sm"
+              />
+            )}
           </div>
         </div>
       </header>
@@ -536,22 +548,22 @@ async function enablePush() {
       </main>
 
       <AvisosModal open={avisosOpen} onOpenChange={setAvisosOpen} isAdmin={me?.isAdmin} />
-<OnboardingTourModal
-  open={tourOpen}
-  enablingPush={enablingPush}
-  onClose={finishTour}
-  onComplete={finishTour}
-  onRemindLater={remindLater}
-  onEnableNotifications={enablePush}
-/>
-<NotificationReminderModal
-  open={reminderOpen && !tourOpen}
-  enablingPush={enablingPush}
-  onRemindLater={remindLater}
-  onEnableNotifications={enablePush}
-/>
+      <OnboardingTourModal
+        open={tourOpen}
+        enablingPush={enablingPush}
+        onClose={finishTour}
+        onComplete={finishTour}
+        onRemindLater={remindLater}
+        onEnableNotifications={enablePush}
+      />
+      <NotificationReminderModal
+        open={reminderOpen && !tourOpen}
+        enablingPush={enablingPush}
+        onRemindLater={remindLater}
+        onEnableNotifications={enablePush}
+      />
 
-            {hubOpen && (
+      {hubOpen && (
         <div
           className="fixed inset-0 z-30 flex items-end justify-center bg-background/40 px-4 pb-24 backdrop-blur-[2px] sm:hidden"
           onClick={() => setHubOpen(false)}
@@ -683,6 +695,9 @@ async function enablePush() {
           ))}
         </div>
       </nav>
+    </div>
+  );
+}
 
 function InstagramRequired({ userId, onSignOut }: { userId: string; onSignOut: () => void }) {
   const queryClient = useQueryClient();
