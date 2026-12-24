@@ -62,6 +62,168 @@ type ActivityEditable = Activity & {
 const MIN_HD_SIDE = 1080;
 const REPO_STORAGE_PREFIX = "dreamy_activity_repos_";
 
+const COLOR_SWATCHES = [
+  "#ef4444",
+  "#f97316",
+  "#eab308",
+  "#22c55e",
+  "#06b6d4",
+  "#3b82f6",
+  "#a855f7",
+  "#ec4899",
+  "#f43f5e",
+  "#14b8a6",
+  "#6366f1",
+  "#e2e8f0",
+];
+
+function hslToHex(h: number, s: number, l: number): string {
+  const sNorm = s / 100;
+  const lNorm = l / 100;
+  const c = (1 - Math.abs(2 * lNorm - 1)) * sNorm;
+  const x = c * (1 - Math.abs(((h / 60) % 2) - 1));
+  const m = lNorm - c / 2;
+  let r = 0;
+  let g = 0;
+  let b = 0;
+  if (h >= 0 && h < 60) {
+    r = c;
+    g = x;
+  } else if (h < 120) {
+    r = x;
+    g = c;
+  } else if (h < 180) {
+    g = c;
+    b = x;
+  } else if (h < 240) {
+    g = x;
+    b = c;
+  } else if (h < 300) {
+    r = x;
+    b = c;
+  } else {
+    r = c;
+    b = x;
+  }
+  const toHex = (n: number) =>
+    Math.round((n + m) * 255)
+      .toString(16)
+      .padStart(2, "0");
+  return `#${toHex(r)}${toHex(g)}${toHex(b)}`;
+}
+
+function IbisColorWheelPicker({
+  value,
+  onChange,
+  label = "Rueda de color",
+}: {
+  value: string;
+  onChange: (hex: string) => void;
+  label?: string;
+}) {
+  const [hue, setHue] = useState(275);
+  const [lightness, setLightness] = useState(55);
+  const wheelRef = useRef<HTMLDivElement>(null);
+
+  function pickFromWheel(clientX: number, clientY: number) {
+    const el = wheelRef.current;
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    const cx = rect.left + rect.width / 2;
+    const cy = rect.top + rect.height / 2;
+    const dx = clientX - cx;
+    const dy = clientY - cy;
+    const angle = (Math.atan2(dy, dx) * 180) / Math.PI;
+    const normalizedHue = (angle + 90 + 360) % 360;
+    const radius = Math.min(rect.width, rect.height) / 2;
+    const dist = Math.min(radius, Math.hypot(dx, dy));
+    const sat = Math.round((dist / radius) * 100);
+    setHue(Math.round(normalizedHue));
+    onChange(hslToHex(normalizedHue, Math.max(15, sat), lightness));
+  }
+
+  return (
+    <div className="space-y-3 rounded-2xl border bg-background/60 p-3">
+      <div className="flex items-center justify-between gap-2">
+        <Label className="text-xs font-semibold">{label}</Label>
+        <div className="flex items-center gap-2">
+          <span
+            style={{ backgroundColor: value }}
+            className="size-5 rounded-full border border-white/30 shadow-sm"
+          />
+          <Input
+            value={value}
+            onChange={(e) => onChange(e.target.value)}
+            className="h-8 w-24 font-mono text-xs"
+            maxLength={7}
+          />
+        </div>
+      </div>
+
+      <div className="flex flex-col items-center gap-3 sm:flex-row">
+        <div
+          ref={wheelRef}
+          role="slider"
+          aria-label="Rueda cromática"
+          aria-valuenow={hue}
+          tabIndex={0}
+          onPointerDown={(e) => {
+            e.currentTarget.setPointerCapture(e.pointerId);
+            pickFromWheel(e.clientX, e.clientY);
+          }}
+          onPointerMove={(e) => {
+            if (e.buttons === 1) pickFromWheel(e.clientX, e.clientY);
+          }}
+          style={{
+            background:
+              "radial-gradient(circle, #ffffff 0%, transparent 68%), conic-gradient(from 0deg, #ff0000, #ffff00, #00ff00, #00ffff, #0000ff, #ff00ff, #ff0000)",
+          }}
+          className="relative size-36 shrink-0 cursor-crosshair rounded-full border border-white/20 shadow-inner"
+        />
+
+        <div className="w-full flex-1 space-y-2.5">
+          <div className="space-y-1">
+            <div className="flex justify-between text-[11px] text-muted-foreground">
+              <span>Brillo</span>
+              <span>{lightness}%</span>
+            </div>
+            <input
+              type="range"
+              min={20}
+              max={85}
+              value={lightness}
+              onChange={(e) => {
+                const nextL = Number(e.target.value);
+                setLightness(nextL);
+                onChange(hslToHex(hue, 80, nextL));
+              }}
+              className="h-2 w-full cursor-pointer accent-primary"
+            />
+          </div>
+
+          <div className="flex flex-wrap gap-1.5">
+            {COLOR_SWATCHES.map((hex) => (
+              <button
+                key={hex}
+                type="button"
+                aria-label={`Color ${hex}`}
+                onClick={() => onChange(hex)}
+                style={{ backgroundColor: hex }}
+                className={cn(
+                  "size-6 rounded-full border transition-transform active:scale-90",
+                  value.toLowerCase() === hex.toLowerCase()
+                    ? "scale-110 border-white ring-2 ring-primary"
+                    : "border-black/25",
+                )}
+              />
+            ))}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 export function readStoredRepositories(activityId: string): ActivityRepository[] {
   if (typeof window === "undefined") return [];
   try {
@@ -224,7 +386,7 @@ function AdminPage() {
       {helpOpen && (
         <div className="mt-3 flex items-start justify-between gap-3 rounded-2xl border bg-card/60 px-4 py-3 text-sm text-muted-foreground">
           <p>
-            Gestiona retos, aquelarres, roles extra con @menciones, permisos de moderadores, miembros e identidad.
+            Gestiona retos, equipos, roles con @menciones, permisos de moderadores, miembros e identidad.
           </p>
           <button
             type="button"
@@ -241,8 +403,8 @@ function AdminPage() {
           <TabsTrigger value="activities" className="shrink-0 whitespace-nowrap">
             Retos
           </TabsTrigger>
-          <TabsTrigger value="aquelarres" className="shrink-0 whitespace-nowrap">
-            Aquelarres
+          <TabsTrigger value="teams" className="shrink-0 whitespace-nowrap">
+            Equipos
           </TabsTrigger>
           <TabsTrigger value="roles" className="shrink-0 whitespace-nowrap">
             Roles
@@ -268,8 +430,8 @@ function AdminPage() {
         <TabsContent value="activities">
           <ActivitiesAdmin />
         </TabsContent>
-        <TabsContent value="aquelarres">
-          <AquelarresAdmin myId={me.profile.id} canCreate={me.canManageAquelerres} />
+        <TabsContent value="teams">
+          <TeamsAdmin myId={me.profile.id} canCreate={me.canManageAquelerres} />
         </TabsContent>
         <TabsContent value="roles">
           <CommunityRolesAdmin myId={me.profile.id} canCreate={me.canCreateCommunityRoles} />
@@ -297,10 +459,10 @@ function AdminPage() {
 
 const card = "rounded-2xl border bg-card/70 p-4 backdrop-blur";
 
-function AquelarresAdmin({ myId, canCreate }: { myId: string; canCreate: boolean }) {
+function TeamsAdmin({ myId, canCreate }: { myId: string; canCreate: boolean }) {
   const qc = useQueryClient();
   const [name, setName] = useState("");
-  const [colorHex, setColorHex] = useState("#a855f7");
+  const [colorHex, setColorHex] = useState("#22c55e");
   const [badgeUrl, setBadgeUrl] = useState("");
   const [description, setDescription] = useState("");
 
@@ -316,15 +478,15 @@ function AquelarresAdmin({ myId, canCreate }: { myId: string; canCreate: boolean
     },
   });
 
-  const createAq = useMutation({
+  const createTeam = useMutation({
     mutationFn: async () => {
       const cleanName = name.trim();
-      if (!cleanName) throw new Error("Escribe el nombre del aquelarre.");
-      const slug = toSlug(cleanName) || `aquelarre-${Date.now().toString(36)}`;
+      if (!cleanName) throw new Error("Escribe el nombre del equipo.");
+      const slug = toSlug(cleanName) || `equipo-${Date.now().toString(36)}`;
       const { error } = await supabase.from("aquelarres").insert({
         name: cleanName,
         slug,
-        color_hex: colorHex || "#a855f7",
+        color_hex: colorHex || "#22c55e",
         badge_url: badgeUrl.trim() || null,
         description: description.trim() || null,
         owner_id: myId,
@@ -332,7 +494,7 @@ function AquelarresAdmin({ myId, canCreate }: { myId: string; canCreate: boolean
       if (error) throw error;
     },
     onSuccess: () => {
-      toast.success("Aquelarre creado");
+      toast.success("Equipo creado");
       setName("");
       setBadgeUrl("");
       setDescription("");
@@ -342,13 +504,13 @@ function AquelarresAdmin({ myId, canCreate }: { myId: string; canCreate: boolean
     onError: (e) => toast.error(errMsg(e)),
   });
 
-  const deleteAq = useMutation({
+  const deleteTeam = useMutation({
     mutationFn: async (id: string) => {
       const { error } = await supabase.from("aquelarres").delete().eq("id", id);
       if (error) throw error;
     },
     onSuccess: () => {
-      toast.success("Aquelarre eliminado");
+      toast.success("Equipo eliminado");
       qc.invalidateQueries({ queryKey: ["admin-aquelarres"] });
       qc.invalidateQueries({ queryKey: ["aquelarres-list"] });
     },
@@ -362,29 +524,20 @@ function AquelarresAdmin({ myId, canCreate }: { myId: string; canCreate: boolean
           className={`${card} space-y-3`}
           onSubmit={(e) => {
             e.preventDefault();
-            createAq.mutate();
+            createTeam.mutate();
           }}
         >
-          <p className="text-sm font-semibold">Crear nuevo Aquelarre (Team)</p>
-          <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_auto]">
-            <Input
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              placeholder="Ej. Aquelarre Nocturno"
-            />
-            <div className="flex items-center gap-2">
-              <Label htmlFor="aq-color" className="text-xs text-muted-foreground">
-                Color
-              </Label>
-              <input
-                id="aq-color"
-                type="color"
-                value={colorHex}
-                onChange={(e) => setColorHex(e.target.value)}
-                className="h-9 w-12 cursor-pointer rounded-lg border bg-transparent"
-              />
-            </div>
-          </div>
+          <p className="text-sm font-semibold">Crear nuevo equipo</p>
+          <Input
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            placeholder="Ej. GreenWolff"
+          />
+          <IbisColorWheelPicker
+            value={colorHex}
+            onChange={setColorHex}
+            label="Color del equipo (ibis wheel)"
+          />
           <Input
             value={badgeUrl}
             onChange={(e) => setBadgeUrl(e.target.value)}
@@ -393,22 +546,22 @@ function AquelarresAdmin({ myId, canCreate }: { myId: string; canCreate: boolean
           <Textarea
             value={description}
             onChange={(e) => setDescription(e.target.value)}
-            placeholder="Descripción corta del aquelarre…"
+            placeholder="Descripción corta del equipo…"
             rows={2}
           />
-          <Button type="submit" disabled={createAq.isPending} className="rounded-full bg-dream">
+          <Button type="submit" disabled={createTeam.isPending} className="rounded-full bg-dream">
             <Plus className="mr-1.5 size-4" />
-            {createAq.isPending ? "Creando…" : "Crear aquelarre"}
+            {createTeam.isPending ? "Creando…" : "Crear equipo"}
           </Button>
         </form>
       ) : (
         <p className="rounded-2xl border p-4 text-xs text-muted-foreground">
-          Solo Owner y Administradores pueden crear Aquelarres.
+          Solo Owner y Administradores pueden crear equipos.
         </p>
       )}
 
       {isLoading ? (
-        <p className="text-sm text-muted-foreground">Cargando aquelarres…</p>
+        <p className="text-sm text-muted-foreground">Cargando equipos…</p>
       ) : (
         <div className="space-y-2.5">
           {list.map((aq: Record<string, string>) => (
@@ -427,8 +580,8 @@ function AquelarresAdmin({ myId, canCreate }: { myId: string; canCreate: boolean
                 <Button
                   size="icon"
                   variant="ghost"
-                  aria-label="Eliminar aquelarre"
-                  onClick={() => deleteAq.mutate(aq.id)}
+                  aria-label="Eliminar equipo"
+                  onClick={() => deleteTeam.mutate(aq.id)}
                 >
                   <Trash2 className="size-4 text-destructive" />
                 </Button>
@@ -497,7 +650,7 @@ function CommunityRolesAdmin({ myId, canCreate }: { myId: string; canCreate: boo
     <div className="space-y-4">
       {canCreate ? (
         <form
-          className={`${card} flex flex-wrap items-center gap-2`}
+          className={`${card} space-y-3`}
           onSubmit={(e) => {
             e.preventDefault();
             createRole.mutate();
@@ -507,13 +660,11 @@ function CommunityRolesAdmin({ myId, canCreate }: { myId: string; canCreate: boo
             value={name}
             onChange={(e) => setName(e.target.value)}
             placeholder="Ej. Concept Art, Animador"
-            className="min-w-48 flex-1"
           />
-          <input
-            type="color"
+          <IbisColorWheelPicker
             value={colorHex}
-            onChange={(e) => setColorHex(e.target.value)}
-            className="h-9 w-12 cursor-pointer rounded-lg border bg-transparent"
+            onChange={setColorHex}
+            label="Color del rol (ibis wheel)"
           />
           <Button type="submit" disabled={createRole.isPending} className="rounded-full bg-dream">
             <Plus className="mr-1 size-4" /> Crear rol
@@ -1549,7 +1700,11 @@ function ParticipationsAdmin() {
                       className="flex w-full items-center justify-between gap-3 rounded-2xl border bg-card/50 px-3.5 py-2.5 text-left hover:bg-secondary/60"
                     >
                       <div className="flex min-w-0 items-center gap-2.5">
-                        <UserAvatar url={p.profiles?.avatar_url} name={p.profiles?.username ?? "u"} className="size-8" />
+                        <UserAvatar
+                          url={p.profiles?.avatar_url}
+                          name={p.profiles?.username ?? "u"}
+                          className="size-8"
+                        />
                         <p className="truncate text-sm font-medium">@{p.profiles?.username ?? "miembro"}</p>
                       </div>
                       <Badge variant="secondary">{formatStatusLabel(p.status)}</Badge>
