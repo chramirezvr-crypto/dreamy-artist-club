@@ -13,6 +13,8 @@ import {
   History,
   Image as ImageIcon,
   Instagram,
+  Shield,
+  Sparkles,
   Trophy,
   UserCheck,
   UserPlus,
@@ -21,7 +23,12 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { supabase } from "@/lib/db";
-import { useMe } from "@/lib/session";
+import {
+  useMe,
+  type AquelarreSummary,
+  type CommunityRoleBadge,
+  type SystemRole,
+} from "@/lib/session";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -106,10 +113,7 @@ function socialHref(key: string, value: string) {
   return base + (key === "web" ? v : v.replace(/^@/, ""));
 }
 
-function resolveBannerBlur(
-  profile: Record<string, unknown>,
-  userId: string,
-): number {
+function resolveBannerBlur(profile: Record<string, unknown>, userId: string): number {
   if (typeof profile.banner_blur === "number" && Number.isFinite(profile.banner_blur)) {
     return Math.min(5, Math.max(0, profile.banner_blur));
   }
@@ -142,13 +146,10 @@ function MemberDetailPage() {
         { data: tagRows },
         { data: participations },
         { data: totemLogs },
+        { data: extraRoleRows },
       ] = await Promise.all([
         supabase.from("profiles").select("*").eq("id", userId).single(),
-        supabase
-          .from("user_roles")
-          .select("user_id")
-          .eq("user_id", userId)
-          .eq("role", "admin"),
+        supabase.from("user_roles").select("role").eq("user_id", userId),
         supabase.from("profile_tags").select("tags(id, name)").eq("user_id", userId),
         supabase
           .from("participations")
@@ -160,11 +161,26 @@ function MemberDetailPage() {
           .select("id, amount, reason, created_at")
           .eq("user_id", userId)
           .order("created_at", { ascending: false }),
+        supabase
+          .from("profile_community_roles")
+          .select("community_roles(id, name, slug, color_hex)")
+          .eq("profile_id", userId),
       ]);
 
       if (pErr || !profile || profile.is_banned) {
         throw pErr ?? new Error("Perfil no disponible");
       }
+
+      const roleSet = new Set<SystemRole>(
+        (roles ?? []).map((r: { role: string }) => r.role as SystemRole),
+      );
+      const systemRole: SystemRole = roleSet.has("owner")
+        ? "owner"
+        : roleSet.has("admin")
+          ? "admin"
+          : roleSet.has("moderator")
+            ? "moderator"
+            : "member";
 
       const tags = (tagRows ?? [])
         .map((r) => {
@@ -172,6 +188,28 @@ function MemberDetailPage() {
           return Array.isArray(t) ? t[0] : t;
         })
         .filter((t): t is { id: string; name: string } => Boolean(t?.name));
+
+      const communityRoles: CommunityRoleBadge[] = (extraRoleRows ?? [])
+        .map((row) => {
+          const raw = row.community_roles as CommunityRoleBadge | CommunityRoleBadge[] | null;
+          return Array.isArray(raw) ? raw[0] : raw;
+        })
+        .filter((r): r is CommunityRoleBadge => Boolean(r?.id))
+        .slice(0, 2);
+
+      let aquelarre: AquelarreSummary | null = null;
+      const aquelarreId = (profile as Record<string, unknown>).aquelarre_id as
+        | string
+        | null
+        | undefined;
+      if (aquelarreId) {
+        const { data: aq } = await supabase
+          .from("aquelarres")
+          .select("id, name, slug, color_hex, badge_url")
+          .eq("id", aquelarreId)
+          .maybeSingle();
+        aquelarre = (aq as AquelarreSummary | null) ?? null;
+      }
 
       const normalizedParticipations = (participations ?? []).map((p) => {
         const act = p.activities as { title: string } | { title: string }[] | null;
@@ -197,7 +235,9 @@ function MemberDetailPage() {
           totems: number;
           is_banned?: boolean;
         },
-        isAdmin: (roles?.length ?? 0) > 0,
+        systemRole,
+        aquelarre,
+        communityRoles,
         tags,
         participations: normalizedParticipations,
         totemLogs: (totemLogs ?? []) as TotemLogItem[],
@@ -495,7 +535,7 @@ function MemberDetailPage() {
     );
   }
 
-  const { profile, isAdmin, tags, participations, totemLogs } = data;
+  const { profile, systemRole, aquelarre, communityRoles, tags, participations, totemLogs } = data;
   const bannerBlur = resolveBannerBlur(profile, userId);
   const savedSocials = (profile.socials as Record<string, string> | null) ?? {};
   const activeSocials = SOCIALS.filter((s) => savedSocials[s.key]?.trim());
@@ -507,6 +547,15 @@ function MemberDetailPage() {
   const outgoingPending =
     friendshipRelation?.status === "pending" && friendshipRelation.user_id === myId;
   const areFriends = friendshipRelation?.status === "accepted";
+
+  const roleBadgeLabel =
+    systemRole === "owner"
+      ? "Owner"
+      : systemRole === "admin"
+        ? "Admin"
+        : systemRole === "moderator"
+          ? "Moderador"
+          : "Miembro";
 
   const selectedPostSrc = selectedPost?.image_url || selectedPost?.media_url || "";
   const selectedPostLikesCount = selectedPost
@@ -538,7 +587,7 @@ function MemberDetailPage() {
         </Button>
       </div>
 
-      {/* Tarjeta principal con banner difuminado dinámico y degradado hacia la tarjeta */}
+      {/* Burbuja 1: Perfil principal */}
       <section className="relative overflow-hidden rounded-3xl border bg-card/85 backdrop-blur">
         <div className="relative h-36 w-full overflow-hidden bg-muted sm:h-44">
           {profile.banner_url && (
@@ -573,7 +622,29 @@ function MemberDetailPage() {
               />
             </button>
 
-            <Badge variant="secondary">{isAdmin ? "Admin" : "Miembro"}</Badge>
+            <div className="flex flex-wrap items-center justify-end gap-1.5">
+              {aquelarre && (
+                <span
+                  style={{ borderColor: aquelarre.color_hex, color: aquelarre.color_hex }}
+                  className="inline-flex items-center gap-1.5 rounded-full border bg-background/80 px-2.5 py-0.5 text-xs font-semibold"
+                >
+                  {aquelarre.badge_url ? (
+                    <img
+                      src={aquelarre.badge_url}
+                      alt={aquelarre.name}
+                      className="size-3.5 rounded-full object-cover"
+                    />
+                  ) : (
+                    <Sparkles className="size-3" />
+                  )}
+                  {aquelarre.name}
+                </span>
+              )}
+              <Badge variant="secondary" className="gap-1">
+                <Shield className="size-3" />
+                {roleBadgeLabel}
+              </Badge>
+            </div>
           </div>
 
           <div>
@@ -594,6 +665,24 @@ function MemberDetailPage() {
               </a>
             )}
           </div>
+
+          {communityRoles.length > 0 && (
+            <div className="flex flex-wrap gap-1.5">
+              {communityRoles.map((role) => (
+                <span
+                  key={role.id}
+                  style={{
+                    borderColor: `${role.color_hex}88`,
+                    backgroundColor: `${role.color_hex}22`,
+                    color: role.color_hex,
+                  }}
+                  className="inline-flex items-center rounded-full border px-2.5 py-0.5 text-xs font-medium"
+                >
+                  @{role.slug}
+                </span>
+              ))}
+            </div>
+          )}
 
           <div className="grid grid-cols-3 gap-1.5 text-[11px] sm:text-xs">
             <div className="flex min-w-0 items-center justify-center gap-1 rounded-full border bg-secondary/65 px-2 py-1.5">
@@ -694,27 +783,29 @@ function MemberDetailPage() {
               ))}
             </div>
           )}
-
-          <div className="space-y-2 pt-1">
-            <p className="text-sm font-medium">Tags</p>
-            {tags.length > 0 ? (
-              <div className="flex flex-wrap gap-2">
-                {tags.map((t) => (
-                  <span
-                    key={t.id}
-                    className="rounded-full border border-transparent bg-dream px-3 py-1 text-xs text-primary-foreground"
-                  >
-                    #{t.name}
-                  </span>
-                ))}
-              </div>
-            ) : (
-              <p className="text-xs text-muted-foreground">Sin tags activados.</p>
-            )}
-          </div>
         </div>
       </section>
 
+      {/* Burbuja 2: Tags separados */}
+      <section className="space-y-2.5 rounded-3xl border bg-card/85 p-4 backdrop-blur sm:px-5">
+        <h2 className="text-sm font-semibold">Tags</h2>
+        {tags.length > 0 ? (
+          <div className="flex flex-wrap gap-2">
+            {tags.map((t) => (
+              <span
+                key={t.id}
+                className="rounded-full border border-transparent bg-dream px-3 py-1 text-xs text-primary-foreground"
+              >
+                #{t.name}
+              </span>
+            ))}
+          </div>
+        ) : (
+          <p className="text-xs text-muted-foreground">Sin tags activados.</p>
+        )}
+      </section>
+
+      {/* Burbuja 3: Publicaciones, retos e historial */}
       <section className="space-y-4 rounded-3xl border bg-card/85 p-4 backdrop-blur sm:p-6">
         <div
           className="grid grid-cols-5 gap-1 rounded-2xl bg-secondary/60 p-1.5"
@@ -869,9 +960,7 @@ function MemberDetailPage() {
                       <p className="truncate text-sm font-medium">
                         {l.reason || "Movimiento de totems"}
                       </p>
-                      <p className="text-xs text-muted-foreground">
-                        {formatDate(l.created_at)}
-                      </p>
+                      <p className="text-xs text-muted-foreground">{formatDate(l.created_at)}</p>
                     </div>
                     <span
                       className={cn(
@@ -947,10 +1036,7 @@ function MemberDetailPage() {
                     <button
                       type="button"
                       onClick={() =>
-                        downloadImage(
-                          selectedPostSrc,
-                          selectedPost.title || "publicacion-moore",
-                        )
+                        downloadImage(selectedPostSrc, selectedPost.title || "publicacion-moore")
                       }
                       className="inline-flex min-w-0 items-center justify-center gap-1 whitespace-nowrap rounded-full border bg-background/70 px-2 py-2 text-[11px] font-semibold text-foreground transition-colors hover:bg-background sm:px-3.5 sm:text-xs"
                     >
