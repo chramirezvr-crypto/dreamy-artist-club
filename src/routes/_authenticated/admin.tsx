@@ -30,7 +30,12 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
 import { TotemIcon, Totems, UserAvatar } from "@/components/dreamy/brand";
 import { BrandingAdmin } from "@/components/dreamy/branding-admin";
-import { useMe } from "@/lib/session";
+import {
+  DEFAULT_MOD_PERMISSIONS,
+  useMe,
+  type ModeratorPermissions,
+  type SystemRole,
+} from "@/lib/session";
 import {
   ACTIVITY_TYPES,
   STATUS_LABEL,
@@ -76,6 +81,16 @@ export function writeStoredRepositories(activityId: string, repos: ActivityRepos
   } catch {
     // Ignorar errores de cuota
   }
+}
+
+function toSlug(raw: string): string {
+  return raw
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 40);
 }
 
 async function resizeImageToMinHD(file: File): Promise<{ blob: Blob; ext: string; mime: string }> {
@@ -165,10 +180,10 @@ function AdminPage() {
   const [helpOpen, setHelpOpen] = useState(false);
 
   if (isLoading) return <p className="text-muted-foreground">Cargando…</p>;
-  if (!me?.isAdmin)
+  if (!me?.isAdmin && !me?.isMod)
     return (
       <p className="rounded-2xl border p-10 text-center text-muted-foreground">
-        Esta sección es solo para administradores.
+        Esta sección es solo para Owner, Administradores o Moderadores.
       </p>
     );
 
@@ -209,7 +224,7 @@ function AdminPage() {
       {helpOpen && (
         <div className="mt-3 flex items-start justify-between gap-3 rounded-2xl border bg-card/60 px-4 py-3 text-sm text-muted-foreground">
           <p>
-            Gestiona retos, repositorios, participaciones, solicitudes, miembros, baneos e identidad de la comunidad.
+            Gestiona retos, aquelarres, roles extra con @menciones, permisos de moderadores, miembros e identidad.
           </p>
           <button
             type="button"
@@ -226,40 +241,318 @@ function AdminPage() {
           <TabsTrigger value="activities" className="shrink-0 whitespace-nowrap">
             Retos
           </TabsTrigger>
-          <TabsTrigger value="requests" className="shrink-0 whitespace-nowrap">
-            Solicitudes
+          <TabsTrigger value="aquelarres" className="shrink-0 whitespace-nowrap">
+            Aquelarres
           </TabsTrigger>
-          <TabsTrigger value="members" className="shrink-0 whitespace-nowrap">
-            Miembros
+          <TabsTrigger value="roles" className="shrink-0 whitespace-nowrap">
+            Roles
           </TabsTrigger>
-          <TabsTrigger value="bans" className="shrink-0 whitespace-nowrap">
-            Banneos
-          </TabsTrigger>
-          <TabsTrigger value="brand" className="shrink-0 whitespace-nowrap">
-            Identidad
-          </TabsTrigger>
+          {me.isAdmin && (
+            <>
+              <TabsTrigger value="requests" className="shrink-0 whitespace-nowrap">
+                Solicitudes
+              </TabsTrigger>
+              <TabsTrigger value="members" className="shrink-0 whitespace-nowrap">
+                Miembros
+              </TabsTrigger>
+              <TabsTrigger value="bans" className="shrink-0 whitespace-nowrap">
+                Banneos
+              </TabsTrigger>
+              <TabsTrigger value="brand" className="shrink-0 whitespace-nowrap">
+                Identidad
+              </TabsTrigger>
+            </>
+          )}
         </TabsList>
+
         <TabsContent value="activities">
           <ActivitiesAdmin />
         </TabsContent>
-        <TabsContent value="requests">
-          <RequestsAdmin />
+        <TabsContent value="aquelarres">
+          <AquelarresAdmin myId={me.profile.id} canCreate={me.canManageAquelerres} />
         </TabsContent>
-        <TabsContent value="members">
-          <MembersAdmin myId={me.profile.id} banned={false} />
+        <TabsContent value="roles">
+          <CommunityRolesAdmin myId={me.profile.id} canCreate={me.canCreateCommunityRoles} />
         </TabsContent>
-        <TabsContent value="bans">
-          <MembersAdmin myId={me.profile.id} banned />
-        </TabsContent>
-        <TabsContent value="brand">
-          <BrandingAdmin />
-        </TabsContent>
+        {me.isAdmin && (
+          <>
+            <TabsContent value="requests">
+              <RequestsAdmin />
+            </TabsContent>
+            <TabsContent value="members">
+              <MembersAdmin myId={me.profile.id} banned={false} />
+            </TabsContent>
+            <TabsContent value="bans">
+              <MembersAdmin myId={me.profile.id} banned />
+            </TabsContent>
+            <TabsContent value="brand">
+              <BrandingAdmin />
+            </TabsContent>
+          </>
+        )}
       </Tabs>
     </div>
   );
 }
 
 const card = "rounded-2xl border bg-card/70 p-4 backdrop-blur";
+
+function AquelarresAdmin({ myId, canCreate }: { myId: string; canCreate: boolean }) {
+  const qc = useQueryClient();
+  const [name, setName] = useState("");
+  const [colorHex, setColorHex] = useState("#a855f7");
+  const [badgeUrl, setBadgeUrl] = useState("");
+  const [description, setDescription] = useState("");
+
+  const { data: list = [], isLoading } = useQuery({
+    queryKey: ["admin-aquelarres"],
+    queryFn: async () => {
+      const { data, error } = await supabase
+        .from("aquelarres")
+        .select("*")
+        .order("created_at", { ascending: false });
+      if (error) throw error;
+      return data ?? [];
+    },
+  });
+
+  const createAq = useMutation({
+    mutationFn: async () => {
+      const cleanName = name.trim();
+      if (!cleanName) throw new Error("Escribe el nombre del aquelarre.");
+      const slug = toSlug(cleanName) || `aquelarre-${Date.now().toString(36)}`;
+      const { error } = await supabase.from("aquelarres").insert({
+        name: cleanName,
+        slug,
+        color_hex: colorHex || "#a855f7",
+        badge_url: badgeUrl.trim() || null,
+        description: description.trim() || null,
+        owner_id: myId,
+      });
+      if (error) throw error;
+    },
+    onSuccess: () => {
+      toast.success("Aquelarre creado");
+      setName("");
+      setBadgeUrl("");
+      setDescription("");
+      qc.invalidateQueries({ queryKey: ["admin-aquelarres"] });
+      qc.invalidateQueries({ queryKey: ["aquelarres-list"] });
+    },
+    onError: (e) => toast.error(errMsg(e)),
+  });
+
+  const deleteAq = useMutation({
+    mutationFn: async (id: string) => {
+      const { error } = await supabase.from("aquelarres").delete().eq("id", id);
+      if (error) throw error;
+    },
+    onSuccess: () => {
+      toast.success("Aquelarre eliminado");
+      qc.invalidateQueries({ queryKey: ["admin-aquelarres"] });
+      qc.invalidateQueries({ queryKey: ["aquelarres-list"] });
+    },
+    onError: (e) => toast.error(errMsg(e)),
+  });
+
+  return (
+    <div className="space-y-4">
+      {canCreate ? (
+        <form
+          className={`${card} space-y-3`}
+          onSubmit={(e) => {
+            e.preventDefault();
+            createAq.mutate();
+          }}
+        >
+          <p className="text-sm font-semibold">Crear nuevo Aquelarre (Team)</p>
+          <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_auto]">
+            <Input
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              placeholder="Ej. Aquelarre Nocturno"
+            />
+            <div className="flex items-center gap-2">
+              <Label htmlFor="aq-color" className="text-xs text-muted-foreground">
+                Color
+              </Label>
+              <input
+                id="aq-color"
+                type="color"
+                value={colorHex}
+                onChange={(e) => setColorHex(e.target.value)}
+                className="h-9 w-12 cursor-pointer rounded-lg border bg-transparent"
+              />
+            </div>
+          </div>
+          <Input
+            value={badgeUrl}
+            onChange={(e) => setBadgeUrl(e.target.value)}
+            placeholder="URL de bandera / logo (opcional)"
+          />
+          <Textarea
+            value={description}
+            onChange={(e) => setDescription(e.target.value)}
+            placeholder="Descripción corta del aquelarre…"
+            rows={2}
+          />
+          <Button type="submit" disabled={createAq.isPending} className="rounded-full bg-dream">
+            <Plus className="mr-1.5 size-4" />
+            {createAq.isPending ? "Creando…" : "Crear aquelarre"}
+          </Button>
+        </form>
+      ) : (
+        <p className="rounded-2xl border p-4 text-xs text-muted-foreground">
+          Solo Owner y Administradores pueden crear Aquelarres.
+        </p>
+      )}
+
+      {isLoading ? (
+        <p className="text-sm text-muted-foreground">Cargando aquelarres…</p>
+      ) : (
+        <div className="space-y-2.5">
+          {list.map((aq: Record<string, string>) => (
+            <div key={aq.id} className={`${card} flex items-center justify-between gap-3`}>
+              <div className="flex min-w-0 items-center gap-3">
+                <span
+                  style={{ backgroundColor: aq.color_hex || "#a855f7" }}
+                  className="size-4 shrink-0 rounded-full"
+                />
+                <div className="min-w-0">
+                  <p className="truncate font-semibold">{aq.name}</p>
+                  <p className="truncate text-xs text-muted-foreground">@{aq.slug}</p>
+                </div>
+              </div>
+              {canCreate && (
+                <Button
+                  size="icon"
+                  variant="ghost"
+                  aria-label="Eliminar aquelarre"
+                  onClick={() => deleteAq.mutate(aq.id)}
+                >
+                  <Trash2 className="size-4 text-destructive" />
+                </Button>
+              )}
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function CommunityRolesAdmin({ myId, canCreate }: { myId: string; canCreate: boolean }) {
+  const qc = useQueryClient();
+  const [name, setName] = useState("");
+  const [colorHex, setColorHex] = useState("#ec4899");
+
+  const { data: roles = [], isLoading } = useQuery({
+    queryKey: ["admin-community-roles"],
+    queryFn: async () => {
+      const { data, error } = await supabase
+        .from("community_roles")
+        .select("*")
+        .order("created_at", { ascending: false });
+      if (error) throw error;
+      return data ?? [];
+    },
+  });
+
+  const createRole = useMutation({
+    mutationFn: async () => {
+      const cleanName = name.trim();
+      if (!cleanName) throw new Error("Escribe el nombre del rol.");
+      const slug = toSlug(cleanName) || `rol-${Date.now().toString(36)}`;
+      const { error } = await supabase.from("community_roles").insert({
+        name: cleanName,
+        slug,
+        color_hex: colorHex || "#ec4899",
+        created_by: myId,
+      });
+      if (error) throw error;
+    },
+    onSuccess: () => {
+      toast.success("Rol extra creado");
+      setName("");
+      qc.invalidateQueries({ queryKey: ["admin-community-roles"] });
+      qc.invalidateQueries({ queryKey: ["community-roles-catalog"] });
+    },
+    onError: (e) => toast.error(errMsg(e)),
+  });
+
+  const deleteRole = useMutation({
+    mutationFn: async (id: string) => {
+      const { error } = await supabase.from("community_roles").delete().eq("id", id);
+      if (error) throw error;
+    },
+    onSuccess: () => {
+      toast.success("Rol eliminado");
+      qc.invalidateQueries({ queryKey: ["admin-community-roles"] });
+      qc.invalidateQueries({ queryKey: ["community-roles-catalog"] });
+    },
+    onError: (e) => toast.error(errMsg(e)),
+  });
+
+  return (
+    <div className="space-y-4">
+      {canCreate ? (
+        <form
+          className={`${card} flex flex-wrap items-center gap-2`}
+          onSubmit={(e) => {
+            e.preventDefault();
+            createRole.mutate();
+          }}
+        >
+          <Input
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            placeholder="Ej. Concept Art, Animador"
+            className="min-w-48 flex-1"
+          />
+          <input
+            type="color"
+            value={colorHex}
+            onChange={(e) => setColorHex(e.target.value)}
+            className="h-9 w-12 cursor-pointer rounded-lg border bg-transparent"
+          />
+          <Button type="submit" disabled={createRole.isPending} className="rounded-full bg-dream">
+            <Plus className="mr-1 size-4" /> Crear rol
+          </Button>
+        </form>
+      ) : (
+        <p className="rounded-2xl border p-4 text-xs text-muted-foreground">
+          No tienes permiso activo para crear roles extra.
+        </p>
+      )}
+
+      {isLoading ? (
+        <p className="text-sm text-muted-foreground">Cargando roles…</p>
+      ) : (
+        <div className="flex flex-wrap gap-2">
+          {roles.map((r: Record<string, string>) => (
+            <div
+              key={r.id}
+              style={{ borderColor: r.color_hex, color: r.color_hex }}
+              className="inline-flex items-center gap-2 rounded-full border bg-card/80 px-3.5 py-1.5 text-xs font-medium"
+            >
+              <span>@{r.slug}</span>
+              {canCreate && (
+                <button
+                  type="button"
+                  aria-label={`Eliminar ${r.name}`}
+                  onClick={() => deleteRole.mutate(r.id)}
+                  className="text-muted-foreground hover:text-destructive"
+                >
+                  <X className="size-3.5" />
+                </button>
+              )}
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
 
 type RequestRow = {
   id: string;
@@ -345,10 +638,6 @@ function RequestsAdmin() {
           Rechazadas
         </button>
       </div>
-
-      <p className="text-xs text-muted-foreground">
-        Si un usuario eliminó su cuenta durante la espera o no puede entrar, elimina aquí su cuenta y sus registros para que pueda ingresar sus datos de nuevo.
-      </p>
 
       {isLoading ? (
         <p className="text-sm text-muted-foreground">Cargando solicitudes…</p>
@@ -543,24 +832,9 @@ function ActivitiesAdmin() {
                   <div className="min-w-0">
                     <div className="flex flex-wrap items-center gap-2">
                       <p className="truncate font-semibold">{a.title}</p>
-                      {a.external_url && (
-                        <Badge variant="secondary" className="shrink-0 text-[10px]">
-                          Enlace
-                        </Badge>
-                      )}
-                      {a.image_url && (
-                        <Badge variant="outline" className="shrink-0 text-[10px]">
-                          Imagen HD
-                        </Badge>
-                      )}
                       {repoCount > 0 && (
                         <Badge variant="secondary" className="shrink-0 text-[10px]">
                           {repoCount} repositorios
-                        </Badge>
-                      )}
-                      {subTab === "expired" && (
-                        <Badge variant="outline" className="shrink-0 text-[10px] text-muted-foreground">
-                          Caducado
                         </Badge>
                       )}
                     </div>
@@ -569,20 +843,10 @@ function ActivitiesAdmin() {
                     </p>
                   </div>
                   <div className="flex gap-1">
-                    <Button
-                      size="icon"
-                      variant="ghost"
-                      aria-label="Editar"
-                      onClick={() => setEditing(a)}
-                    >
+                    <Button size="icon" variant="ghost" onClick={() => setEditing(a)}>
                       <Pencil className="size-4" />
                     </Button>
-                    <Button
-                      size="icon"
-                      variant="ghost"
-                      aria-label="Eliminar"
-                      onClick={() => setPendingDelete(a)}
-                    >
+                    <Button size="icon" variant="ghost" onClick={() => setPendingDelete(a)}>
                       <Trash2 className="size-4 text-destructive" />
                     </Button>
                   </div>
@@ -669,7 +933,7 @@ function ActivityForm({
   function addSingleRepo() {
     const clean = repoName.trim();
     if (!clean) return;
-    const id = `${clean.toLowerCase().replace(/[^a-z0-9]+/g, "-")}-${Date.now().toString(36)}`;
+    const id = `${toSlug(clean) || "repo"}-${Date.now().toString(36)}`;
     setRepositories((prev) => [...prev, { id, label: clean }]);
     setRepoName("");
   }
@@ -679,7 +943,7 @@ function ActivityForm({
     const prefix = batchPrefix.trim() || "Día";
     const generated: ActivityRepository[] = Array.from({ length: total }, (_, idx) => {
       const n = idx + 1;
-      return { id: `${prefix.toLowerCase().replace(/[^a-z0-9]+/g, "-")}-${n}`, label: `${prefix} ${n}` };
+      return { id: `${toSlug(prefix) || "dia"}-${n}`, label: `${prefix} ${n}` };
     });
     setRepositories(generated);
     toast.success(`Se generaron ${generated.length} repositorios.`);
@@ -816,9 +1080,6 @@ function ActivityForm({
           onChange={(e) => setExternalUrl(e.target.value)}
           placeholder="https://tu-calendario.netlify.app"
         />
-        <p className="text-[11px] text-muted-foreground">
-          Si incluyes un enlace, los usuarios lo verán en pantalla completa dentro de la app.
-        </p>
       </div>
       <div className="space-y-2">
         <Label htmlFor="act-img">Insertar imagen (opcional, mínimo HD)</Label>
@@ -842,7 +1103,6 @@ function ActivityForm({
         )}
       </div>
 
-      {/* Repositorios opcionales para entregas múltiples (ej. 30 lunas pose diaria) */}
       <div className="space-y-3 rounded-2xl border bg-background/60 p-3.5">
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2">
@@ -859,21 +1119,12 @@ function ActivityForm({
             </button>
           )}
         </div>
-        <p className="text-[11px] text-muted-foreground">
-          Útil para retos por día o por pose. Si agregas repositorios, al entregar se abrirá la tira para elegir cuál entregar.
-        </p>
 
         <div className="flex gap-2">
           <Input
             value={repoName}
             onChange={(e) => setRepoName(e.target.value)}
             placeholder="Ej. Pose 1 / Día 1"
-            onKeyDown={(e) => {
-              if (e.key === "Enter") {
-                e.preventDefault();
-                addSingleRepo();
-              }
-            }}
           />
           <Button type="button" variant="outline" onClick={addSingleRepo} className="shrink-0">
             Agregar
@@ -905,29 +1156,6 @@ function ActivityForm({
             Generar lote
           </Button>
         </div>
-
-        {repositories.length > 0 && (
-          <div className="max-h-36 space-y-1.5 overflow-y-auto pr-1">
-            {repositories.map((r, i) => (
-              <div
-                key={r.id}
-                className="flex items-center justify-between gap-2 rounded-xl border bg-card/80 px-3 py-1.5 text-xs"
-              >
-                <span className="truncate">
-                  {i + 1}. {r.label}
-                </span>
-                <button
-                  type="button"
-                  aria-label={`Quitar ${r.label}`}
-                  onClick={() => setRepositories((prev) => prev.filter((item) => item.id !== r.id))}
-                  className="text-muted-foreground hover:text-destructive"
-                >
-                  <X className="size-3.5" />
-                </button>
-              </div>
-            ))}
-          </div>
-        )}
       </div>
 
       <Button
@@ -1095,21 +1323,6 @@ function ParticipationsAdmin() {
     openLayer("review");
   }
 
-  function toggleActivityExpand(activityId: string, preferredSub?: MemberSubFilter) {
-    setExpandedActivityId((prev) => {
-      const shouldCollapse = prev === activityId && !preferredSub;
-      setSelectedParticipationId(null);
-      if (shouldCollapse) return null;
-
-      if (preferredSub) {
-        setSubFilterByActivity((s) => ({ ...s, [activityId]: preferredSub }));
-      } else if (!subFilterByActivity[activityId]) {
-        setSubFilterByActivity((s) => ({ ...s, [activityId]: "confirmed" }));
-      }
-      return activityId;
-    });
-  }
-
   function handleDownload(url: string, username: string) {
     const cleanName = username.replace(/[^a-zA-Z0-9_-]/g, "_") || "entrega";
     const a = document.createElement("a");
@@ -1126,11 +1339,7 @@ function ParticipationsAdmin() {
     const items = participations.filter((p) => p.activity_id === act.id);
     const confirmedItems = items.filter((p) => p.status === "confirmed");
     const submittedItems = items.filter((p) => isDeliveredStatus(p));
-    return {
-      activity: act,
-      confirmedItems,
-      submittedItems,
-    };
+    return { activity: act, confirmedItems, submittedItems };
   });
 
   const selectedItem = participations.find((p) => p.id === selectedParticipationId) ?? null;
@@ -1153,28 +1362,18 @@ function ParticipationsAdmin() {
             >
               <div className="flex shrink-0 items-start justify-between gap-3 border-b bg-card/95 px-4 py-3.5">
                 <div className="min-w-0">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <p className="truncate text-base font-bold">
-                      @{selectedItem.profiles?.username ?? "miembro"}
-                    </p>
-                    {hasUploadedFile(selectedItem) && (
-                      <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-medium text-emerald-400">
-                        <FileCheck2 className="size-3" />
-                        Archivo
-                      </span>
-                    )}
-                  </div>
+                  <p className="truncate text-base font-bold">
+                    @{selectedItem.profiles?.username ?? "miembro"}
+                  </p>
                   <p className="mt-0.5 truncate text-xs text-muted-foreground">
                     {selectedItem.activities?.title ?? "Reto"} · <TotemIcon />{" "}
                     {selectedItem.activities?.reward ?? 0}
                   </p>
                 </div>
-
                 <Button
                   type="button"
                   variant="ghost"
                   size="icon"
-                  aria-label="Cerrar ventana"
                   onClick={() => closeLayer("review")}
                   className="shrink-0 rounded-full"
                 >
@@ -1188,34 +1387,30 @@ function ParticipationsAdmin() {
                     <div className="absolute right-2.5 top-2.5 z-10 flex items-center gap-2">
                       <button
                         type="button"
-                        aria-label="Agrandar imagen"
                         onClick={() => {
                           setFullscreenUrl(selectedItem.submission_url!);
                           openLayer("fullscreen");
                         }}
-                        className="grid size-10 place-items-center rounded-full border border-white/15 bg-black/65 text-white shadow-md backdrop-blur transition-colors hover:bg-black/85"
+                        className="grid size-10 place-items-center rounded-full border border-white/15 bg-black/65 text-white"
                       >
                         <Maximize2 className="size-4" />
                       </button>
-
                       <button
                         type="button"
-                        aria-label="Descargar imagen"
                         onClick={() =>
                           handleDownload(
                             selectedItem.submission_url!,
                             selectedItem.profiles?.username ?? "entrega",
                           )
                         }
-                        className="grid size-10 place-items-center rounded-full bg-dream text-white shadow-md transition-opacity hover:opacity-90"
+                        className="grid size-10 place-items-center rounded-full bg-dream text-white"
                       >
                         <Download className="size-4" />
                       </button>
                     </div>
-
                     <img
                       src={selectedItem.submission_url}
-                      alt={`Entrega de @${selectedItem.profiles?.username ?? "miembro"}`}
+                      alt="Entrega"
                       className="mx-auto max-h-[45dvh] w-full object-contain"
                     />
                   </div>
@@ -1227,14 +1422,6 @@ function ParticipationsAdmin() {
               </div>
 
               <div className="shrink-0 space-y-3 border-t bg-secondary/35 px-4 py-4">
-                <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
-                  <span>
-                    {selectedItem.created_at
-                      ? `Fecha y hora: ${formatDate(selectedItem.created_at)}`
-                      : "Sin fecha registrada"}
-                  </span>
-                </div>
-
                 <div className="flex flex-wrap items-center gap-2">
                   {REVIEW_STATUS_OPTIONS.map((opt) => {
                     const isActive = (selectedStatusKey ?? selectedItem.status) === opt.key;
@@ -1248,7 +1435,7 @@ function ParticipationsAdmin() {
                           setStatus.mutate({ id: selectedItem.id, status: opt.rpcStatus });
                         }}
                         className={cn(
-                          "rounded-full border px-3.5 py-1.5 text-xs font-medium transition-colors",
+                          "rounded-full border px-3.5 py-1.5 text-xs font-medium",
                           isActive
                             ? "border-primary bg-primary text-primary-foreground"
                             : "bg-card/80 text-foreground hover:bg-secondary",
@@ -1275,14 +1462,6 @@ function ParticipationsAdmin() {
             onClick={() => closeLayer("fullscreen")}
             className="fixed inset-0 z-[1100] flex items-center justify-center bg-black/95 p-3"
           >
-            <button
-              type="button"
-              aria-label="Salir de pantalla completa"
-              onClick={() => closeLayer("fullscreen")}
-              className="absolute right-4 top-4 z-10 grid size-11 place-items-center rounded-full border border-white/20 bg-black/70 text-white hover:bg-black"
-            >
-              <X className="size-5" />
-            </button>
             <img
               src={fullscreenUrl}
               alt="Entrega en pantalla completa"
@@ -1296,12 +1475,7 @@ function ParticipationsAdmin() {
 
   return (
     <div className="space-y-4">
-      <p className="text-xs text-muted-foreground">
-        Marcar como “Completo” suma la recompensa del reto automáticamente (una sola vez).
-      </p>
-
       {reviewPortal}
-
       <div className="space-y-3">
         {groupedActivities.map(({ activity, confirmedItems, submittedItems }) => {
           const isExpanded = expandedActivityId === activity.id;
@@ -1324,143 +1498,69 @@ function ParticipationsAdmin() {
 
               <div className="mt-3 flex items-center justify-between gap-2 px-1">
                 <div className="flex min-w-0 flex-nowrap items-center gap-2 overflow-x-auto no-scrollbar">
-                  <span
-                    aria-label="Miembros"
-                    className="grid size-8 shrink-0 place-items-center rounded-full bg-secondary/70 text-foreground"
-                  >
-                    <Users className="size-4" />
-                  </span>
-
+                  <Users className="size-4 text-foreground" />
                   <button
                     type="button"
                     onClick={() => {
-                      if (isExpanded && activeSub === "confirmed") {
-                        setExpandedActivityId(null);
-                        setSelectedParticipationId(null);
-                      } else {
-                        setExpandedActivityId(activity.id);
-                        setSubFilterByActivity((s) => ({ ...s, [activity.id]: "confirmed" }));
-                        setSelectedParticipationId(null);
-                      }
+                      setExpandedActivityId(isExpanded && activeSub === "confirmed" ? null : activity.id);
+                      setSubFilterByActivity((s) => ({ ...s, [activity.id]: "confirmed" }));
                     }}
                     className={cn(
-                      "shrink-0 whitespace-nowrap rounded-full border px-3 py-1 text-xs font-medium transition-colors",
+                      "rounded-full border px-3 py-1 text-xs font-medium",
                       isExpanded && activeSub === "confirmed"
                         ? "border-primary bg-primary text-primary-foreground"
-                        : "bg-card/60 text-muted-foreground hover:text-foreground",
+                        : "bg-card/60 text-muted-foreground",
                     )}
                   >
                     Confirmados ({confirmedItems.length})
                   </button>
-
                   <button
                     type="button"
                     onClick={() => {
-                      if (isExpanded && activeSub === "submitted") {
-                        setExpandedActivityId(null);
-                        setSelectedParticipationId(null);
-                      } else {
-                        setExpandedActivityId(activity.id);
-                        setSubFilterByActivity((s) => ({ ...s, [activity.id]: "submitted" }));
-                        setSelectedParticipationId(null);
-                      }
+                      setExpandedActivityId(isExpanded && activeSub === "submitted" ? null : activity.id);
+                      setSubFilterByActivity((s) => ({ ...s, [activity.id]: "submitted" }));
                     }}
                     className={cn(
-                      "shrink-0 whitespace-nowrap rounded-full border px-3 py-1 text-xs font-medium transition-colors",
+                      "rounded-full border px-3 py-1 text-xs font-medium",
                       isExpanded && activeSub === "submitted"
                         ? "border-primary bg-primary text-primary-foreground"
-                        : "bg-card/60 text-muted-foreground hover:text-foreground",
+                        : "bg-card/60 text-muted-foreground",
                     )}
                   >
                     Entregados ({submittedItems.length})
                   </button>
                 </div>
-
                 <button
                   type="button"
-                  aria-label={
-                    isExpanded ? `Plegar ${activity.title}` : `Desplegar ${activity.title}`
-                  }
-                  onClick={() => toggleActivityExpand(activity.id)}
-                  className="grid size-9 shrink-0 place-items-center rounded-full transition-colors hover:bg-secondary"
+                  onClick={() => setExpandedActivityId(isExpanded ? null : activity.id)}
+                  className="grid size-9 place-items-center rounded-full hover:bg-secondary"
                 >
-                  <ChevronDown
-                    className={cn(
-                      "size-5 text-muted-foreground transition-transform duration-200",
-                      isExpanded && "rotate-180 text-foreground",
-                    )}
-                  />
+                  <ChevronDown className={cn("size-5 transition-transform", isExpanded && "rotate-180")} />
                 </button>
               </div>
 
               {isExpanded && (
                 <div className="mt-3 space-y-2 border-t pt-3">
-                  {membersToShow.length === 0 ? (
-                    <p className="py-3 text-center text-xs text-muted-foreground">
-                      {activeSub === "confirmed"
-                        ? "No hay miembros confirmados en este reto."
-                        : "Aún no hay entregas subidas en este reto."}
-                    </p>
-                  ) : (
-                    membersToShow.map((p) => {
-                      const isPicked = selectedParticipationId === p.id;
-                      const fileReady = hasUploadedFile(p);
-
-                      return (
-                        <button
-                          key={p.id}
-                          type="button"
-                          onClick={() => openParticipationModal(p)}
-                          className={cn(
-                            "flex w-full items-center justify-between gap-3 rounded-2xl border px-3.5 py-2.5 text-left transition-colors",
-                            isPicked
-                              ? "border-primary bg-primary/15"
-                              : "bg-card/50 hover:bg-secondary/60",
-                          )}
-                        >
-                          <div className="flex min-w-0 items-center gap-2.5">
-                            <UserAvatar
-                              url={p.profiles?.avatar_url}
-                              name={p.profiles?.username ?? "usuario"}
-                              className="size-8 shrink-0 text-xs"
-                            />
-                            <div className="min-w-0">
-                              <div className="flex items-center gap-1.5">
-                                <p className="truncate text-sm font-medium">
-                                  @{p.profiles?.username ?? "miembro"}
-                                </p>
-                                {fileReady && (
-                                  <span
-                                    title="Archivo subido"
-                                    className="inline-flex shrink-0 items-center gap-1 rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-medium text-emerald-400"
-                                  >
-                                    <FileCheck2 className="size-3" />
-                                    Archivo
-                                  </span>
-                                )}
-                              </div>
-                              {p.created_at && (
-                                <p className="truncate text-[11px] text-muted-foreground">
-                                  {formatDate(p.created_at)}
-                                </p>
-                              )}
-                            </div>
-                          </div>
-
-                          <Badge variant="secondary" className="shrink-0">
-                            {formatStatusLabel(p.status)}
-                          </Badge>
-                        </button>
-                      );
-                    })
-                  )}
+                  {membersToShow.map((p) => (
+                    <button
+                      key={p.id}
+                      type="button"
+                      onClick={() => openParticipationModal(p)}
+                      className="flex w-full items-center justify-between gap-3 rounded-2xl border bg-card/50 px-3.5 py-2.5 text-left hover:bg-secondary/60"
+                    >
+                      <div className="flex min-w-0 items-center gap-2.5">
+                        <UserAvatar url={p.profiles?.avatar_url} name={p.profiles?.username ?? "u"} className="size-8" />
+                        <p className="truncate text-sm font-medium">@{p.profiles?.username ?? "miembro"}</p>
+                      </div>
+                      <Badge variant="secondary">{formatStatusLabel(p.status)}</Badge>
+                    </button>
+                  ))}
                 </div>
               )}
             </div>
           );
         })}
       </div>
-
       {fullscreenPortal}
     </div>
   );
@@ -1471,6 +1571,12 @@ function MembersAdmin({ myId, banned }: { myId: string; banned: boolean }) {
   const [target, setTarget] = useState<Profile | null>(null);
   const [banTarget, setBanTarget] = useState<Profile | null>(null);
   const [banReason, setBanReason] = useState("");
+  const [permsTarget, setPermsTarget] = useState<{
+    id: string;
+    username: string;
+    perms: ModeratorPermissions;
+  } | null>(null);
+
   const ban = useMutation({
     mutationFn: async (v: { id: string; reason: string }) => {
       const { error } = await supabase.rpc("admin_ban_user", {
@@ -1487,6 +1593,7 @@ function MembersAdmin({ myId, banned }: { myId: string; banned: boolean }) {
     },
     onError: (e) => toast.error(errMsg(e)),
   });
+
   const unban = useMutation({
     mutationFn: async (id: string) => {
       const { error } = await supabase.rpc("admin_unban_user", { _user_id: id });
@@ -1498,30 +1605,82 @@ function MembersAdmin({ myId, banned }: { myId: string; banned: boolean }) {
     },
     onError: (e) => toast.error(errMsg(e)),
   });
+
   const { data } = useQuery({
     queryKey: ["admin-members"],
     queryFn: async () => {
-      const [{ data: profiles }, { data: roles }] = await Promise.all([
+      const [{ data: profiles }, { data: roles }, { data: permsRows }] = await Promise.all([
         supabase.from("profiles").select("*").order("totems", { ascending: false }),
-        supabase.from("user_roles").select("user_id, role").eq("role", "admin"),
+        supabase.from("user_roles").select("user_id, role"),
+        supabase.from("moderator_permissions").select("*"),
       ]);
-      const admins = new Set((roles ?? []).map((r) => r.user_id));
-      return (profiles ?? []).map((p) => ({ ...p, isAdmin: admins.has(p.id) }));
+
+      const roleMap = new Map<string, SystemRole>();
+      for (const r of roles ?? []) {
+        const current = roleMap.get(r.user_id);
+        if (r.role === "owner") roleMap.set(r.user_id, "owner");
+        else if (r.role === "admin" && current !== "owner") roleMap.set(r.user_id, "admin");
+        else if (r.role === "moderator" && !current) roleMap.set(r.user_id, "moderator");
+      }
+
+      const permsMap = new Map<string, ModeratorPermissions>();
+      for (const row of permsRows ?? []) {
+        permsMap.set(row.user_id, { ...DEFAULT_MOD_PERMISSIONS, ...row });
+      }
+
+      return (profiles ?? []).map((p) => {
+        const sysRole: SystemRole = roleMap.get(p.id) ?? "member";
+        return {
+          ...p,
+          sysRole,
+          isAdmin: sysRole === "owner" || sysRole === "admin",
+          modPerms: permsMap.get(p.id) ?? { ...DEFAULT_MOD_PERMISSIONS },
+        };
+      });
     },
   });
-  const toggleAdmin = useMutation({
-    mutationFn: async (v: { id: string; makeAdmin: boolean }) => {
-      const { error } = await supabase.rpc("admin_set_role", {
-        _user_id: v.id,
-        _make_admin: v.makeAdmin,
-      });
+
+  const setSystemRole = useMutation({
+    mutationFn: async (v: { id: string; nextRole: SystemRole }) => {
+      await supabase.from("user_roles").delete().eq("user_id", v.id);
+      if (v.nextRole !== "member") {
+        const { error } = await supabase
+          .from("user_roles")
+          .insert({ user_id: v.id, role: v.nextRole });
+        if (error) throw error;
+      }
+      if (v.nextRole === "moderator") {
+        await supabase
+          .from("moderator_permissions")
+          .upsert({ user_id: v.id, ...DEFAULT_MOD_PERMISSIONS });
+      }
+    },
+    onSuccess: () => {
+      toast.success("Rol actualizado");
+      qc.invalidateQueries({ queryKey: ["admin-members"] });
+      qc.invalidateQueries({ queryKey: ["me"] });
+    },
+    onError: (e) => toast.error(errMsg(e)),
+  });
+
+  const saveModPerms = useMutation({
+    mutationFn: async (v: { id: string; perms: ModeratorPermissions }) => {
+      const { error } = await supabase
+        .from("moderator_permissions")
+        .upsert({ user_id: v.id, ...v.perms, updated_at: new Date().toISOString() });
       if (error) throw error;
     },
-    onSuccess: () => qc.invalidateQueries(),
+    onSuccess: () => {
+      toast.success("Permisos de moderador guardados");
+      setPermsTarget(null);
+      qc.invalidateQueries({ queryKey: ["admin-members"] });
+      qc.invalidateQueries({ queryKey: ["me"] });
+    },
     onError: (e) => toast.error(errMsg(e)),
   });
 
   const list = (data ?? []).filter((p) => p.is_banned === banned);
+
   return (
     <div className="space-y-3">
       {list.length === 0 && (
@@ -1537,19 +1696,17 @@ function MembersAdmin({ myId, banned }: { myId: string; banned: boolean }) {
           <UserAvatar url={p.avatar_url} name={p.username} />
           <div className="min-w-0 flex-1">
             <p className="truncate font-semibold">@{p.username}</p>
-            <Badge variant="secondary">{p.isAdmin ? "Admin" : banned ? "Baneado" : "Miembro"}</Badge>
-            {p.instagram_handle ? (
-              <a
-                href={`https://instagram.com/${p.instagram_handle}`}
-                target="_blank"
-                rel="noreferrer"
-                className="ml-2 text-sm text-primary underline-offset-2 hover:underline"
-              >
-                IG: @{p.instagram_handle}
-              </a>
-            ) : (
-              <span className="ml-2 text-sm text-destructive">Sin Instagram</span>
-            )}
+            <Badge variant="secondary">
+              {p.sysRole === "owner"
+                ? "Owner"
+                : p.sysRole === "admin"
+                  ? "Admin"
+                  : p.sysRole === "moderator"
+                    ? "Moderador"
+                    : banned
+                      ? "Baneado"
+                      : "Miembro"}
+            </Badge>
             {banned && (
               <p className="mt-1 text-sm text-muted-foreground">
                 Motivo: {p.ban_reason} · {p.banned_at ? formatDate(p.banned_at) : ""}
@@ -1578,18 +1735,39 @@ function MembersAdmin({ myId, banned }: { myId: string; banned: boolean }) {
             <Button size="sm" variant="outline" onClick={() => setTarget(p)}>
               Ajustar totems
             </Button>
-            {p.id !== myId && (
+            {p.sysRole === "moderator" && (
               <Button
                 size="sm"
-                variant="ghost"
-                onClick={() => toggleAdmin.mutate({ id: p.id, makeAdmin: !p.isAdmin })}
+                variant="secondary"
+                onClick={() =>
+                  setPermsTarget({ id: p.id, username: p.username, perms: { ...p.modPerms } })
+                }
               >
-                {p.isAdmin ? "Quitar admin" : "Hacer admin"}
+                Permisos mod
               </Button>
+            )}
+            {p.id !== myId && (
+              <Select
+                value={p.sysRole}
+                onValueChange={(nextRole) =>
+                  setSystemRole.mutate({ id: p.id, nextRole: nextRole as SystemRole })
+                }
+              >
+                <SelectTrigger className="h-8 w-32 text-xs">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="owner">Owner</SelectItem>
+                  <SelectItem value="admin">Admin</SelectItem>
+                  <SelectItem value="moderator">Moderador</SelectItem>
+                  <SelectItem value="member">Miembro</SelectItem>
+                </SelectContent>
+              </Select>
             )}
           </div>
         </div>
       ))}
+
       <Dialog open={target !== null} onOpenChange={(o) => !o && setTarget(null)}>
         <DialogContent className="w-[calc(100vw-1.5rem)] max-w-md rounded-3xl">
           <DialogHeader>
@@ -1598,6 +1776,7 @@ function MembersAdmin({ myId, banned }: { myId: string; banned: boolean }) {
           {target && <AdjustForm userId={target.id} onDone={() => setTarget(null)} />}
         </DialogContent>
       </Dialog>
+
       <Dialog open={banTarget !== null} onOpenChange={(o) => !o && setBanTarget(null)}>
         <DialogContent className="w-[calc(100vw-1.5rem)] max-w-md rounded-3xl">
           <DialogHeader>
@@ -1622,6 +1801,55 @@ function MembersAdmin({ myId, banned }: { myId: string; banned: boolean }) {
               Confirmar baneo
             </Button>
           </div>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={permsTarget !== null} onOpenChange={(o) => !o && setPermsTarget(null)}>
+        <DialogContent className="w-[calc(100vw-1.5rem)] max-w-md rounded-3xl">
+          <DialogHeader>
+            <DialogTitle>Permisos de moderador · @{permsTarget?.username}</DialogTitle>
+          </DialogHeader>
+          {permsTarget && (
+            <div className="space-y-3">
+              {(
+                [
+                  ["can_create_roles", "Crear roles extra"],
+                  ["can_assign_roles", "Asignar roles a miembros"],
+                  ["can_manage_posts", "Gestionar publicaciones"],
+                  ["can_send_notices", "Enviar avisos y @menciones"],
+                  ["can_manage_challenges", "Gestionar retos"],
+                  ["can_moderate_members", "Moderar miembros"],
+                ] as Array<[keyof ModeratorPermissions, string]>
+              ).map(([key, label]) => (
+                <label
+                  key={key}
+                  className="flex items-center justify-between rounded-xl border px-3 py-2 text-sm"
+                >
+                  <span>{label}</span>
+                  <input
+                    type="checkbox"
+                    checked={permsTarget.perms[key]}
+                    onChange={(e) =>
+                      setPermsTarget({
+                        ...permsTarget,
+                        perms: { ...permsTarget.perms, [key]: e.target.checked },
+                      })
+                    }
+                    className="size-4 accent-primary"
+                  />
+                </label>
+              ))}
+              <Button
+                className="w-full rounded-full bg-dream"
+                disabled={saveModPerms.isPending}
+                onClick={() =>
+                  saveModPerms.mutate({ id: permsTarget.id, perms: permsTarget.perms })
+                }
+              >
+                Guardar permisos
+              </Button>
+            </div>
+          )}
         </DialogContent>
       </Dialog>
     </div>
