@@ -9,7 +9,7 @@ import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Eye, EyeOff } from "lucide-react";
 import { Logo } from "@/components/dreamy/brand";
 import { INSTAGRAM_RULE, cleanInstagram, normalizeUsername, usernameToEmail, validateUsername } from "@/lib/dreamy";
-import { notifyAdminsNewMemberFn } from "@/lib/push-server";
+import { notifyAdminsNewMemberFn } from "@/lib/push.server";
 
 export const Route = createFileRoute("/auth")({
   head: () => ({
