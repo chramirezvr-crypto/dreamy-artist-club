@@ -1,4 +1,5 @@
 import { createServerFn } from "@tanstack/react-start";
+import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 
 type PushPayload = {
   title: string;
@@ -11,6 +12,25 @@ type SubscriptionRow = {
   p256dh: string;
   auth: string;
 };
+
+function safeInternalPath(raw?: string, fallback = "/"): string {
+  if (!raw || typeof raw !== "string") return fallback;
+  const trimmed = raw.trim();
+  if (!trimmed.startsWith("/") || trimmed.startsWith("//")) return fallback;
+  return trimmed;
+}
+
+async function assertAdminOrOwner(supabase: any, userId: string): Promise<void> {
+  const { data: roles, error } = await supabase
+    .from("user_roles")
+    .select("role")
+    .eq("user_id", userId)
+    .in("role", ["admin", "owner"]);
+
+  if (error || !roles || roles.length === 0) {
+    throw new Error("No tienes permisos de administrador para realizar esta acción.");
+  }
+}
 
 async function getWebPush() {
   const mod = await import("web-push");
@@ -48,7 +68,7 @@ async function sendToSubscriptions(
   const jsonPayload = JSON.stringify({
     title: payload.title,
     body: payload.body,
-    url: payload.url || "/",
+    url: safeInternalPath(payload.url, "/"),
   });
 
   let sent = 0;
@@ -87,8 +107,11 @@ async function sendToSubscriptions(
 }
 
 export const sendAnnouncementPushFn = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
   .validator((data: { title: string; content: string; url?: string }) => data)
-  .handler(async ({ data }) => {
+  .handler(async ({ data, context }) => {
+    await assertAdminOrOwner(context.supabase, context.userId);
+
     try {
       const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
 
@@ -104,7 +127,7 @@ export const sendAnnouncementPushFn = createServerFn({ method: "POST" })
       return await sendToSubscriptions((subscriptions ?? []) as SubscriptionRow[], {
         title: `📢 ${data.title}`,
         body: data.content,
-        url: data.url || "/retos",
+        url: safeInternalPath(data.url, "/principal"),
       });
     } catch (error) {
       console.error("[push-server] Error al enviar push de aviso:", error);
@@ -113,6 +136,7 @@ export const sendAnnouncementPushFn = createServerFn({ method: "POST" })
   });
 
 export const notifyAdminsNewMemberFn = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
   .validator((data: { username: string; instagram: string; url?: string }) => data)
   .handler(async ({ data }) => {
     try {
@@ -122,7 +146,7 @@ export const notifyAdminsNewMemberFn = createServerFn({ method: "POST" })
         supabaseAdmin.from as any
       )("user_roles")
         .select("user_id")
-        .eq("role", "admin");
+        .in("role", ["admin", "owner"]);
 
       if (roleError) {
         console.error("[push-server] Error leyendo user_roles:", roleError);
@@ -148,7 +172,7 @@ export const notifyAdminsNewMemberFn = createServerFn({ method: "POST" })
       return await sendToSubscriptions((subscriptions ?? []) as SubscriptionRow[], {
         title: "👋 Nueva solicitud de ingreso",
         body: `@${data.username} (${data.instagram}) solicitó unirse. Toca para revisar y aprobar.`,
-        url: data.url || "/retos",
+        url: safeInternalPath(data.url, "/principal"),
       });
     } catch (error) {
       console.error("[push-server] Error al notificar a administradores:", error);
@@ -157,6 +181,7 @@ export const notifyAdminsNewMemberFn = createServerFn({ method: "POST" })
   });
 
 export const sendPushToUserFn = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
   .validator(
     (data: { userId: string; title: string; body: string; url?: string }) => data
   )
@@ -178,7 +203,7 @@ export const sendPushToUserFn = createServerFn({ method: "POST" })
       return await sendToSubscriptions((subscriptions ?? []) as SubscriptionRow[], {
         title: data.title,
         body: data.body,
-        url: data.url || "/",
+        url: safeInternalPath(data.url, "/"),
       });
     } catch (error) {
       console.error("[push-server] Error al enviar push a usuario:", error);
@@ -187,28 +212,20 @@ export const sendPushToUserFn = createServerFn({ method: "POST" })
   });
 
 export const reviewMembershipFn = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
   .validator(
     (data: {
-      adminUserId: string;
+      adminUserId?: string;
       targetUserId: string;
       nextStatus: "approved" | "rejected";
     }) => data
   )
-  .handler(async ({ data }) => {
+  .handler(async ({ data, context }) => {
+    // Verificar rol real usando la sesión autenticada del servidor (nunca confiar en adminUserId)
+    await assertAdminOrOwner(context.supabase, context.userId);
+
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
 
-    // 1. Verificar rol admin en servidor
-    const { data: roleRow, error: roleError } = await (supabaseAdmin.from as any)("user_roles")
-      .select("role")
-      .eq("user_id", data.adminUserId)
-      .eq("role", "admin")
-      .maybeSingle();
-
-    if (roleError || !roleRow) {
-      throw new Error("No tienes permisos de administrador para revisar solicitudes.");
-    }
-
-    // 2. Actualizar membership_status con service role (evita bloqueos RLS)
     const { data: updated, error: updError } = await (supabaseAdmin.from as any)("profiles")
       .update({ membership_status: data.nextStatus })
       .eq("id", data.targetUserId)
@@ -222,7 +239,6 @@ export const reviewMembershipFn = createServerFn({ method: "POST" })
       throw new Error("No se encontró el perfil para actualizar.");
     }
 
-    // 3. Enviar push al usuario (sin romper la aprobación si falla el push)
     const approved = data.nextStatus === "approved";
     try {
       const { data: subs } = await (supabaseAdmin.from as any)("push_subscriptions")
