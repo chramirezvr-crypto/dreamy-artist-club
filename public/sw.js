@@ -1,5 +1,22 @@
 // public/sw.js
 
+function normalizeSafeUrl(raw) {
+  if (!raw || typeof raw !== "string") return "/";
+  const trimmed = raw.trim();
+  if (trimmed.startsWith("/") && !trimmed.startsWith("//")) {
+    return trimmed;
+  }
+  try {
+    const parsed = new URL(trimmed, self.location.origin);
+    if (parsed.origin === self.location.origin) {
+      return parsed.pathname + parsed.search + parsed.hash;
+    }
+  } catch {
+    // URL inválida
+  }
+  return "/";
+}
+
 self.addEventListener("push", (event) => {
   if (!event.data) return;
 
@@ -20,14 +37,14 @@ self.addEventListener("push", (event) => {
       body: data.body,
       icon: "/icon-192.png",
       badge: "/icon-192.png",
-      data: { url: data.url || "/" },
+      data: { url: normalizeSafeUrl(data.url) },
     }),
   );
 });
 
 self.addEventListener("notificationclick", (event) => {
   event.notification.close();
-  const targetUrl = event.notification.data?.url || "/";
+  const targetUrl = normalizeSafeUrl(event.notification.data?.url);
 
   event.waitUntil(
     clients.matchAll({ type: "window", includeUncontrolled: true }).then((clientList) => {
