@@ -5,9 +5,11 @@ import { supabase } from "@/integrations/supabase/client";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { INTERNAL_EMAIL_DOMAIN } from "@/lib/dreamy";
 import { useMe } from "@/lib/session";
 
 const NOTIF_PREF_KEY = "dreamy_notifications_enabled";
+const MIN_PASSWORD_LENGTH = 8;
 
 export function ProfileSecuritySettings() {
   const { data: me } = useMe();
@@ -17,12 +19,28 @@ export function ProfileSecuritySettings() {
   const [confirmPassword, setConfirmPassword] = useState("");
   const [updatingPass, setUpdatingPass] = useState(false);
   const [sendingRecovery, setSendingRecovery] = useState(false);
+  const [accountEmail, setAccountEmail] = useState<string | null>(null);
 
   useEffect(() => {
     const saved = localStorage.getItem(NOTIF_PREF_KEY) === "true";
     const granted = typeof Notification !== "undefined" && Notification.permission === "granted";
     setNotificationsEnabled(saved && granted);
   }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    supabase.auth.getUser().then(({ data }) => {
+      if (!cancelled) {
+        setAccountEmail(data.user?.email ?? null);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const hasRealEmail =
+    Boolean(accountEmail) && !accountEmail!.toLowerCase().endsWith(`@${INTERNAL_EMAIL_DOMAIN}`);
 
   async function handleToggleNotifications() {
     if (notificationsEnabled) {
@@ -55,8 +73,8 @@ export function ProfileSecuritySettings() {
 
   async function handleChangePassword(e: React.FormEvent) {
     e.preventDefault();
-    if (newPassword.length < 6) {
-      toast.error("La contraseña debe tener al menos 6 caracteres.");
+    if (newPassword.length < MIN_PASSWORD_LENGTH) {
+      toast.error(`La contraseña debe tener al menos ${MIN_PASSWORD_LENGTH} caracteres.`);
       return;
     }
     if (newPassword !== confirmPassword) {
@@ -106,20 +124,18 @@ export function ProfileSecuritySettings() {
   }
 
   async function handleSendRecoveryEmail() {
-    const { data } = await supabase.auth.getUser();
-    const email = data.user?.email;
-    if (!email) {
-      toast.error("No se encontró un correo vinculado a la cuenta.");
+    if (!hasRealEmail || !accountEmail) {
+      toast.error("Aún no tienes un correo real vinculado para recuperación.");
       return;
     }
 
     setSendingRecovery(true);
     try {
-      const { error } = await supabase.auth.resetPasswordForEmail(email, {
+      const { error } = await supabase.auth.resetPasswordForEmail(accountEmail, {
         redirectTo: `${window.location.origin}/auth`,
       });
       if (error) throw error;
-      toast.success(`Enviamos un enlace de recuperación a ${email}.`);
+      toast.success(`Enviamos un enlace de recuperación a ${accountEmail}.`);
     } catch (err: unknown) {
       toast.error(err instanceof Error ? err.message : "No se pudo enviar el correo.");
     } finally {
@@ -159,7 +175,7 @@ export function ProfileSecuritySettings() {
           Seguridad y contraseña
         </h2>
         <p className="mt-1 text-xs text-muted-foreground">
-          Cambia la contraseña de acceso de tu cuenta en cualquier momento.
+          Usa una contraseña de al menos {MIN_PASSWORD_LENGTH} caracteres que no repitas en otros sitios.
         </p>
 
         <form onSubmit={handleChangePassword} className="mt-4 space-y-3">
@@ -168,10 +184,11 @@ export function ProfileSecuritySettings() {
             <Input
               id="new-password"
               type="password"
+              autoComplete="new-password"
               value={newPassword}
               onChange={(e) => setNewPassword(e.target.value)}
-              placeholder="Mínimo 6 caracteres"
-              minLength={6}
+              placeholder={`Mínimo ${MIN_PASSWORD_LENGTH} caracteres`}
+              minLength={MIN_PASSWORD_LENGTH}
             />
           </div>
 
@@ -180,10 +197,11 @@ export function ProfileSecuritySettings() {
             <Input
               id="confirm-password"
               type="password"
+              autoComplete="new-password"
               value={confirmPassword}
               onChange={(e) => setConfirmPassword(e.target.value)}
               placeholder="Repite la nueva contraseña"
-              minLength={6}
+              minLength={MIN_PASSWORD_LENGTH}
             />
           </div>
 
@@ -202,7 +220,9 @@ export function ProfileSecuritySettings() {
       <section className="rounded-3xl border bg-card/70 p-6 backdrop-blur">
         <h2 className="text-lg font-semibold">Respaldar cuenta</h2>
         <p className="mt-1 text-xs text-muted-foreground">
-          Guarda una copia local de tus datos de perfil y totems o envía un enlace de recuperación a tu correo para evitar bloqueos de acceso.
+          {hasRealEmail
+            ? "Guarda una copia local de tus datos de perfil y totems o envía un enlace de recuperación a tu correo."
+            : "Guarda una copia local de tus datos de perfil y totems. Tu cuenta usa solo usuario y contraseña, por lo que no hay un correo real para enlaces de recuperación."}
         </p>
 
         <div className="mt-4 flex flex-wrap gap-3">
@@ -216,16 +236,18 @@ export function ProfileSecuritySettings() {
             Descargar respaldo (.json)
           </Button>
 
-          <Button
-            type="button"
-            variant="outline"
-            disabled={sendingRecovery}
-            onClick={handleSendRecoveryEmail}
-            className="rounded-full"
-          >
-            <MailCheck className="mr-2 size-4" />
-            {sendingRecovery ? "Enviando…" : "Enviar enlace de recuperación"}
-          </Button>
+          {hasRealEmail && (
+            <Button
+              type="button"
+              variant="outline"
+              disabled={sendingRecovery}
+              onClick={handleSendRecoveryEmail}
+              className="rounded-full"
+            >
+              <MailCheck className="mr-2 size-4" />
+              {sendingRecovery ? "Enviando…" : "Enviar enlace de recuperación"}
+            </Button>
+          )}
         </div>
       </section>
     </div>
