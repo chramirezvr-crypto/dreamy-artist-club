@@ -482,9 +482,16 @@ function Board() {
     return () => URL.revokeObjectURL(objectUrl);
   }, [selectedFile]);
 
-  useEffect(() => {
+    useEffect(() => {
     const extUrl = selectedActivity?.external_url?.trim();
     if (!selectedActivity || !extUrl || !myId) return;
+
+    let expectedOrigin: string;
+    try {
+      expectedOrigin = new URL(extUrl).origin;
+    } catch {
+      return;
+    }
 
     let cancelled = false;
 
@@ -503,11 +510,12 @@ function Board() {
           activityId: selectedActivity.id,
           payload: saved.progress,
         },
-        "*",
+        expectedOrigin,
       );
     })();
 
     const onMessage = async (event: MessageEvent) => {
+      if (event.origin !== expectedOrigin) return;
       const payloadMsg = event.data;
       if (!payloadMsg || payloadMsg.type !== "DREAMY_WEB_PROGRESS") return;
       await supabase.from("activity_web_progress").upsert(
