@@ -13,17 +13,23 @@ import {
   Home,
   Info,
   LayoutGrid,
+  Lock,
   Megaphone,
   MessageCircle,
+  Plus,
   Shield,
   Trophy,
-  UserRound,
   Users,
   X,
 } from "lucide-react";
 import { supabase } from "@/lib/db";
 import { Button } from "@/components/ui/button";
-import { Logo, Totems } from "@/components/dreamy/brand";
+import { Ores, UserAvatar } from "@/components/dreamy/brand";
+import { GlobalSearch } from "@/components/dreamy/global-search";
+import {
+  CreateCommunityModal,
+  canCreateCommunities,
+} from "@/components/dreamy/create-community-modal";
 import { useMe } from "@/lib/session";
 import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
@@ -73,7 +79,7 @@ const LEFT_NAV_LINKS = [
 
 const RIGHT_NAV_LINKS = [
   { to: "/mensajes" as const, label: "Mensajes", icon: MessageCircle },
-  { to: "/perfil" as const, label: "Perfil", icon: UserRound },
+  { to: "/comunidades" as const, label: "Comunidades", icon: Users },
 ];
 
 const MAIN_NAV_LINKS = [...LEFT_NAV_LINKS, ...RIGHT_NAV_LINKS];
@@ -81,11 +87,9 @@ const MAIN_NAV_LINKS = [...LEFT_NAV_LINKS, ...RIGHT_NAV_LINKS];
 const DESKTOP_NAV_LINKS = [
   { to: "/principal" as const, label: "Principal", icon: Home },
   { to: "/moore" as const, label: "Moore", icon: Compass },
+  { to: "/comunidades" as const, label: "Comunidades", icon: Users },
   { to: "/retos" as const, label: "Retos", icon: Trophy },
-  { to: "/miembros" as const, label: "Miembros", icon: Users },
   { to: "/mensajes" as const, label: "Mensajes", icon: MessageCircle },
-  { to: "/perfil" as const, label: "Perfil", icon: UserRound },
-  { to: "/acerca" as const, label: "Acerca", icon: Info },
 ];
 
 function Layout() {
@@ -99,11 +103,24 @@ function Layout() {
   const [hasUnreadAvisos, setHasUnreadAvisos] = useState(false);
   const [navStyle, setNavStyle] = useState<NavStyle>(() => getStoredNavStyle());
   const [hubOpen, setHubOpen] = useState(false);
+  const [createCommunityOpen, setCreateCommunityOpen] = useState(false);
   const [tourOpen, setTourOpen] = useState(false);
   const [reminderOpen, setReminderOpen] = useState(false);
   const [enablingPush, setEnablingPush] = useState(false);
 
   const myId = me?.profile?.id;
+  const myOres = Number((me?.profile as Record<string, unknown> | undefined)?.ores ?? 0);
+  const myName = me?.profile?.display_name || me?.profile?.username || "Perfil";
+  const allowCreateCommunity = canCreateCommunities(
+    me
+      ? {
+          isOwner: me.isOwner,
+          isAdmin: me.isAdmin,
+          profile: me.profile as Record<string, unknown>,
+        }
+      : null,
+  );
+
   const canSeeTour =
     Boolean(myId) &&
     !me?.profile?.is_banned &&
@@ -121,7 +138,6 @@ function Layout() {
     }
 
     check();
-    // Vuelve a revisar al regresar a la app y cada 30 minutos
     const onVisible = () => document.visibilityState === "visible" && check();
     document.addEventListener("visibilitychange", onVisible);
     const timer = setInterval(check, 30 * 60 * 1000);
@@ -160,7 +176,6 @@ function Layout() {
     }
   }
 
-  // Estado de transición horizontal en <main>
   const [dragX, setDragX] = useState(0);
   const [isDragging, setIsDragging] = useState(false);
   const [routeAnim, setRouteAnim] = useState<
@@ -260,7 +275,6 @@ function Layout() {
     localStorage.setItem("dreamy_last_seen_aviso", Date.now().toString());
   }
 
-  // Hidrata el motor de temas con los temas de la comunidad sin resetearlos al desmontar
   useEffect(() => {
     const settings = readUserThemeSettings();
     const mappedThemes: CommunityTheme[] = (themes ?? []).map((t) => {
@@ -285,7 +299,6 @@ function Layout() {
       selectedThemeId: settings.selectedThemeId ?? me?.profile.theme_id ?? null,
     };
 
-    // Si el usuario tenía modo claro guardado en un tema sin variante diurna, lo corregimos a oscuro
     const dayCheck = canAdaptThemeToDay(effectiveSettings, undefined, mappedThemes);
     if (effectiveSettings.mode === "light" && !dayCheck.allowed) {
       const fixed = { ...effectiveSettings, mode: "dark" as const };
@@ -319,7 +332,7 @@ function Layout() {
   }
 
   function handleTouchStart(e: React.TouchEvent<HTMLElement>) {
-    if (avisosOpen || hubOpen || isInsideChatRoom || e.touches.length !== 1) {
+    if (avisosOpen || hubOpen || createCommunityOpen || isInsideChatRoom || e.touches.length !== 1) {
       swipeRef.current.ignore = true;
       return;
     }
@@ -479,27 +492,43 @@ function Layout() {
         <div
           className={cn(
             "mx-auto flex max-w-5xl items-center justify-between gap-2",
-            isBubble ? "px-3 py-2 sm:px-4 sm:py-3" : "px-4 py-2.5 sm:py-3",
+            isBubble ? "px-2.5 py-2 sm:px-4 sm:py-2.5" : "px-3 py-2 sm:px-4 sm:py-2.5",
           )}
         >
-          <Link to="/principal" className="min-w-0 shrink-0">
-            <Logo compact className="whitespace-nowrap sm:text-lg" />
+          {/* Izquierda: Acceso a Perfil + saldo global de Ores */}
+          <Link
+            to="/perfil"
+            aria-label="Ir a mi perfil"
+            className="flex shrink-0 items-center gap-1.5 rounded-full py-0.5 pr-1.5 transition-colors hover:bg-secondary/70"
+          >
+            <UserAvatar
+              url={me?.profile.avatar_url ?? null}
+              name={myName}
+              className="size-8 text-xs ring-2 ring-primary/30 sm:size-9"
+            />
+            {me && (
+              <Ores value={myOres} className="px-2 py-0.5 text-xs sm:px-2.5 sm:text-sm" />
+            )}
           </Link>
 
-          <nav className="hidden items-center gap-1 sm:flex">
-            {DESKTOP_NAV_LINKS.map((l) => (
-              <Link
-                key={l.to}
-                to={l.to}
-                className="rounded-full px-3 py-2 text-sm text-muted-foreground transition-colors hover:text-foreground"
-                activeProps={{ className: "bg-secondary text-foreground font-medium" }}
-              >
-                {l.label}
-              </Link>
-            ))}
-          </nav>
+          {/* Centro: Barra de búsqueda global */}
+          <GlobalSearch className="max-w-md" />
 
-          <div className="flex shrink-0 items-center gap-1 sm:gap-2">
+          {/* Derecha: Navegación escritorio + Avisos + Admin */}
+          <div className="flex shrink-0 items-center gap-1 sm:gap-1.5">
+            <nav className="hidden items-center gap-1 lg:flex">
+              {DESKTOP_NAV_LINKS.map((l) => (
+                <Link
+                  key={l.to}
+                  to={l.to}
+                  className="rounded-full px-2.5 py-1.5 text-xs text-muted-foreground transition-colors hover:text-foreground"
+                  activeProps={{ className: "bg-secondary text-foreground font-medium" }}
+                >
+                  {l.label}
+                </Link>
+              ))}
+            </nav>
+
             <Button
               variant="ghost"
               size="icon"
@@ -520,18 +549,12 @@ function Layout() {
               <Link
                 to="/admin"
                 aria-label="Administración"
-                className="inline-flex size-8 items-center justify-center gap-1.5 rounded-full text-sm text-muted-foreground transition-colors hover:text-foreground sm:h-9 sm:w-auto sm:px-3"
+                className="inline-flex size-8 items-center justify-center gap-1.5 rounded-full text-sm text-muted-foreground transition-colors hover:text-foreground sm:h-9 sm:w-auto sm:px-2.5"
                 activeProps={{ className: "bg-secondary text-foreground" }}
               >
                 <Shield className="size-4" />
                 <span className="hidden sm:inline">Admin</span>
               </Link>
-            )}
-            {me && (
-              <Totems
-                value={me.profile.totems}
-                className="px-2 py-0.5 text-xs sm:px-2.5 sm:text-sm"
-              />
             )}
           </div>
         </div>
@@ -548,6 +571,11 @@ function Layout() {
       </main>
 
       <AvisosModal open={avisosOpen} onOpenChange={setAvisosOpen} isAdmin={me?.isAdmin} />
+      <CreateCommunityModal
+        open={createCommunityOpen}
+        onOpenChange={setCreateCommunityOpen}
+        allowed={allowCreateCommunity}
+      />
       <OnboardingTourModal
         open={tourOpen}
         enablingPush={enablingPush}
@@ -569,7 +597,7 @@ function Layout() {
           onClick={() => setHubOpen(false)}
           role="dialog"
           aria-modal="true"
-          aria-label="Menú de la comunidad"
+          aria-label="Menú de exploración"
         >
           <div
             className="w-full max-w-sm rounded-3xl border bg-card/95 p-3 shadow-2xl backdrop-blur-md"
@@ -577,7 +605,7 @@ function Layout() {
           >
             <div className="mb-2 flex items-center justify-between px-2 pt-1">
               <span className="font-display text-sm font-semibold text-muted-foreground">
-                Comunidad
+                Explorar
               </span>
               <button
                 type="button"
@@ -621,7 +649,7 @@ function Layout() {
                 <span className="grid size-9 shrink-0 place-items-center rounded-xl bg-primary/15 text-primary">
                   <Users className="size-4" />
                 </span>
-                <span className="truncate">Miembros</span>
+                <span className="truncate">Amigos</span>
               </Link>
 
               <Link
@@ -634,6 +662,22 @@ function Layout() {
                 </span>
                 <span className="truncate">Acerca</span>
               </Link>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setHubOpen(false);
+                  setCreateCommunityOpen(true);
+                }}
+                className="col-span-2 flex items-center justify-center gap-2 rounded-2xl border border-dashed bg-background/40 px-3 py-2.5 text-sm font-medium text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"
+              >
+                {allowCreateCommunity ? (
+                  <Plus className="size-4 text-primary" />
+                ) : (
+                  <Lock className="size-4" />
+                )}
+                <span>Crear comunidad</span>
+              </button>
             </div>
           </div>
         </div>
@@ -668,7 +712,7 @@ function Layout() {
           type="button"
           onClick={() => setHubOpen((v) => !v)}
           aria-expanded={hubOpen}
-          aria-label="Abrir menú de comunidad"
+          aria-label="Abrir menú"
           className={cn(
             "relative mx-1.5 -mt-6 grid size-14 shrink-0 place-items-center rounded-full border-4 border-background shadow-xl transition-transform active:scale-95",
             hubOpen || isHubActive
