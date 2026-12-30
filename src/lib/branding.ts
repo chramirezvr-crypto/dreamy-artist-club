@@ -139,3 +139,37 @@ export function applyTheme(t: Theme | null | undefined) {
     body.removeProperty("background-attachment");
   }
 }
+export type CurrencyMeta = {
+  singular: string;
+  plural: string;
+  emoji: string;
+  imageUrl: string | null;
+};
+
+/** Moneda GLOBAL (Ores) para cosméticos en toda la plataforma. */
+export function getOreMeta(s: Partial<AppSettings> & Record<string, any> | null | undefined): CurrencyMeta {
+  return {
+    singular: s?.ore_name_singular || "Ore",
+    plural: s?.ore_name_plural || "Ores",
+    emoji: s?.ore_emoji || "💎",
+    imageUrl: s?.ore_image_url || null,
+  };
+}
+
+/** Moneda LOCAL (Coins) personalizable por el dueño de cada comunidad (antes Tótems). */
+export function getCoinMeta(
+  community: {
+    coin_name_singular?: string | null;
+    coin_name_plural?: string | null;
+    coin_emoji?: string | null;
+    coin_image_url?: string | null;
+  } | null | undefined,
+  fallbackSettings?: Partial<AppSettings> | null,
+): CurrencyMeta {
+  return {
+    singular: community?.coin_name_singular || "Tótem",
+    plural: community?.coin_name_plural || "Tótems",
+    emoji: community?.coin_emoji || fallbackSettings?.totem_emoji || "🪬",
+    imageUrl: community?.coin_image_url ?? fallbackSettings?.totem_image_url ?? null,
+  };
+}
