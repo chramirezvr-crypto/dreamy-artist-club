@@ -17,14 +17,16 @@ import {
   Megaphone,
   MessageCircle,
   Plus,
+  Settings,
   Shield,
   Trophy,
+  UserRoundCheck,
   Users,
   X,
 } from "lucide-react";
 import { supabase } from "@/lib/db";
 import { Button } from "@/components/ui/button";
-import { Ores, UserAvatar } from "@/components/dreamy/brand";
+import { Logo, Ores, UserAvatar } from "@/components/dreamy/brand";
 import { GlobalSearch } from "@/components/dreamy/global-search";
 import {
   CreateCommunityModal,
@@ -84,19 +86,14 @@ const RIGHT_NAV_LINKS = [
 
 const MAIN_NAV_LINKS = [...LEFT_NAV_LINKS, ...RIGHT_NAV_LINKS];
 
-const DESKTOP_NAV_LINKS = [
-  { to: "/principal" as const, label: "Principal", icon: Home },
-  { to: "/moore" as const, label: "Moore", icon: Compass },
-  { to: "/comunidades" as const, label: "Comunidades", icon: Users },
-  { to: "/retos" as const, label: "Retos", icon: Trophy },
-  { to: "/mensajes" as const, label: "Mensajes", icon: MessageCircle },
-];
-
 function Layout() {
   const { data: me } = useMe();
   const queryClient = useQueryClient();
   const navigate = useNavigate();
   const pathname = useRouterState({ select: (s) => s.location.pathname });
+  const searchTab = useRouterState({
+    select: (s) => (s.location.search as Record<string, unknown> | undefined)?.tab,
+  });
   const { data: themes } = useThemes();
 
   const [avisosOpen, setAvisosOpen] = useState(false);
@@ -465,6 +462,17 @@ function Layout() {
     pathname.startsWith("/retos") ||
     pathname.startsWith("/miembros") ||
     pathname.startsWith("/acerca");
+  const isActividadesActive = pathname.startsWith("/retos") && searchTab === "actividades";
+  const isRetosActive = pathname.startsWith("/retos") && searchTab !== "actividades";
+
+  const railItemClass = (active: boolean) =>
+    cn(
+      "relative grid size-11 place-items-center transition-all",
+      isBubble ? "rounded-2xl" : "rounded-xl",
+      active
+        ? "bg-primary text-primary-foreground shadow-sm"
+        : "text-muted-foreground hover:bg-secondary hover:text-foreground",
+    );
 
   const mainStyle = {
     transform:
@@ -480,12 +488,161 @@ function Layout() {
   };
 
   return (
-    <div className={cn("min-h-screen overflow-x-clip sm:pb-8", isBubble ? "pb-28" : "pb-24")}>
+    <div
+      className={cn(
+        "min-h-screen overflow-x-clip sm:pb-8",
+        isBubble ? "pb-28 sm:pl-[92px]" : "pb-24 sm:pl-[68px]",
+      )}
+    >
+      {/* Columna vertical izquierda en PC (estilo Pinterest, adaptable a Burbuja y Caja) */}
+      <aside
+        aria-label="Barra de acciones"
+        className={cn(
+          "fixed z-30 hidden w-[68px] flex-col items-center py-3 transition-all duration-200 sm:flex",
+          isBubble
+            ? "top-3 bottom-3 left-3 rounded-3xl border bg-card/90 shadow-xl backdrop-blur-md"
+            : "inset-y-0 left-0 border-r bg-card/90 backdrop-blur",
+        )}
+      >
+        <Link
+          to="/principal"
+          title="Principal"
+          aria-label="Ir a Principal"
+          className="mb-4 grid size-11 place-items-center rounded-2xl transition-transform hover:scale-105"
+        >
+          <Logo compact />
+        </Link>
+
+        <nav className="flex flex-1 flex-col items-center gap-1.5">
+          <Link
+            to="/principal"
+            title="Principal"
+            aria-label="Principal"
+            className={railItemClass(pathname.startsWith("/principal"))}
+          >
+            <Home className="size-5" />
+          </Link>
+
+          <Link
+            to="/moore"
+            title="Moore"
+            aria-label="Moore"
+            className={railItemClass(pathname.startsWith("/moore"))}
+          >
+            <Compass className="size-5" />
+          </Link>
+
+          <Link
+            to="/comunidades"
+            title="Comunidades"
+            aria-label="Comunidades"
+            className={railItemClass(pathname.startsWith("/comunidades"))}
+          >
+            <Users className="size-5" />
+          </Link>
+
+          <Link
+            to="/retos"
+            search={{}}
+            title="Retos"
+            aria-label="Retos"
+            className={railItemClass(isRetosActive)}
+          >
+            <Trophy className="size-5" />
+          </Link>
+
+          <Link
+            to="/retos"
+            search={{ tab: "actividades" }}
+            title="Actividades"
+            aria-label="Actividades"
+            className={railItemClass(isActividadesActive)}
+          >
+            <Gamepad2 className="size-5" />
+          </Link>
+
+          <Link
+            to="/miembros"
+            title="Amigos"
+            aria-label="Amigos"
+            className={railItemClass(pathname.startsWith("/miembros"))}
+          >
+            <UserRoundCheck className="size-5" />
+          </Link>
+
+          <button
+            type="button"
+            onClick={() => setCreateCommunityOpen(true)}
+            title="Crear comunidad"
+            aria-label="Crear comunidad"
+            className={railItemClass(false)}
+          >
+            {allowCreateCommunity ? <Plus className="size-5" /> : <Lock className="size-5" />}
+          </button>
+
+          <button
+            type="button"
+            onClick={handleOpenAvisos}
+            title="Avisos"
+            aria-label="Avisos"
+            className={railItemClass(avisosOpen)}
+          >
+            <Megaphone className="size-5" />
+            {showNotificationDot && (
+              <span className="absolute top-1.5 right-1.5 flex size-2.5">
+                <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-rose-500 opacity-75" />
+                <span className="relative inline-flex size-2.5 rounded-full bg-rose-500" />
+              </span>
+            )}
+          </button>
+
+          <Link
+            to="/mensajes"
+            title="Mensajes"
+            aria-label="Mensajes"
+            className={railItemClass(pathname.startsWith("/mensajes"))}
+          >
+            <MessageCircle className="size-5" />
+          </Link>
+        </nav>
+
+        <div className="mt-auto flex flex-col items-center gap-1.5 pt-3">
+          {me?.isAdmin && (
+            <Link
+              to="/admin"
+              title="Administración"
+              aria-label="Administración"
+              className={railItemClass(pathname.startsWith("/admin"))}
+            >
+              <Shield className="size-5" />
+            </Link>
+          )}
+
+          <Link
+            to="/acerca"
+            title="Acerca de la comunidad"
+            aria-label="Acerca de la comunidad"
+            className={railItemClass(pathname.startsWith("/acerca"))}
+          >
+            <Info className="size-5" />
+          </Link>
+
+          <Link
+            to="/ajustes"
+            title="Ajustes"
+            aria-label="Ajustes"
+            className={railItemClass(pathname.startsWith("/ajustes"))}
+          >
+            <Settings className="size-5" />
+          </Link>
+        </div>
+      </aside>
+
       <header
         className={cn(
           "sticky z-20 transition-all duration-200",
           isBubble
-            ? "top-3 mx-3 rounded-full border bg-card/90 shadow-xl backdrop-blur-md sm:top-0 sm:mx-0 sm:rounded-none sm:border-x-0 sm:border-t-0 sm:border-b sm:bg-card/85 sm:shadow-none"
+            ? "top-3 mx-3 rounded-full border bg-card/90 shadow-xl backdrop-blur-md sm:mr-3 sm:ml-0"
             : "top-0 border-b bg-card/85 backdrop-blur",
         )}
       >
@@ -512,28 +669,15 @@ function Layout() {
           </Link>
 
           {/* Centro: Barra de búsqueda global */}
-          <GlobalSearch className="max-w-md" />
+          <GlobalSearch className="max-w-xl flex-1" />
 
-          {/* Derecha: Navegación escritorio + Avisos + Admin */}
-          <div className="flex shrink-0 items-center gap-1 sm:gap-1.5">
-            <nav className="hidden items-center gap-1 lg:flex">
-              {DESKTOP_NAV_LINKS.map((l) => (
-                <Link
-                  key={l.to}
-                  to={l.to}
-                  className="rounded-full px-2.5 py-1.5 text-xs text-muted-foreground transition-colors hover:text-foreground"
-                  activeProps={{ className: "bg-secondary text-foreground font-medium" }}
-                >
-                  {l.label}
-                </Link>
-              ))}
-            </nav>
-
+          {/* Derecha: Solo visible en móvil (en PC viven en la columna izquierda) */}
+          <div className="flex shrink-0 items-center gap-1 sm:hidden">
             <Button
               variant="ghost"
               size="icon"
               onClick={handleOpenAvisos}
-              className="relative size-8 rounded-full sm:size-9"
+              className="relative size-8 rounded-full"
               aria-label="Avisos"
             >
               <Megaphone className="size-4" />
@@ -549,11 +693,10 @@ function Layout() {
               <Link
                 to="/admin"
                 aria-label="Administración"
-                className="inline-flex size-8 items-center justify-center gap-1.5 rounded-full text-sm text-muted-foreground transition-colors hover:text-foreground sm:h-9 sm:w-auto sm:px-2.5"
+                className="inline-flex size-8 items-center justify-center rounded-full text-sm text-muted-foreground transition-colors hover:text-foreground"
                 activeProps={{ className: "bg-secondary text-foreground" }}
               >
                 <Shield className="size-4" />
-                <span className="hidden sm:inline">Admin</span>
               </Link>
             )}
           </div>
