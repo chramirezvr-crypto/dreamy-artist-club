@@ -1,8 +1,8 @@
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { ImagePlus, Moon, Palette, Pencil, Plus, Sun, Trash2, X } from "lucide-react";
 import { toast } from "sonner";
-import { supabase } from "@/integrations/supabase/client";
+import { supabase } from "@/lib/db";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
@@ -14,7 +14,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { TotemIcon } from "@/components/dreamy/brand";
+import { CoinIcon, OreIcon, TotemIcon } from "@/components/dreamy/brand";
 import { IbisColorPickerModal } from "@/components/dreamy/IbisColorPickerModal";
 import { uploadImage, useSettings, useTags, useThemes } from "@/lib/branding";
 import {
@@ -73,16 +73,48 @@ export function BrandingAdmin() {
 function IdentityCard() {
   const qc = useQueryClient();
   const { data: s } = useSettings();
-  const [emoji, setEmoji] = useState("🪬");
+  const { data: community } = useQuery({
+    queryKey: ["default-community"],
+    queryFn: async () =>
+      (
+        await supabase
+          .from("communities")
+          .select("*")
+          .eq("slug", "dreamy-artist")
+          .maybeSingle()
+      ).data,
+    staleTime: 60_000,
+  });
+
+  // Ores (moneda global)
+  const [oreSingular, setOreSingular] = useState("Ore");
+  const [orePlural, setOrePlural] = useState("Ores");
+  const [oreEmoji, setOreEmoji] = useState("💎");
+
+  // Coins (moneda de la comunidad, antes Tótems)
+  const [coinSingular, setCoinSingular] = useState("Tótem");
+  const [coinPlural, setCoinPlural] = useState("Tótems");
+  const [coinEmoji, setCoinEmoji] = useState("🪬");
+
   useEffect(() => {
-    if (s) setEmoji(s.totem_emoji);
+    if (s) {
+      const cfg = s as Record<string, any>;
+      setOreSingular(cfg.ore_name_singular || "Ore");
+      setOrePlural(cfg.ore_name_plural || "Ores");
+      setOreEmoji(cfg.ore_emoji || "💎");
+    }
   }, [s]);
-  const save = useMutation({
-    mutationFn: async (patch: {
-      logo_url?: string | null;
-      totem_emoji?: string;
-      totem_image_url?: string | null;
-    }) => {
+
+  useEffect(() => {
+    if (community) {
+      setCoinSingular(community.coin_name_singular || "Tótem");
+      setCoinPlural(community.coin_name_plural || "Tótems");
+      setCoinEmoji(community.coin_emoji || "🪬");
+    }
+  }, [community]);
+
+  const saveSettings = useMutation({
+    mutationFn: async (patch: Record<string, any>) => {
       const { error } = await supabase
         .from("app_settings")
         .update({ ...patch, updated_at: new Date().toISOString() })
@@ -90,24 +122,47 @@ function IdentityCard() {
       if (error) throw error;
     },
     onSuccess: () => {
-      toast.success("Identidad actualizada");
+      toast.success("Identidad global actualizada");
       qc.invalidateQueries({ queryKey: ["app-settings"] });
     },
     onError: (e) => toast.error(msg(e)),
   });
+
+  const saveCommunityCoin = useMutation({
+    mutationFn: async (patch: Record<string, any>) => {
+      if (!community?.id) throw new Error("No se encontró la comunidad principal");
+      const { error } = await supabase
+        .from("communities")
+        .update(patch)
+        .eq("id", community.id);
+      if (error) throw error;
+    },
+    onSuccess: () => {
+      toast.success("Moneda de la comunidad actualizada");
+      qc.invalidateQueries({ queryKey: ["default-community"] });
+      qc.invalidateQueries({ queryKey: ["communities"] });
+    },
+    onError: (e) => toast.error(msg(e)),
+  });
+
   const [busy, setBusy] = useState<string | null>(null);
-  async function up(kind: "logo_url" | "totem_image_url", f: File) {
+  async function up(kind: "logo_url" | "ore_image_url" | "coin_image_url", f: File) {
     setBusy(kind);
     try {
-      save.mutate({
-        [kind]: await uploadImage("branding", kind === "logo_url" ? "logo" : "totem", f),
-      });
+      const folder = kind === "logo_url" ? "logo" : kind === "ore_image_url" ? "ore" : "coin";
+      const url = await uploadImage("branding", folder, f);
+      if (kind === "coin_image_url") {
+        saveCommunityCoin.mutate({ coin_image_url: url });
+      } else {
+        saveSettings.mutate({ [kind]: url });
+      }
     } catch (e) {
       toast.error(msg(e));
     } finally {
       setBusy(null);
     }
   }
+
   return (
     <section className={card}>
       <h2 className="text-lg font-semibold">Logo de la comunidad</h2>
@@ -127,51 +182,157 @@ function IdentityCard() {
           onFile={(f) => up("logo_url", f)}
         />
         {s?.logo_url && (
-          <Button size="sm" variant="ghost" onClick={() => save.mutate({ logo_url: null })}>
+          <Button size="sm" variant="ghost" onClick={() => saveSettings.mutate({ logo_url: null })}>
             Quitar
           </Button>
         )}
       </div>
-      <h2 className="pt-2 text-lg font-semibold">Ícono de los Dreamy totems</h2>
-      <div className="flex items-center gap-3 text-4xl">
-        <TotemIcon /> <span className="text-sm text-muted-foreground">Así se ve ahora</span>
-      </div>
-      <form
-        className="flex items-end gap-2"
-        onSubmit={(e) => {
-          e.preventDefault();
-          if (emoji.trim()) save.mutate({ totem_emoji: emoji.trim(), totem_image_url: null });
-        }}
-      >
-        <div className="space-y-2">
-          <Label htmlFor="emoji">Emoji</Label>
-          <Input
-            id="emoji"
-            value={emoji}
-            onChange={(e) => setEmoji(e.target.value)}
-            maxLength={8}
-            className="w-24 text-center text-xl"
-          />
+
+      {/* Moneda GLOBAL: Ores */}
+      <div className="space-y-3 border-t pt-4">
+        <h2 className="text-lg font-semibold">Ores (moneda global)</h2>
+        <div className="flex items-center gap-3 text-4xl">
+          <OreIcon />
+          <span className="text-sm text-muted-foreground">
+            {oreSingular} / {orePlural}
+          </span>
         </div>
-        <Button type="submit" variant="outline">
-          Usar emoji
-        </Button>
-      </form>
-      <div className="flex flex-wrap items-center gap-3">
-        <FilePick
-          label="Subir imagen (512×512)"
-          busy={busy === "totem_image_url"}
-          onFile={(f) => up("totem_image_url", f)}
-        />
-        {s?.totem_image_url && (
-          <Button
-            size="sm"
-            variant="ghost"
-            onClick={() => save.mutate({ totem_image_url: null })}
-          >
-            Volver al emoji
-          </Button>
-        )}
+        <form
+          className="grid gap-2 sm:grid-cols-3"
+          onSubmit={(e) => {
+            e.preventDefault();
+            saveSettings.mutate({
+              ore_name_singular: oreSingular.trim() || "Ore",
+              ore_name_plural: orePlural.trim() || "Ores",
+              ore_emoji: oreEmoji.trim() || "💎",
+              ore_image_url: null,
+            });
+          }}
+        >
+          <div className="space-y-1">
+            <Label htmlFor="ore-singular">Singular</Label>
+            <Input
+              id="ore-singular"
+              value={oreSingular}
+              onChange={(e) => setOreSingular(e.target.value)}
+            />
+          </div>
+          <div className="space-y-1">
+            <Label htmlFor="ore-plural">Plural</Label>
+            <Input
+              id="ore-plural"
+              value={orePlural}
+              onChange={(e) => setOrePlural(e.target.value)}
+            />
+          </div>
+          <div className="space-y-1">
+            <Label htmlFor="ore-emoji">Emoji</Label>
+            <Input
+              id="ore-emoji"
+              value={oreEmoji}
+              onChange={(e) => setOreEmoji(e.target.value)}
+              maxLength={8}
+              className="text-center text-xl"
+            />
+          </div>
+          <div className="sm:col-span-3">
+            <Button type="submit" variant="outline" size="sm">
+              Guardar Ores (usar emoji)
+            </Button>
+          </div>
+        </form>
+        <div className="flex flex-wrap items-center gap-3">
+          <FilePick
+            label="Subir ícono Ore (512×512)"
+            busy={busy === "ore_image_url"}
+            onFile={(f) => up("ore_image_url", f)}
+          />
+          {(s as Record<string, any> | null)?.ore_image_url && (
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={() => saveSettings.mutate({ ore_image_url: null })}
+            >
+              Volver al emoji
+            </Button>
+          )}
+        </div>
+      </div>
+
+      {/* Moneda LOCAL: Coins (antes Tótems) */}
+      <div className="space-y-3 border-t pt-4">
+        <h2 className="text-lg font-semibold">
+          Moneda de la comunidad ({community?.name || "Dreamy & Artist"})
+        </h2>
+        <div className="flex items-center gap-3 text-4xl">
+          <CoinIcon community={community} />
+          <span className="text-sm text-muted-foreground">
+            {coinSingular} / {coinPlural}
+          </span>
+        </div>
+        <form
+          className="grid gap-2 sm:grid-cols-3"
+          onSubmit={(e) => {
+            e.preventDefault();
+            saveCommunityCoin.mutate({
+              coin_name_singular: coinSingular.trim() || "Coin",
+              coin_name_plural: coinPlural.trim() || "Coins",
+              coin_emoji: coinEmoji.trim() || "🪙",
+              coin_image_url: null,
+            });
+          }}
+        >
+          <div className="space-y-1">
+            <Label htmlFor="coin-singular">Singular</Label>
+            <Input
+              id="coin-singular"
+              value={coinSingular}
+              onChange={(e) => setCoinSingular(e.target.value)}
+            />
+          </div>
+          <div className="space-y-1">
+            <Label htmlFor="coin-plural">Plural</Label>
+            <Input
+              id="coin-plural"
+              value={coinPlural}
+              onChange={(e) => setCoinPlural(e.target.value)}
+            />
+          </div>
+          <div className="space-y-1">
+            <Label htmlFor="coin-emoji">Emoji</Label>
+            <Input
+              id="coin-emoji"
+              value={coinEmoji}
+              onChange={(e) => setCoinEmoji(e.target.value)}
+              maxLength={8}
+              className="text-center text-xl"
+            />
+          </div>
+          <div className="sm:col-span-3">
+            <Button type="submit" variant="outline" size="sm">
+              Guardar moneda local (usar emoji)
+            </Button>
+          </div>
+        </form>
+        <div className="flex flex-wrap items-center gap-3">
+          <FilePick
+            label="Subir ícono Coin (512×512)"
+            busy={busy === "coin_image_url"}
+            onFile={(f) => up("coin_image_url", f)}
+          />
+          {community?.coin_image_url && (
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={() => saveCommunityCoin.mutate({ coin_image_url: null })}
+            >
+              Volver al emoji
+            </Button>
+          )}
+        </div>
+        <p className="text-xs text-muted-foreground">
+          Ícono clásico de respaldo: <TotemIcon />
+        </p>
       </div>
     </section>
   );
