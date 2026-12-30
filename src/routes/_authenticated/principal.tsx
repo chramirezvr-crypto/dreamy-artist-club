@@ -1,19 +1,24 @@
+import { useMemo, useState } from "react";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
-import { useQuery } from "@tanstack/react-query";
-import { CalendarClock, ChevronRight, Layers } from "lucide-react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { CalendarClock, Check, ChevronRight, Layers, Pin, Users } from "lucide-react";
+import { toast } from "sonner";
 import { supabase } from "@/lib/db";
 import { Badge } from "@/components/ui/badge";
-import { Totems, UserAvatar } from "@/components/dreamy/brand";
+import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { UserAvatar } from "@/components/dreamy/brand";
 import { useMe } from "@/lib/session";
 import { TYPE_LABEL, formatDate, type Activity } from "@/lib/dreamy";
 import { cn } from "@/lib/utils";
 
-type MemberStoryRow = {
+const FEATURED_COMMUNITY_KEY = "moore_featured_community_id";
+
+type FriendRow = {
   id: string;
   username: string;
   display_name?: string | null;
   avatar_url?: string | null;
-  totems?: number | null;
 };
 
 type MooreBoardPreviewRow = {
@@ -29,13 +34,23 @@ type MoorePostThumbRow = {
   created_at: string;
 };
 
+type CommunityRow = {
+  id: string;
+  slug: string;
+  name: string;
+  description?: string | null;
+  avatar_url?: string | null;
+  banner_url?: string | null;
+  is_default?: boolean | null;
+};
+
 export const Route = createFileRoute("/_authenticated/principal")({
   head: () => ({
     meta: [
-      { title: "Principal — Dreamy & Artist" },
-      { name: "description", content: "Inicio de la comunidad: miembros, tableros y próximas actividades." },
-      { property: "og:title", content: "Principal — Dreamy & Artist" },
-      { property: "og:description", content: "Inicio de la comunidad: miembros, tableros y próximas actividades." },
+      { title: "Principal — Moore" },
+      { name: "description", content: "Inicio: tus amigos, tableros, comunidad destacada y próximas actividades." },
+      { property: "og:title", content: "Principal — Moore" },
+      { property: "og:description", content: "Inicio: tus amigos, tableros, comunidad destacada y próximas actividades." },
       { property: "og:type", content: "website" },
       { name: "twitter:card", content: "summary" },
     ],
@@ -51,26 +66,67 @@ function cleanGreetingName(
   return (p?.username ?? "Artista").replace(/^@+/, "");
 }
 
+function readLocalFeaturedId(userId?: string): string | null {
+  if (typeof window === "undefined" || !userId) return null;
+  try {
+    return window.localStorage.getItem(`${FEATURED_COMMUNITY_KEY}:${userId}`);
+  } catch {
+    return null;
+  }
+}
+
+function writeLocalFeaturedId(userId: string, communityId: string) {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.setItem(`${FEATURED_COMMUNITY_KEY}:${userId}`, communityId);
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
 function PrincipalPage() {
   const { data: me } = useMe();
+  const myId = me?.profile.id;
   const navigate = useNavigate();
+  const qc = useQueryClient();
+  const [pickerOpen, setPickerOpen] = useState(false);
 
+  // Solo amigos aceptados
   const {
-    data: members = [],
-    isLoading: loadingMembers,
-    isError: errorMembers,
+    data: friends = [],
+    isLoading: loadingFriends,
+    isError: errorFriends,
   } = useQuery({
-    queryKey: ["home-members"],
+    queryKey: ["home-accepted-friends", myId],
+    enabled: Boolean(myId),
     queryFn: async () => {
-      const { data, error } = await supabase
+      const { data: rels, error: relErr } = await supabase
+        .from("friendships")
+        .select("user_id, friend_id")
+        .eq("status", "accepted")
+        .or(`user_id.eq.${myId},friend_id.eq.${myId}`);
+      if (relErr) throw relErr;
+
+      const friendIds = Array.from(
+        new Set(
+          (rels ?? [])
+            .map((r: { user_id: string; friend_id: string }) =>
+              r.user_id === myId ? r.friend_id : r.user_id,
+            )
+            .filter(Boolean),
+        ),
+      );
+      if (friendIds.length === 0) return [];
+
+      const { data: profiles, error: profErr } = await supabase
         .from("profiles")
-        .select("id, username, display_name, avatar_url, totems")
+        .select("id, username, display_name, avatar_url")
+        .in("id", friendIds)
         .eq("is_banned", false)
-        .eq("membership_status", "approved")
-        .order("totems", { ascending: false })
-        .limit(20);
-      if (error) throw error;
-      return (data ?? []) as MemberStoryRow[];
+        .eq("membership_status", "approved");
+      if (profErr) throw profErr;
+
+      return (profiles ?? []) as FriendRow[];
     },
   });
 
@@ -99,6 +155,73 @@ function PrincipalPage() {
     },
   });
 
+  // Comunidades disponibles + preferencia del usuario
+  const { data: communities = [] } = useQuery({
+    queryKey: ["communities-list"],
+    queryFn: async () => {
+      const { data, error } = await supabase
+        .from("communities")
+        .select("id, slug, name, description, avatar_url, banner_url, is_default")
+        .order("is_default", { ascending: false })
+        .order("name", { ascending: true });
+      if (error) return [];
+      return (data ?? []) as CommunityRow[];
+    },
+  });
+
+  const { data: remoteFeaturedId } = useQuery({
+    queryKey: ["featured-community-pref", myId],
+    enabled: Boolean(myId),
+    queryFn: async () => {
+      const { data, error } = await supabase
+        .from("user_preferences")
+        .select("featured_community_id")
+        .eq("user_id", myId!)
+        .maybeSingle();
+      if (error) return null;
+      return ((data as { featured_community_id?: string | null } | null)?.featured_community_id ??
+        null) as string | null;
+    },
+  });
+
+  const featuredCommunity = useMemo(() => {
+    if (communities.length === 0) return null;
+    const preferredId = remoteFeaturedId ?? readLocalFeaturedId(myId);
+    return (
+      communities.find((c) => c.id === preferredId) ??
+      communities.find((c) => c.is_default) ??
+      communities[0] ??
+      null
+    );
+  }, [communities, remoteFeaturedId, myId]);
+
+  const pinFeatured = useMutation({
+    mutationFn: async (communityId: string) => {
+      if (!myId) throw new Error("Inicia sesión para guardar tu comunidad destacada");
+      writeLocalFeaturedId(myId, communityId);
+      const { error } = await supabase.from("user_preferences").upsert(
+        {
+          user_id: myId,
+          featured_community_id: communityId,
+          updated_at: new Date().toISOString(),
+        },
+        { onConflict: "user_id" },
+      );
+      if (error) {
+        // Si aún no se creó la columna en DB, mantenemos el respaldo local
+        console.warn("featured_community_id no disponible en DB aún:", error.message);
+      }
+      return communityId;
+    },
+    onSuccess: () => {
+      toast.success("Comunidad destacada actualizada");
+      setPickerOpen(false);
+      qc.invalidateQueries({ queryKey: ["featured-community-pref", myId] });
+    },
+    onError: (e) =>
+      toast.error(e instanceof Error ? e.message : "No se pudo fijar la comunidad"),
+  });
+
   const { data: upcomingActivities = [] } = useQuery({
     queryKey: ["home-upcoming-activities"],
     queryFn: async () => {
@@ -125,11 +248,12 @@ function PrincipalPage() {
         </h1>
       </div>
 
-      {/* Burbuja deslizable horizontal de Miembros estilo historias */}
+      {/* Burbuja deslizable horizontal de Amigos aceptados */}
       <section className="min-w-0 space-y-3" data-no-swipe="true">
         <div className="flex items-center justify-between gap-2">
-          <div className="inline-flex items-center rounded-full border bg-secondary/60 px-3.5 py-1 text-xs font-semibold text-foreground">
-            Miembros
+          <div className="inline-flex items-center gap-1.5 rounded-full border bg-secondary/60 px-3.5 py-1 text-xs font-semibold text-foreground">
+            <Users className="size-3.5" />
+            Amigos
           </div>
           <Link
             to="/miembros"
@@ -140,19 +264,27 @@ function PrincipalPage() {
         </div>
 
         <div className="rounded-3xl border bg-card/70 p-4 backdrop-blur">
-          {loadingMembers ? (
-            <p className="py-2 text-xs text-muted-foreground">Cargando miembros…</p>
-          ) : errorMembers ? (
+          {loadingFriends ? (
+            <p className="py-2 text-xs text-muted-foreground">Cargando amigos…</p>
+          ) : errorFriends ? (
             <p className="py-2 text-xs text-muted-foreground">
-              No se pudieron cargar los miembros en este momento.
+              No se pudieron cargar tus amigos en este momento.
             </p>
-          ) : members.length === 0 ? (
-            <p className="py-2 text-xs text-muted-foreground">
-              No hay miembros aprobados para mostrar.
-            </p>
+          ) : friends.length === 0 ? (
+            <div className="flex flex-wrap items-center justify-between gap-3 py-1">
+              <p className="text-xs text-muted-foreground">
+                Aún no tienes amigos agregados. Explora sugerencias para conectar.
+              </p>
+              <Link
+                to="/miembros"
+                className="inline-flex shrink-0 items-center gap-1 rounded-full bg-primary/15 px-3 py-1.5 text-xs font-semibold text-primary hover:bg-primary/25"
+              >
+                Buscar amigos <ChevronRight className="size-3.5" />
+              </Link>
+            </div>
           ) : (
             <div className="flex items-start gap-4 overflow-x-auto pb-1 no-scrollbar">
-              {members.map((m) => {
+              {friends.map((m) => {
                 const label = cleanGreetingName(m);
                 return (
                   <Link
@@ -175,7 +307,7 @@ function PrincipalPage() {
         </div>
       </section>
 
-      {/* Sección Tableros: cuadrícula 2x2 con 4 imágenes recientes y degradado estilo Moore */}
+      {/* Sección Tableros: cuadrícula 2x2 estilo Moore */}
       <section className="min-w-0 space-y-3" data-no-swipe="true">
         <div className="flex items-center justify-between gap-2">
           <div className="inline-flex items-center gap-1.5 rounded-full border bg-secondary/60 px-3.5 py-1 text-xs font-semibold text-foreground">
@@ -231,7 +363,6 @@ function PrincipalPage() {
                     })}
                   </div>
 
-                  {/* Degradado inferior mejorado (oscuro intermedio + resplandor sutil del tema en la base) */}
                   <div
                     className="pointer-events-none absolute inset-x-0 bottom-0 h-2/5"
                     style={{
@@ -248,7 +379,9 @@ function PrincipalPage() {
                   />
 
                   <div className="pointer-events-none relative z-10 -mt-12 flex h-12 items-end p-3">
-                    <p className="truncate text-sm font-bold text-white drop-shadow">{b.name}</p>
+                    <p className="truncate text-sm font-bold text-primary-foreground drop-shadow">
+                      {b.name}
+                    </p>
                   </div>
                 </button>
               );
@@ -257,7 +390,94 @@ function PrincipalPage() {
         )}
       </section>
 
-      {/* Sección Próximas actividades */}
+      {/* Comunidad destacada (elegible / fijada por el usuario) */}
+      <section className="min-w-0 space-y-3">
+        <div className="flex items-center justify-between gap-2">
+          <div className="inline-flex items-center gap-1.5 rounded-full border bg-secondary/60 px-3.5 py-1 text-xs font-semibold text-foreground">
+            <Pin className="size-3.5" />
+            Comunidad destacada
+          </div>
+          {communities.length > 1 && (
+            <button
+              type="button"
+              onClick={() => setPickerOpen(true)}
+              className="inline-flex shrink-0 items-center gap-1 text-xs font-medium text-muted-foreground hover:text-foreground"
+            >
+              Cambiar <ChevronRight className="size-3.5" />
+            </button>
+          )}
+        </div>
+
+        {!featuredCommunity ? (
+          <div className="rounded-3xl border border-dashed p-6 text-center text-xs text-muted-foreground">
+            Aún no hay comunidades disponibles.
+          </div>
+        ) : (
+          <div className="relative overflow-hidden rounded-3xl border bg-card/75 backdrop-blur">
+            {featuredCommunity.banner_url ? (
+              <div className="h-24 w-full overflow-hidden bg-muted">
+                <img
+                  src={featuredCommunity.banner_url}
+                  alt={featuredCommunity.name}
+                  className="h-full w-full object-cover"
+                />
+              </div>
+            ) : (
+              <div className="h-16 w-full bg-dream/20" />
+            )}
+
+            <div className="flex flex-wrap items-center justify-between gap-3 p-4">
+              <div className="flex min-w-0 items-center gap-3">
+                <UserAvatar
+                  url={featuredCommunity.avatar_url}
+                  name={featuredCommunity.name}
+                  className="size-12 shrink-0 border-2 border-card"
+                />
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2">
+                    <h2 className="truncate text-base font-bold">{featuredCommunity.name}</h2>
+                    {featuredCommunity.is_default && (
+                      <Badge variant="secondary" className="shrink-0 text-[10px]">
+                        Principal
+                      </Badge>
+                    )}
+                  </div>
+                  {featuredCommunity.description && (
+                    <p className="line-clamp-1 text-xs text-muted-foreground">
+                      {featuredCommunity.description}
+                    </p>
+                  )}
+                </div>
+              </div>
+
+              <div className="flex shrink-0 items-center gap-2">
+                {communities.length > 0 && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={() => setPickerOpen(true)}
+                    className="gap-1.5 rounded-full"
+                  >
+                    <Pin className="size-3.5" />
+                    Fijar
+                  </Button>
+                )}
+                <Button
+                  type="button"
+                  size="sm"
+                  onClick={() => navigate({ to: "/comunidades" })}
+                  className="rounded-full"
+                >
+                  Entrar
+                </Button>
+              </div>
+            </div>
+          </div>
+        )}
+      </section>
+
+      {/* Sección Próximas actividades (sin Coins en la vista global) */}
       <section className="min-w-0 space-y-3">
         <div className="flex items-center justify-between gap-2">
           <div className="inline-flex items-center rounded-full border bg-secondary/60 px-3.5 py-1 text-xs font-semibold text-foreground">
@@ -291,9 +511,6 @@ function PrincipalPage() {
                     <Badge variant="secondary" className="shrink-0">
                       {TYPE_LABEL[act.type]}
                     </Badge>
-                    <div className="shrink-0">
-                      <Totems value={act.reward} />
-                    </div>
                   </div>
                   <h2 className="mt-2.5 break-words text-base font-bold leading-snug">
                     {act.title}
@@ -314,6 +531,47 @@ function PrincipalPage() {
           </div>
         )}
       </section>
+
+      {/* Selector de comunidad destacada */}
+      <Dialog open={pickerOpen} onOpenChange={setPickerOpen}>
+        <DialogContent className="max-h-[82vh] max-w-md overflow-y-auto rounded-3xl border bg-card/95 p-5 backdrop-blur">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2 text-lg font-bold">
+              <Pin className="size-5 text-primary" />
+              Elegir comunidad destacada
+            </DialogTitle>
+          </DialogHeader>
+
+          <div className="space-y-2">
+            {communities.map((c) => {
+              const selected = featuredCommunity?.id === c.id;
+              return (
+                <button
+                  key={c.id}
+                  type="button"
+                  disabled={pinFeatured.isPending}
+                  onClick={() => pinFeatured.mutate(c.id)}
+                  className={cn(
+                    "flex w-full items-center justify-between gap-3 rounded-2xl border p-3 text-left transition-colors hover:bg-secondary",
+                    selected && "border-primary bg-primary/10",
+                  )}
+                >
+                  <div className="flex min-w-0 items-center gap-3">
+                    <UserAvatar url={c.avatar_url} name={c.name} className="size-10 shrink-0" />
+                    <div className="min-w-0">
+                      <p className="truncate text-sm font-semibold">{c.name}</p>
+                      {c.description && (
+                        <p className="truncate text-xs text-muted-foreground">{c.description}</p>
+                      )}
+                    </div>
+                  </div>
+                  {selected && <Check className="size-4 shrink-0 text-primary" />}
+                </button>
+              );
+            })}
+          </div>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }
