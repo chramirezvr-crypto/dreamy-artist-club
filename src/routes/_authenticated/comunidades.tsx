@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, Link } from "@tanstack/react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Clock,
@@ -10,6 +10,7 @@ import {
   PinOff,
   Plus,
   Trash2,
+  ArrowRight,
   Users,
 } from "lucide-react";
 import { toast } from "sonner";
@@ -393,11 +394,11 @@ function ComunidadesPage() {
             )}
           </aside>
 
-          {/* Vista previa de la comunidad seleccionada */}
-          <section className="flex min-w-0 flex-1 flex-col overflow-visible rounded-3xl border bg-card/70 backdrop-blur">
+                    {/* Vista previa compacta de la comunidad seleccionada */}
+          <section className="flex min-w-0 flex-1 flex-col overflow-hidden rounded-3xl border bg-card/70 backdrop-blur">
             {selectedCommunity ? (
               <>
-                <div className="relative h-32 w-full overflow-hidden rounded-t-3xl bg-gradient-to-r from-primary/25 via-secondary to-accent/20 sm:h-40">
+                <div className="relative h-44 w-full overflow-hidden bg-gradient-to-br from-primary/35 via-secondary to-accent/25 sm:h-48">
                   {selectedCommunity.banner_url && (
                     <img
                       src={selectedCommunity.banner_url}
@@ -405,6 +406,11 @@ function ComunidadesPage() {
                       className="h-full w-full object-cover"
                     />
                   )}
+                  <div
+                    aria-hidden="true"
+                    className="absolute inset-0 bg-gradient-to-t from-black/75 via-black/30 to-black/10"
+                  />
+
                   <Button
                     variant="secondary"
                     size="icon"
@@ -414,76 +420,42 @@ function ComunidadesPage() {
                   >
                     <MoreVertical className="size-4" />
                   </Button>
-                </div>
 
-                <div className="relative z-10 flex flex-1 flex-col gap-4 px-4 pb-5 sm:px-5">
-                  <div className="-mt-10 flex flex-col gap-2.5 sm:-mt-12 sm:flex-row sm:items-end sm:justify-between">
-                    <div className="flex min-w-0 items-end gap-3">
-                      <UserAvatar
-                        url={selectedCommunity.avatar_url ?? null}
-                        name={selectedCommunity.name}
-                        className="relative z-20 size-16 shrink-0 text-xl ring-4 ring-card sm:size-20"
-                      />
-                      <div className="min-w-0 pt-11 sm:pt-0 sm:pb-1">
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <h2 className="font-display text-lg leading-tight font-bold break-words sm:text-2xl">
-                            {selectedCommunity.name}
-                          </h2>
-                          {selectedCommunity.is_default && (
-                            <Badge variant="secondary" className="text-[10px]">
-                              Principal
-                            </Badge>
-                          )}
-                          {membershipMap.get(selectedCommunity.id)?.is_pinned && (
-                            <Badge className="gap-1 text-[10px]">
-                              <Pin className="size-2.5" />
-                              Fijada
-                            </Badge>
-                          )}
-                        </div>
-                        <p className="truncate text-xs text-muted-foreground">
-                          /{selectedCommunity.slug}
-                        </p>
+                  <div className="absolute inset-x-0 bottom-0 z-10 flex items-end gap-3 p-3.5 sm:p-4">
+                    <UserAvatar
+                      url={selectedCommunity.avatar_url ?? null}
+                      name={selectedCommunity.name}
+                      className="size-14 shrink-0 text-lg ring-2 ring-white/80 sm:size-16"
+                    />
+                    <div className="min-w-0 flex-1 text-white">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <h2 className="truncate font-display text-lg leading-tight font-bold sm:text-2xl">
+                          {selectedCommunity.name}
+                        </h2>
+                        {selectedCommunity.is_default && (
+                          <Badge
+                            variant="secondary"
+                            className="bg-black/45 text-[10px] text-white backdrop-blur"
+                          >
+                            Principal
+                          </Badge>
+                        )}
                       </div>
+                      <p className="truncate text-xs text-white/80">/{selectedCommunity.slug}</p>
                     </div>
                   </div>
+                </div>
 
-                  <p className="text-sm text-muted-foreground break-words">
+                <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3.5">
+                  <p className="min-w-0 flex-1 text-sm text-muted-foreground break-words">
                     {selectedCommunity.description || "Comunidad artística dentro de Moore."}
                   </p>
-
-                  <div className="mt-auto flex flex-wrap gap-2 pt-2">
-                    <Button
-                      variant="outline"
-                      className="rounded-full"
-                      onClick={() =>
-                        togglePin.mutate({
-                          communityId: selectedCommunity.id,
-                          nextPinned: !membershipMap.get(selectedCommunity.id)?.is_pinned,
-                        })
-                      }
-                    >
-                      {membershipMap.get(selectedCommunity.id)?.is_pinned ? (
-                        <>
-                          <PinOff className="mr-1.5 size-4" />
-                          Desfijar
-                        </>
-                      ) : (
-                        <>
-                          <Pin className="mr-1.5 size-4" />
-                          Fijar comunidad
-                        </>
-                      )}
-                    </Button>
-
-                    <Button
-                      variant="ghost"
-                      className="rounded-full"
-                      onClick={() => openContextMenu(selectedCommunity)}
-                    >
-                      Más opciones
-                    </Button>
-                  </div>
+                  <Button asChild size="sm" className="shrink-0 rounded-full">
+                    <Link to="/comunidades/$slug" params={{ slug: selectedCommunity.slug }}>
+                      Entrar
+                      <ArrowRight className="ml-1.5 size-4" />
+                    </Link>
+                  </Button>
                 </div>
               </>
             ) : null}
