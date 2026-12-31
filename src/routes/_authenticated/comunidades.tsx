@@ -298,14 +298,15 @@ function ComunidadesPage() {
         }}
         className={cn(
           "relative mx-auto flex size-12 shrink-0 items-center justify-center rounded-2xl transition-all active:scale-95",
-          active
-            ? "rounded-2xl ring-2 ring-primary ring-offset-2 ring-offset-background"
-            : "hover:rounded-xl",
+          active ? "ring-2 ring-primary ring-offset-2 ring-offset-background" : "hover:rounded-xl",
         )}
       >
         <UserAvatar url={c.avatar_url ?? null} name={c.name} className="size-12 text-base" />
         {showPinBadge && (
-          <span className="absolute -top-1 -right-1 grid size-4 place-items-center rounded-full bg-primary text-primary-foreground shadow">
+          <span
+            aria-hidden="true"
+            className="pointer-events-none absolute -top-1 -right-1 z-10 grid size-4 place-items-center rounded-full bg-primary text-primary-foreground shadow"
+          >
             <Pin className="size-2.5" />
           </span>
         )}
@@ -324,7 +325,7 @@ function ComunidadesPage() {
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
+        <div className="min-w-0">
           <h1 className="font-display text-2xl font-bold">Comunidades</h1>
           <p className="text-xs text-muted-foreground sm:text-sm">
             Doble toque (móvil) o clic derecho (PC) para fijar o salir de una comunidad.
@@ -334,7 +335,7 @@ function ComunidadesPage() {
         <Button
           onClick={() => setCreateOpen(true)}
           variant={allowed ? "default" : "outline"}
-          className="rounded-full"
+          className="shrink-0 rounded-full"
           size="sm"
         >
           {allowed ? <Plus className="mr-1.5 size-4" /> : <Lock className="mr-1.5 size-4" />}
@@ -353,24 +354,27 @@ function ComunidadesPage() {
           <p className="text-sm text-muted-foreground">Aún no hay comunidades disponibles.</p>
         </div>
       ) : (
-        <div className="flex min-h-[420px] gap-3">
+        <div className="flex min-h-[420px] items-start gap-3">
           {/* Rail vertical tipo Amino */}
           <aside
             aria-label="Lista de comunidades"
-            className="flex w-[72px] shrink-0 flex-col items-center gap-3 overflow-y-auto rounded-3xl border bg-card/70 px-2 py-3 backdrop-blur"
+            className="flex w-[72px] shrink-0 flex-col items-center gap-3 overflow-visible rounded-3xl border bg-card/70 px-2 py-3 backdrop-blur"
           >
             {pinned.length > 0 && (
-              <div className="flex w-full flex-col items-center gap-2">
-                <span className="flex items-center gap-1 text-[10px] font-semibold tracking-wide text-muted-foreground uppercase">
+              <div className="flex w-full flex-col items-center gap-2.5">
+                <span
+                  title="Fijadas"
+                  className="flex items-center gap-1 text-[10px] font-semibold tracking-wide text-muted-foreground uppercase"
+                >
                   <Pin className="size-2.5" />
                 </span>
                 {pinned.map((c) => renderRailAvatar(c, true))}
-                <div className="my-1 h-px w-8 bg-border" />
+                <div className="my-0.5 h-px w-8 bg-border" />
               </div>
             )}
 
             {recent.length > 0 && (
-              <div className="flex w-full flex-col items-center gap-2">
+              <div className="flex w-full flex-col items-center gap-2.5">
                 <span
                   title="Recientes"
                   className="flex items-center gap-1 text-[10px] font-semibold tracking-wide text-muted-foreground uppercase"
@@ -378,32 +382,22 @@ function ComunidadesPage() {
                   <Clock className="size-3" />
                 </span>
                 {recent.map((c) => renderRailAvatar(c, false))}
-                {others.length > 0 && <div className="my-1 h-px w-8 bg-border" />}
+                {others.length > 0 && <div className="my-0.5 h-px w-8 bg-border" />}
               </div>
             )}
 
             {others.length > 0 && (
-              <div className="flex w-full flex-col items-center gap-2">
+              <div className="flex w-full flex-col items-center gap-2.5">
                 {others.map((c) => renderRailAvatar(c, false))}
               </div>
             )}
-
-            <button
-              type="button"
-              onClick={() => setCreateOpen(true)}
-              title="Crear comunidad"
-              aria-label="Crear comunidad"
-              className="mt-auto grid size-12 shrink-0 place-items-center rounded-2xl border border-dashed text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"
-            >
-              {allowed ? <Plus className="size-5" /> : <Lock className="size-4" />}
-            </button>
           </aside>
 
           {/* Vista previa de la comunidad seleccionada */}
-          <section className="flex min-w-0 flex-1 flex-col overflow-hidden rounded-3xl border bg-card/70 backdrop-blur">
+          <section className="flex min-w-0 flex-1 flex-col overflow-visible rounded-3xl border bg-card/70 backdrop-blur">
             {selectedCommunity ? (
               <>
-                <div className="relative h-32 w-full bg-gradient-to-r from-primary/25 via-secondary to-accent/20 sm:h-40">
+                <div className="relative h-32 w-full overflow-hidden rounded-t-3xl bg-gradient-to-r from-primary/25 via-secondary to-accent/20 sm:h-40">
                   {selectedCommunity.banner_url && (
                     <img
                       src={selectedCommunity.banner_url}
@@ -416,23 +410,23 @@ function ComunidadesPage() {
                     size="icon"
                     aria-label="Opciones de comunidad"
                     onClick={() => openContextMenu(selectedCommunity)}
-                    className="absolute top-3 right-3 size-8 rounded-full bg-card/85 backdrop-blur"
+                    className="absolute top-3 right-3 z-20 size-8 rounded-full bg-card/85 backdrop-blur"
                   >
                     <MoreVertical className="size-4" />
                   </Button>
                 </div>
 
-                <div className="flex flex-1 flex-col gap-4 p-5">
-                  <div className="-mt-12 flex flex-wrap items-end justify-between gap-3">
-                    <div className="flex items-end gap-3">
+                <div className="relative z-10 flex flex-1 flex-col gap-4 px-4 pb-5 sm:px-5">
+                  <div className="-mt-10 flex flex-col gap-2.5 sm:-mt-12 sm:flex-row sm:items-end sm:justify-between">
+                    <div className="flex min-w-0 items-end gap-3">
                       <UserAvatar
                         url={selectedCommunity.avatar_url ?? null}
                         name={selectedCommunity.name}
-                        className="size-16 text-xl ring-4 ring-card sm:size-20"
+                        className="relative z-20 size-16 shrink-0 text-xl ring-4 ring-card sm:size-20"
                       />
-                      <div className="pb-1">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <h2 className="font-display text-xl font-bold sm:text-2xl">
+                      <div className="min-w-0 pt-11 sm:pt-0 sm:pb-1">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <h2 className="font-display text-lg leading-tight font-bold break-words sm:text-2xl">
                             {selectedCommunity.name}
                           </h2>
                           {selectedCommunity.is_default && (
@@ -447,12 +441,14 @@ function ComunidadesPage() {
                             </Badge>
                           )}
                         </div>
-                        <p className="text-xs text-muted-foreground">/{selectedCommunity.slug}</p>
+                        <p className="truncate text-xs text-muted-foreground">
+                          /{selectedCommunity.slug}
+                        </p>
                       </div>
                     </div>
                   </div>
 
-                  <p className="text-sm text-muted-foreground">
+                  <p className="text-sm text-muted-foreground break-words">
                     {selectedCommunity.description || "Comunidad artística dentro de Moore."}
                   </p>
 
